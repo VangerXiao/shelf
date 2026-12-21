@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -106,8 +107,18 @@ int main(void)
     else
         log_line("waitpid failed: %d", errno);
 
-    /* Nothing after the UI should run in this root. Keep the hook's process
-     * alive so the stock rcS does not continue into HiByOS services. */
+    /* A dead UI must not leave the device stuck on the last frame. Hand the
+     * next boot back to HiByOS (the marker is bound into this root by the
+     * hook) and reboot; the logs on the card explain what happened. */
+    int marker = open("/boot_target.txt", O_WRONLY | O_TRUNC);
+    if (marker >= 0) {
+        (void) write(marker, "stock\n", 6);
+        close(marker);
+    }
+    sync();
+    log_line("returning to HiByOS");
+    reboot(RB_AUTOBOOT);
+
     for (;;) pause();
     return 0;
 }
