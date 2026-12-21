@@ -1,0 +1,4 @@
+build_host/
+build_target/
+shelf_stripped
+*.o
