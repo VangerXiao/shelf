@@ -45,7 +45,6 @@
 #endif
 
 #define PERIOD_SIZE 1024
-#define SW_GAIN_PERCENT 50
 #define DEFAULT_VOLUME 60
 #define HW_VOLUME_MAX_RAW 230
 
@@ -59,6 +58,7 @@ typedef struct {
     int quit;
     int volume;
     int use_sw_gain;
+    int sw_gain_percent;
     int scanning;
     shelf_eq_config_t eq;
     int eq_version;
@@ -117,6 +117,19 @@ static int volume_percent_to_raw(int percent)
     if (raw < 0) raw = 0;
     if (raw > HW_VOLUME_MAX_RAW) raw = HW_VOLUME_MAX_RAW;
     return raw;
+}
+
+/* Software fallback follows the same dB curve as the codec volume. */
+static int volume_percent_to_sw_gain(int percent)
+{
+    if (percent <= 0) return 0;
+    if (percent >= 100) return 100;
+    double v = (double) percent / 100.0;
+    double db = -70.0 * (1.0 - pow(v, 0.53));
+    int gain = (int) lround(pow(10.0, db / 20.0) * 100.0);
+    if (gain < 0) gain = 0;
+    if (gain > 100) gain = 100;
+    return gain;
 }
 
 /* -------------------------------------------------------------- playlist */
@@ -426,6 +439,7 @@ static int play_track(daemon_t * d, int index, int generation)
         int cur_gen = d->generation;
         int state = d->state;
         int use_sw_gain = d->use_sw_gain;
+        int sw_gain = d->sw_gain_percent;
         int eq_version = d->eq_version;
         if (eq_version != dsp_version) new_eq = d->eq;
         pthread_mutex_unlock(&d->lock);
@@ -457,7 +471,7 @@ static int play_track(daemon_t * d, int index, int generation)
         shelf_dsp_process(&dsp, out, frames);
         if (use_sw_gain) {
             for (uint32_t i = 0; i < frames * 2; i++)
-                out[i] = (int16_t) ((int32_t) out[i] * SW_GAIN_PERCENT / 100);
+                out[i] = (int16_t) ((int32_t) out[i] * sw_gain / 100);
         }
         if (shelf_aout_write(aout, out, frames) != 0) {
             result = TRACK_FAILED;
@@ -554,6 +568,7 @@ static void handle_command(daemon_t * d, char * line)
     shelf_log("command: %s", line);
 
     bool eq_changed = false;
+    int new_volume = -1;
     pthread_mutex_lock(&d->lock);
     if (strcmp(line, "play") == 0) {
         if (d->total > 0) {
@@ -605,6 +620,7 @@ static void handle_command(daemon_t * d, char * line)
         if (v < 0) v = 0;
         if (v > 100) v = 100;
         d->volume = v;
+        new_volume = v;
     } else if (strcmp(line, "eq on") == 0) {
         d->eq.enabled = true;
         d->eq_version++;
@@ -652,6 +668,15 @@ static void handle_command(daemon_t * d, char * line)
     pthread_cond_broadcast(&d->cond);
     pthread_mutex_unlock(&d->lock);
     if (eq_changed) eq_write_state(d);
+    if (new_volume >= 0) {
+        int raw = volume_percent_to_raw(new_volume);
+        int hw = shelf_aout_set_volume_raw(raw);
+        pthread_mutex_lock(&d->lock);
+        d->use_sw_gain = hw ? 0 : 1;
+        d->sw_gain_percent = hw ? 100 : volume_percent_to_sw_gain(new_volume);
+        pthread_mutex_unlock(&d->lock);
+        write_state(d);
+    }
 }
 
 int main(void)
@@ -670,8 +695,9 @@ int main(void)
     int raw = volume_percent_to_raw(d.volume);
     int hw_volume = shelf_aout_set_volume_raw(raw);
     d.use_sw_gain = hw_volume ? 0 : 1;
-    shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%s",
-              d.volume, raw, hw_volume ? "yes" : "no", d.use_sw_gain ? "yes" : "no");
+    d.sw_gain_percent = hw_volume ? 100 : volume_percent_to_sw_gain(d.volume);
+    shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%d%%",
+              d.volume, raw, hw_volume ? "yes" : "no", d.sw_gain_percent);
 
     shelf_path(d.eq_cfg_path, sizeof(d.eq_cfg_path), "/audio.cfg");
     if (!shelf_eq_load(d.eq_cfg_path, &d.eq))

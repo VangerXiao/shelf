@@ -79,12 +79,29 @@ int main(int argc, char ** argv)
 
     shelf_ui_init(disp);
 
-    if (strcmp(only, "eq") == 0) {
+    if (strcmp(only, "eq") == 0 || strcmp(only, "settings-eq") == 0) {
         shelf_preview_show_page(0);
         advance(200);
-        shelf_preview_open_app("eq");
-        advance(700);
-        save(dir, "eq.raw");
+        shelf_preview_open_app("settings");
+        advance(800);
+        lv_obj_t * label = find_label(lv_screen_active(), "音效");
+        if (label)
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        advance(800);
+        save(dir, strcmp(only, "eq") == 0 ? "eq.raw" : "settings_eq.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-audio") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        lv_obj_t * label = find_label(lv_screen_active(), "音频输出");
+        if (label)
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        advance(800);
+        save(dir, "settings_audio.raw");
         return 0;
     }
 

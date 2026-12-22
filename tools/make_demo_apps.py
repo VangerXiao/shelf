@@ -17,7 +17,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FONT = os.path.join(HERE, "..", "assets", "icons-src", "MaterialIcons-Regular.ttf")
 
 APPS = [
-    ("eq", "音效", "tune", "#5B6CC9", 0),
     ("music", "音乐", "music_note", "#4A7BF7", 1),
     ("photos", "相册", "photo_library", "#E86A5A", 2),
     ("clock", "时钟", "access_time", "#2FA37E", 3),

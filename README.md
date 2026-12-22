@@ -34,10 +34,14 @@ stub) do not need a new UPT; only the hook/menu do.
 - Tap an icon: it zooms to full screen, then the app view opens. Tap the Home
   pill or swipe up (on the app background) to go back.
 - Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image.
-  `music`, `eq`, `calculator` and `notes` have real in-process views; the other
-  demo folders show a placeholder until the external app runtime is added.
+  `music`, `settings`, `calculator` and `notes` have real in-process views; the
+  other demo folders show a placeholder until the external app runtime is added.
 - The launcher discovers built-in modules through `shelf_app_api.h`; it does
   not contain app-id branches.
+- Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
+  the old standalone 音效 icon is gone. **设置 → 音频输出** owns system volume.
+  The system audio engine is still being split out of `shelfd`; see
+  `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
 
@@ -86,19 +90,22 @@ ALSA (card 0 / device 0 via tinyalsa, S16_LE stereo) and survives leaving the
 Music app. The UI talks to it through:
 
 - `/tmp/shelfd.fifo` — commands (`play [n]`, `toggle`, `pause`, `resume`,
-  `stop`, `next`, `prev`, `eq ...`, `quit`)
+  `stop`, `next`, `prev`, `volume <0..100>`, `eq ...`, `quit`)
 - `/tmp/shelfd.state` — playback/scan state, rewritten every 250 ms
 - `/tmp/shelfd.list` — metadata-bearing track list
 - `/tmp/shelfd.eq` — current equalizer settings
 
 The codec volume is driven through `Left Playback Volume` and
 `Right Playback Volume` (raw 49 for the 60% point). If those controls are not
-present the daemon falls back to a 50% software gain. The R1 has no speaker:
-wired headphones (or a Bluetooth output) are required to hear anything.
+present the daemon uses a software gain following the same dB curve. The R1
+has no speaker: wired headphones (or a Bluetooth output) are required to hear
+anything. `shelfd` still combines the music engine with the audio output/DSP;
+the planned split into a system audio service and a music service is described
+in `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 
 ## Equalizer
 
-The **音效** app (first icon on the home page) edits a 10-band graphic EQ:
+The **设置 → 音效** page edits the system-wide 10-band graphic EQ:
 31 Hz through 16 kHz, -12..+12 dB, with Flat / Pop / Rock / Jazz / Classical /
 Vocal / Bass Boost / Treble Boost presets and a reset action. The DSP is Shelf's
 own RBJ peaking-biquad implementation with an automatic pre-attenuation and a

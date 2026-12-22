@@ -1,5 +1,4 @@
 #include "shelf_eq_ui.h"
-#include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_eq.h"
 
@@ -174,31 +173,8 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
     g_value_labels[band] = value;
 }
 
-static void build_view(lv_obj_t * parent, const shelf_app_t * app)
+static void build_panel(lv_obj_t * parent)
 {
-    if (app->icon[0]) {
-        char src[640];
-        snprintf(src, sizeof(src), "S:%s", app->icon);
-        if (access(app->icon, R_OK) == 0) {
-            lv_obj_t * icon = lv_image_create(parent);
-            lv_image_set_src(icon, src);
-            lv_obj_set_pos(icon, 20, 44);
-            lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
-        }
-    }
-
-    lv_obj_t * title = lv_label_create(parent);
-    lv_label_set_text(title, app->name);
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 116, 50);
-
-    lv_obj_t * subtitle = lv_label_create(parent);
-    lv_label_set_text(subtitle, "十段均衡器 · 单位 dB");
-    set_font(subtitle, g_font_14);
-    lv_obj_set_style_text_color(subtitle, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(subtitle, 120, 102);
-
     lv_obj_t * toggle = ui_obj(parent, 20, 140, 440, 64);
     lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(toggle, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -277,12 +253,12 @@ static void build_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_align(rlabel, LV_ALIGN_CENTER, 0, 0);
 }
 
-void shelf_eq_ui_build(lv_obj_t * parent, const shelf_app_t * app)
+void shelf_eq_ui_build_panel(lv_obj_t * parent)
 {
     shelf_eq_ui_reset();
     shelf_eq_defaults(&g_cfg);
     shelf_eq_load(SHELFD_EQ, &g_cfg);
-    build_view(parent, app);
+    build_panel(parent);
     apply_config_to_widgets();
 }
 
@@ -294,15 +270,3 @@ void shelf_eq_ui_reset(void)
     memset(g_sliders, 0, sizeof(g_sliders));
     memset(g_value_labels, 0, sizeof(g_value_labels));
 }
-
-static void app_eq_create(lv_obj_t * parent, const shelf_app_t * app)
-{
-    shelf_eq_ui_build(parent, app);
-}
-
-static const shelf_app_ops_t g_eq_app_ops = {
-    .id = "eq",
-    .create = app_eq_create,
-    .destroy = shelf_eq_ui_reset,
-};
-SHELF_APP_REGISTER(g_eq_app_ops);
