@@ -913,20 +913,37 @@ static void update_cover(const char * track_path)
     } else {
         snprintf(dir, sizeof(dir), ".");
     }
-    static const char * const names[] = {
-        "cover.jpg", "cover.jpeg", "cover.png",
-        "folder.jpg", "folder.jpeg", "folder.png",
-        "album.jpg", "album.png",
-        "front.jpg", "front.png",
-    };
-    char found[800] = "";
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        char full[800];
-        if (snprintf(full, sizeof(full), "%s/%s", dir, names[i]) >= (int) sizeof(full))
-            continue;
-        if (access(full, R_OK) == 0) {
-            snprintf(found, sizeof(found), "%s", full);
-            break;
+    char found[820] = "";
+    char base[800];
+    if (lrc_base_path(key, base, sizeof(base))) {
+        static const char * const side_ext[] = {
+            ".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG"
+        };
+        for (size_t i = 0; i < sizeof(side_ext) / sizeof(side_ext[0]); i++) {
+            char full[820];
+            if (snprintf(full, sizeof(full), "%s%s", base, side_ext[i]) >= (int) sizeof(found))
+                continue;
+            if (access(full, R_OK) == 0) {
+                snprintf(found, sizeof(found), "%s", full);
+                break;
+            }
+        }
+    }
+    if (!found[0]) {
+        static const char * const names[] = {
+            "cover.jpg", "cover.jpeg", "cover.png",
+            "folder.jpg", "folder.jpeg", "folder.png",
+            "album.jpg", "album.png",
+            "front.jpg", "front.png",
+        };
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+            char full[800];
+            if (snprintf(full, sizeof(full), "%s/%s", dir, names[i]) >= (int) sizeof(full))
+                continue;
+            if (access(full, R_OK) == 0) {
+                snprintf(found, sizeof(found), "%s", full);
+                break;
+            }
         }
     }
     if (found[0]) {
@@ -947,7 +964,7 @@ static void update_cover(const char * track_path)
                 shelf_log("music UI: cannot decode cover %s", found);
             }
         } else {
-            char src[820];
+            char src[840];
             snprintf(src, sizeof(src), "S:%s", found);
             lv_image_set_src(g_cover_img, src);
             lv_obj_set_size(g_cover_img, 84, 84);

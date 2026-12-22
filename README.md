@@ -94,8 +94,9 @@ duration correctly.
 The Music app has three library views (**歌曲 / 专辑 / 艺术家**): the album and
 artist tabs list grouped entries and tapping one drills down to that album's or
 artist's tracks (tap the active tab again to go back). The header shows the
-current track's folder cover (`cover.jpg`/`cover.jpeg`/`cover.png`,
-`folder.*`, `album.*` or `front.*`), and the **歌词** button opens a synced
+current track's cover: first a same-name image beside the file (e.g.
+`song.jpg`), then the folder cover (`cover.jpg`/`cover.jpeg`/`cover.png`,
+`folder.*`, `album.*` or `front.*`). The **歌词** button opens a synced
 lyrics panel driven by a sidecar file with the same basename (`.lrc`/`.LRC`,
 `[mm:ss.xx]` timestamps, optional `[offset:]`).
 
