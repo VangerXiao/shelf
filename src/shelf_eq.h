@@ -23,8 +23,9 @@ const char * shelf_eq_preset_name(int preset);
 int shelf_eq_frequency_hz(int band);
 bool shelf_eq_bands_match_preset(const shelf_eq_config_t * cfg, int preset);
 
-/* Load/save the plain key=value file (audio.cfg on the card, shelfd.eq on
- * tmpfs). Missing or malformed input falls back to defaults. */
+/* Load/save the plain key=value file (audio.cfg on the card,
+ * shelf-audiod.eq on tmpfs). Missing or malformed input falls back to
+ * defaults. */
 bool shelf_eq_load(const char * path, shelf_eq_config_t * cfg);
 bool shelf_eq_save(const char * path, const shelf_eq_config_t * cfg);
 

@@ -9,22 +9,24 @@ five-system Mutiboot release.
 ```
 TF card (.Firmware/shelf/)                device
   rootfs.squashfs   ── mounted by hook ──→ /   (stub + empty dirs only, ~53 KB)
-  shelf             ── bind ─────────────→ /opt/shelf/shelf  (copied to /tmp, executed)
-  shelfd            ── same bind ────────→ /opt/shelf/shelfd (background audio service)
+  shelf             ── bind ─────────────→ /opt/shelf/shelf       (copied to /tmp, executed)
+  shelf-audiod      ── same bind ────────→ /opt/shelf/shelf-audiod (system audio service)
+  shelf-musicd      ── same bind ────────→ /opt/shelf/shelf-musicd (music service)
   assets/           ── same bind ────────→ /opt/shelf/assets/
   apps/<id>/        ── same bind ────────→ /opt/shelf/apps/
   music/            ── same bind ────────→ /opt/shelf/music/
-  music.db          ── same bind ────────→ /opt/shelf/music.db  (library cache)
-  audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg (EQ settings)
+  music.db          ── same bind ────────→ /opt/shelf/music.db    (library cache)
+  audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
 The multi-boot hook (`S20switch`, in the compas-player repo, local branch
 `shelf`) mounts the squashfs, binds the card directory over `/opt/shelf`, mounts
 the whole card at `/card` inside the chroot and runs the stub as `/linuxrc`. The
-stub mounts a tmpfs on `/tmp`, copies `shelf`/`shelfd` there, starts `shelfd`
-and executes the UI. Card-only content changes (apps, music, binaries, rootfs
-stub) do not need a new UPT; only the hook/menu do.
+stub mounts a tmpfs on `/tmp`, copies `shelf`, `shelf-audiod` and `shelf-musicd`
+there, starts both daemons (in that order) and executes the UI. Card-only
+content changes (apps, music, binaries, rootfs stub) do not need a new UPT; only
+the hook/menu do.
 
 ## UI
 
@@ -40,7 +42,7 @@ stub) do not need a new UPT; only the hook/menu do.
   not contain app-id branches.
 - Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
   the old standalone 音效 icon is gone. **设置 → 音频输出** owns system volume.
-  The system audio engine is still being split out of `shelfd`; see
+  Both talk to the system audio service `shelf-audiod`; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
@@ -67,7 +69,7 @@ spool or use the same API. The detailed app/external-runtime design is in
 
 ## Music
 
-`music.db` is a persistent library cache built by `shelfd` from two roots:
+`music.db` is a persistent library cache built by `shelf-musicd` from two roots:
 
 - `/card/Music` (the card's Music folder)
 - `/opt/shelf/music` (files shipped with Shelf)
@@ -83,25 +85,38 @@ Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
 stb_vorbis, AAC/HE-AAC uses FAAD2 and Opus uses libopusfile/libopus. The
 analyser also handles HE-AAC (SBR) duration correctly.
 
-## Audio service
+## Audio services
 
-`shelfd` is a separate background process started by the boot stub. It owns
-ALSA (card 0 / device 0 via tinyalsa, S16_LE stereo) and survives leaving the
-Music app. The UI talks to it through:
+Two background processes are started by the boot stub:
 
-- `/tmp/shelfd.fifo` — commands (`play [n]`, `toggle`, `pause`, `resume`,
-  `stop`, `next`, `prev`, `volume <0..100>`, `eq ...`, `quit`)
-- `/tmp/shelfd.state` — playback/scan state, rewritten every 250 ms
-- `/tmp/shelfd.list` — metadata-bearing track list
-- `/tmp/shelfd.eq` — current equalizer settings
+- `shelf-audiod` — the system audio service. It owns ALSA (card 0 / device 0
+  via tinyalsa, S16_LE stereo), system volume/mute, the global 10-band EQ/DSP,
+  audio focus and the PCM client socket. The codec volume is driven through
+  `Left Playback Volume` / `Right Playback Volume` (raw 49 for the 60% point);
+  if those controls are absent it falls back to a software gain on the same dB
+  curve. The R1 has no speaker: wired headphones (or a Bluetooth output) are
+  required to hear anything.
+- `shelf-musicd` — the music service. It scans/tags the library, manages the
+  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus into PCM frames, which it
+  streams to `shelf-audiod`. It never opens ALSA itself.
 
-The codec volume is driven through `Left Playback Volume` and
-`Right Playback Volume` (raw 49 for the 60% point). If those controls are not
-present the daemon uses a software gain following the same dB curve. The R1
-has no speaker: wired headphones (or a Bluetooth output) are required to hear
-anything. `shelfd` still combines the music engine with the audio output/DSP;
-the planned split into a system audio service and a music service is described
-in `D:\r1fw\docs\12-音频服务与音乐架构.md`.
+Files on tmpfs:
+
+- `/tmp/shelf-audiod.ctl` — versioned control socket (`v1 <cmd>\n` →
+  `ok ...` / `err ...`): `get_status`, `set_volume <0..100>`, `set_mute <0|1>`,
+  `set_output <name>`, `eq on|off`, `eq preset <n>`, `eq band <b> <dB>`,
+  `eq reset`, `stream_abort`, `quit`.
+- `/tmp/shelf-audiod.pcm` — PCM client socket. Handshake
+  `v1 open rate=<hz> channels=2 format=s16le app=<id> priority=<n>\n`,
+  reply `ok stream=1 period=<frames>` or `err busy|bad_request|...`, then raw
+  interleaved S16_LE frames until EOF. One active stream; a higher priority
+  (or the same app id) preempts the current one.
+- `/tmp/shelf-audiod.state` — volume, mute, output, EQ and stream state
+  (written on change and every 500 ms).
+- `/tmp/shelf-audiod.eq` — current equalizer snapshot.
+- `/tmp/shelfd.fifo`, `/tmp/shelfd.state`, `/tmp/shelfd.list` — Music UI
+  commands (`play [n]`, `toggle`, `pause`, `resume`, `stop`, `next`, `prev`,
+  `quit`), playback/scan state and the metadata track list.
 
 ## Equalizer
 
@@ -144,9 +159,9 @@ UI are still being integrated.
 Inside the build container, with the LVGL tree staged at `lvgl/`:
 
 ```sh
-make host          # host preview and null-output daemon in build_host/
-make target        # cross-compile for R1 (mipsel-linux-musl, static, no-pie)
-make test-daemon   # target daemon with the null sink, for qemu tests
+make host          # host preview UI, null-sink shelf-audiod and shelf-musicd in build_host/
+make target        # cross-compile shelf, shelf-audiod, shelf-musicd for R1 (mipsel-linux-musl, static, no-pie)
+make test-daemon   # target audiod/musicd with the null sink, for qemu tests
 make video-test    # standalone MPEG-1 decode probe for host and target
 ```
 
@@ -160,10 +175,11 @@ card is installed by `D:\r1fw\build-scripts\install_shelf.ps1`.
 
 ## Status
 
-Working on the device: launcher, background audio service, and the initial
-WAV/FLAC/MP3 playback/Music app. Implemented and covered by host/QEMU tests,
-awaiting the next device pass: AAC/HE-AAC, Opus and Vorbis decoding, the full
-Music-library scanner/cache, and the 10-band equalizer. Built-in app registry,
+Working on the device: launcher and the initial WAV/FLAC/MP3 playback/Music app.
+Split into `shelf-audiod` (system audio) and `shelf-musicd` (music), with the
+10-band equalizer, volume/mute and AAC/HE-AAC/Opus/Vorbis decoding plus the
+full Music-library scanner/cache, implemented and covered by host/QEMU tests
+awaiting the next device pass. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over),

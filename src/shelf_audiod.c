@@ -1,0 +1,596 @@
+/* System audio service for Shelf (shelf-audiod).
+ *
+ * Owns the audio output, global volume/mute and the system-wide DSP/EQ, and
+ * accepts PCM from media clients over a Unix socket. It has no knowledge of
+ * music libraries, queues or codecs: shelf-musicd and future apps hand it
+ * already-decoded interleaved s16le frames.
+ *
+ *   control socket  SHELF_AUDIOD_CTL   "v1 <command>\n" -> "ok ..."/"err ..."
+ *   PCM socket      SHELF_AUDIOD_PCM   "v1 open rate=.. channels=.. format=s16le
+ *                                       app=.. priority=..\n" then raw frames
+ *   state snapshot  SHELF_AUDIOD_STATE rewritten on change and every 500 ms
+ *   eq snapshot     SHELF_AUDIOD_EQ    written on change (read by Settings UI)
+ *
+ * One active stream at a time. A new client with a higher priority preempts
+ * the current one; a graceful end drains the output, an explicit stream_abort
+ * drops it immediately so controls (stop/next/seek) stay responsive.
+ */
+#define _GNU_SOURCE
+#include "shelf.h"
+#include "shelf_aout.h"
+#include "shelf_audioc.h"
+#include "shelf_dsp.h"
+#include "shelf_eq.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DEFAULT_VOLUME 60
+#define HW_VOLUME_MAX_RAW 230
+#define PERIOD_FRAMES 1024
+#define MAX_PENDING_FRAMES (PERIOD_FRAMES * 4)
+
+typedef struct {
+    int volume;
+    bool muted;
+    int use_sw_gain;
+    int sw_gain_percent;
+    char output[32];
+    shelf_eq_config_t eq;
+    char eq_cfg_path[PATH_MAX];
+    bool eq_dirty;
+    uint64_t eq_dirty_since;
+    bool quit;
+
+    /* Active PCM client. */
+    int client_fd;
+    char client_app[33];
+    int client_priority;
+    unsigned int rate;
+    unsigned int channels;
+    shelf_aout_t * aout;
+    shelf_dsp_t dsp;
+    int16_t * pcm;
+    size_t pending_bytes;
+} audiod_t;
+
+static audiod_t g;
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
+}
+
+static int volume_percent_to_raw(int percent)
+{
+    if (percent <= 0) return HW_VOLUME_MAX_RAW;
+    if (percent >= 100) return 0;
+    double v = (double) percent / 100.0;
+    double db = -70.0 * (1.0 - pow(v, 0.53));
+    int raw = (int) lround(-db / 0.34);
+    if (raw < 0) raw = 0;
+    if (raw > HW_VOLUME_MAX_RAW) raw = HW_VOLUME_MAX_RAW;
+    return raw;
+}
+
+/* Software fallback follows the same dB curve as the codec volume. */
+static int volume_percent_to_sw_gain(int percent)
+{
+    if (percent <= 0) return 0;
+    if (percent >= 100) return 100;
+    double v = (double) percent / 100.0;
+    double db = -70.0 * (1.0 - pow(v, 0.53));
+    int gain = (int) lround(pow(10.0, db / 20.0) * 100.0);
+    if (gain < 0) gain = 0;
+    if (gain > 100) gain = 100;
+    return gain;
+}
+
+static void apply_volume(void)
+{
+    int raw = volume_percent_to_raw(g.volume);
+    int hw = shelf_aout_set_volume_raw(raw);
+    g.use_sw_gain = hw ? 0 : 1;
+    g.sw_gain_percent = hw ? 100 : volume_percent_to_sw_gain(g.volume);
+    shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%d%%%s",
+              g.volume, raw, hw ? "yes" : "no", g.sw_gain_percent,
+              g.muted ? " (muted)" : "");
+}
+
+static void write_state(void)
+{
+    bool streaming = g.client_fd >= 0;
+    FILE * f = fopen(SHELF_AUDIOD_STATE ".tmp", "w");
+    if (!f) return;
+    fprintf(f, "version=%d\n", SHELF_AUDIOC_PROTO_VERSION);
+    fprintf(f, "volume=%d\n", g.volume);
+    fprintf(f, "muted=%d\n", g.muted ? 1 : 0);
+    fprintf(f, "output=%s\n", g.output);
+    fprintf(f, "eq_enabled=%d\n", g.eq.enabled ? 1 : 0);
+    fprintf(f, "eq_preset=%d\n", g.eq.preset);
+    fprintf(f, "streaming=%d\n", streaming ? 1 : 0);
+    fprintf(f, "source=%s\n", streaming ? g.client_app : "");
+    fprintf(f, "rate=%u\n", streaming ? g.rate : 0u);
+    fclose(f);
+    rename(SHELF_AUDIOD_STATE ".tmp", SHELF_AUDIOD_STATE);
+}
+
+static void reply_line(int fd, const char * fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int) sizeof(buf) - 2) n = (int) sizeof(buf) - 2;
+    buf[n++] = '\n';
+    size_t done = 0;
+    while (done < (size_t) n) {
+        ssize_t w = send(fd, buf + done, (size_t) n - done, MSG_NOSIGNAL);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        done += (size_t) w;
+    }
+}
+
+/* ------------------------------------------------------------- PCM stream */
+
+static void stream_reset(const char * reason)
+{
+    bool had_client = g.client_fd >= 0;
+    if (g.client_fd >= 0) {
+        close(g.client_fd);
+        g.client_fd = -1;
+    }
+    if (g.aout) {
+        shelf_aout_close(g.aout);
+        g.aout = NULL;
+    }
+    free(g.pcm);
+    g.pcm = NULL;
+    g.pending_bytes = 0;
+    if (had_client)
+        shelf_log("stream ended (%s): app=%s", reason, g.client_app);
+    g.client_app[0] = '\0';
+    g.client_priority = 0;
+    g.rate = 0;
+    g.channels = 0;
+    write_state();
+}
+
+/* Natural end: let the buffered tail play out before closing the output. */
+static void stream_finish_drain(void)
+{
+    if (g.aout) shelf_aout_drain(g.aout);
+    stream_reset("end of stream");
+}
+
+/* Processes one block in place: system EQ + volume/mute gain, then output.
+ * Returns 0 on success, -1 when the output device failed. */
+static int process_frames(int16_t * pcm, uint32_t frames)
+{
+    shelf_dsp_process(&g.dsp, pcm, frames);
+    int gain = g.muted ? 0 : (g.use_sw_gain ? g.sw_gain_percent : 100);
+    if (gain != 100) {
+        for (uint32_t i = 0; i < frames * 2; i++)
+            pcm[i] = (int16_t) ((int32_t) pcm[i] * gain / 100);
+    }
+    return shelf_aout_write(g.aout, pcm, frames);
+}
+
+static void handle_stream(void)
+{
+    if (g.client_fd < 0 || !g.pcm) return;
+    size_t frame_bytes = (size_t) g.channels * sizeof(int16_t);
+    size_t period_bytes = (size_t) PERIOD_FRAMES * frame_bytes;
+    size_t cap = (size_t) MAX_PENDING_FRAMES * frame_bytes;
+
+    size_t avail = cap - g.pending_bytes;
+    if (avail > period_bytes) avail = period_bytes;
+    if (avail == 0) return;
+
+    ssize_t n = read(g.client_fd, (uint8_t *) g.pcm + g.pending_bytes, avail);
+    if (n < 0) {
+        if (errno == EINTR) return;
+        shelf_log("stream read: %s", strerror(errno));
+        stream_reset("read error");
+        return;
+    }
+    if (n == 0) {
+        size_t left_frames = g.pending_bytes / frame_bytes;
+        if (left_frames > 0) {
+            if (process_frames(g.pcm, (uint32_t) left_frames) != 0) {
+                stream_reset("output error");
+                return;
+            }
+        }
+        stream_finish_drain();
+        return;
+    }
+    g.pending_bytes += (size_t) n;
+    while (g.pending_bytes >= period_bytes) {
+        if (process_frames(g.pcm, PERIOD_FRAMES) != 0) {
+            stream_reset("output error");
+            return;
+        }
+        g.pending_bytes -= period_bytes;
+        memmove(g.pcm, (uint8_t *) g.pcm + period_bytes, g.pending_bytes);
+    }
+}
+
+/* ---------------------------------------------------------- socket helpers */
+
+static int listen_unix(const char * path)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        shelf_log("socket: %s", strerror(errno));
+        return -1;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path) >=
+        (int) sizeof(addr.sun_path)) {
+        close(fd);
+        return -1;
+    }
+    unlink(path);
+    if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0) {
+        shelf_log("bind %s failed: %s", path, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    chmod(path, 0666);
+    if (listen(fd, 4) != 0) {
+        shelf_log("listen %s failed: %s", path, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static void set_fd_timeouts(int fd, int ms)
+{
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+/* Reads one '\n'-terminated line (or until the peer closes). Returns length
+ * or -1 on timeout/error. */
+static int read_line_fd(int fd, char * out, size_t size)
+{
+    size_t n = 0;
+    while (n + 1 < size) {
+        char c;
+        ssize_t r = read(fd, &c, 1);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (r == 0) break;
+        if (c == '\n') break;
+        if (c != '\r') out[n++] = c;
+    }
+    out[n] = '\0';
+    return (int) n;
+}
+
+/* --------------------------------------------------------- control channel */
+
+static void eq_changed(void)
+{
+    if (!shelf_eq_save(SHELF_AUDIOD_EQ, &g.eq))
+        shelf_log("cannot write %s: %s", SHELF_AUDIOD_EQ, strerror(errno));
+    g.eq_dirty = true;
+    g.eq_dirty_since = monotonic_ms();
+    if (g.client_fd >= 0 && g.aout)
+        shelf_dsp_configure(&g.dsp, &g.eq);
+    write_state();
+}
+
+static void handle_ctl_line(int fd, char * line)
+{
+    if (strncmp(line, "v1 ", 3) != 0) {
+        reply_line(fd, "err bad_version");
+        return;
+    }
+    char * cmd = line + 3;
+
+    if (strcmp(cmd, "get_status") == 0) {
+        reply_line(fd,
+                   "ok version=%d volume=%d muted=%d output=%s eq_enabled=%d "
+                   "eq_preset=%d streaming=%d rate=%u source=%s",
+                   SHELF_AUDIOC_PROTO_VERSION, g.volume, g.muted ? 1 : 0,
+                   g.output, g.eq.enabled ? 1 : 0, g.eq.preset,
+                   g.client_fd >= 0 ? 1 : 0,
+                   g.client_fd >= 0 ? g.rate : 0u,
+                   g.client_fd >= 0 ? g.client_app : "");
+    } else if (strncmp(cmd, "set_volume ", 11) == 0) {
+        int v = atoi(cmd + 11);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        if (v != g.volume) {
+            g.volume = v;
+            apply_volume();
+            write_state();
+        }
+        reply_line(fd, "ok volume=%d", g.volume);
+    } else if (strncmp(cmd, "set_mute ", 9) == 0) {
+        g.muted = atoi(cmd + 9) != 0;
+        shelf_log("mute: %s", g.muted ? "on" : "off");
+        write_state();
+        reply_line(fd, "ok muted=%d", g.muted ? 1 : 0);
+    } else if (strncmp(cmd, "set_output ", 11) == 0) {
+        if (strcmp(cmd + 11, "internal") == 0)
+            reply_line(fd, "ok output=internal");
+        else
+            reply_line(fd, "err unsupported_output");
+    } else if (strcmp(cmd, "eq on") == 0) {
+        g.eq.enabled = true;
+        eq_changed();
+        reply_line(fd, "ok eq_enabled=1");
+    } else if (strcmp(cmd, "eq off") == 0) {
+        g.eq.enabled = false;
+        eq_changed();
+        reply_line(fd, "ok eq_enabled=0");
+    } else if (strncmp(cmd, "eq preset ", 10) == 0) {
+        int preset = atoi(cmd + 10);
+        if (shelf_eq_set_preset(&g.eq, preset)) {
+            eq_changed();
+            reply_line(fd, "ok eq_preset=%d", g.eq.preset);
+        } else {
+            reply_line(fd, "err bad_preset");
+        }
+    } else if (strncmp(cmd, "eq band ", 8) == 0) {
+        int band = 0, value = 0;
+        if (sscanf(cmd + 8, "%d %d", &band, &value) == 2 &&
+            band >= 0 && band < SHELF_EQ_BANDS) {
+            if (value < SHELF_EQ_BAND_MIN_DB) value = SHELF_EQ_BAND_MIN_DB;
+            if (value > SHELF_EQ_BAND_MAX_DB) value = SHELF_EQ_BAND_MAX_DB;
+            g.eq.gain_db[band] = value;
+            g.eq.preset = -1;
+            eq_changed();
+            reply_line(fd, "ok");
+        } else {
+            reply_line(fd, "err bad_band");
+        }
+    } else if (strcmp(cmd, "eq reset") == 0) {
+        bool enabled = g.eq.enabled;
+        shelf_eq_defaults(&g.eq);
+        g.eq.enabled = enabled;
+        eq_changed();
+        reply_line(fd, "ok");
+    } else if (strcmp(cmd, "stream_abort") == 0) {
+        if (g.client_fd >= 0) stream_reset("aborted");
+        reply_line(fd, "ok");
+    } else if (strcmp(cmd, "quit") == 0) {
+        g.quit = true;
+        reply_line(fd, "ok");
+    } else {
+        reply_line(fd, "err unknown_command");
+    }
+}
+
+static void handle_ctl(int ctl_fd)
+{
+    int fd = accept(ctl_fd, NULL, NULL);
+    if (fd < 0) return;
+    set_fd_timeouts(fd, 300);
+    char line[384];
+    if (read_line_fd(fd, line, sizeof(line)) > 0) {
+        shelf_log("ctl: %s", line);
+        handle_ctl_line(fd, line);
+    }
+    close(fd);
+}
+
+/* --------------------------------------------------------------- PCM channel */
+
+static bool sanitize_app_id(const char * in, char * out, size_t size)
+{
+    if (!in || !in[0] || size < 2) return false;
+    size_t n = 0;
+    for (const char * p = in; *p && n + 1 < size; p++) {
+        if (isalnum((unsigned char) *p) || *p == '_' || *p == '-' || *p == '.')
+            out[n++] = *p;
+        else
+            return false;
+    }
+    out[n] = '\0';
+    return n > 0;
+}
+
+static void handle_pcm_accept(int pcm_fd)
+{
+    int fd = accept(pcm_fd, NULL, NULL);
+    if (fd < 0) return;
+    set_fd_timeouts(fd, 800);
+
+    char line[288];
+    if (read_line_fd(fd, line, sizeof(line)) <= 0 ||
+        strncmp(line, "v1 open", 7) != 0) {
+        reply_line(fd, "err bad_request");
+        close(fd);
+        return;
+    }
+
+    unsigned long rate = 0;
+    unsigned long channels = 0;
+    char format[16] = "";
+    char app_raw[40] = "";
+    int priority = 0;
+    char * save = NULL;
+    for (char * tok = strtok_r(line + 7, " ", &save); tok;
+         tok = strtok_r(NULL, " ", &save)) {
+        char * eq = strchr(tok, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const char * key = tok;
+        const char * val = eq + 1;
+        if (strcmp(key, "rate") == 0) rate = strtoul(val, NULL, 10);
+        else if (strcmp(key, "channels") == 0) channels = strtoul(val, NULL, 10);
+        else if (strcmp(key, "format") == 0) snprintf(format, sizeof(format), "%s", val);
+        else if (strcmp(key, "app") == 0) snprintf(app_raw, sizeof(app_raw), "%s", val);
+        else if (strcmp(key, "priority") == 0) priority = atoi(val);
+    }
+
+    char app[33];
+    if (strcmp(format, "s16le") != 0 || channels != 2 ||
+        rate < 8000 || rate > 192000 || !sanitize_app_id(app_raw, app, sizeof(app))) {
+        shelf_log("pcm open rejected: %s", line);
+        reply_line(fd, "err bad_request");
+        close(fd);
+        return;
+    }
+
+    if (g.client_fd >= 0) {
+        if (priority > g.client_priority || strcmp(app, g.client_app) == 0) {
+            shelf_log("pcm: %s (priority %d) preempts %s (priority %d)",
+                      app, priority, g.client_app, g.client_priority);
+            stream_reset("preempted");
+        } else {
+            shelf_log("pcm: %s rejected, %s is active", app, g.client_app);
+            reply_line(fd, "err busy");
+            close(fd);
+            return;
+        }
+    }
+
+    shelf_aout_t * aout = shelf_aout_open((unsigned int) rate, (unsigned int) channels);
+    if (!aout) {
+        reply_line(fd, "err output_unavailable");
+        close(fd);
+        return;
+    }
+    size_t frame_bytes = (size_t) channels * sizeof(int16_t);
+    int16_t * pcm = (int16_t *) malloc((size_t) MAX_PENDING_FRAMES * frame_bytes);
+    if (!pcm) {
+        shelf_aout_close(aout);
+        reply_line(fd, "err out_of_memory");
+        close(fd);
+        return;
+    }
+
+    set_fd_timeouts(fd, 0);
+    g.client_fd = fd;
+    snprintf(g.client_app, sizeof(g.client_app), "%s", app);
+    g.client_priority = priority;
+    g.rate = (unsigned int) rate;
+    g.channels = (unsigned int) channels;
+    g.aout = aout;
+    g.pcm = pcm;
+    g.pending_bytes = 0;
+    shelf_dsp_init(&g.dsp, (int) rate, &g.eq);
+    shelf_log("pcm: stream from %s (%luHz, %lu ch, priority %d)", app, rate, channels, priority);
+    reply_line(fd, "ok stream=1 period=%d", PERIOD_FRAMES);
+    write_state();
+}
+
+/* --------------------------------------------------------------------- main */
+
+int main(void)
+{
+    signal(SIGPIPE, SIG_IGN);
+
+    memset(&g, 0, sizeof(g));
+    g.client_fd = -1;
+    g.volume = DEFAULT_VOLUME;
+    snprintf(g.output, sizeof(g.output), "internal");
+
+    shelf_log("=== shelf-audiod starting (root=%s)", shelf_root());
+
+    apply_volume();
+
+    shelf_path(g.eq_cfg_path, sizeof(g.eq_cfg_path), "/audio.cfg");
+    if (!shelf_eq_load(g.eq_cfg_path, &g.eq))
+        shelf_eq_defaults(&g.eq);
+    if (!shelf_eq_save(SHELF_AUDIOD_EQ, &g.eq))
+        shelf_log("cannot write %s: %s", SHELF_AUDIOD_EQ, strerror(errno));
+    shelf_log("eq: %s, preset %s", g.eq.enabled ? "on" : "off",
+              shelf_eq_preset_name(g.eq.preset));
+
+    int ctl_fd = listen_unix(SHELF_AUDIOD_CTL);
+    int pcm_fd = listen_unix(SHELF_AUDIOD_PCM);
+    if (ctl_fd < 0 || pcm_fd < 0) return 1;
+
+    write_state();
+
+    uint64_t last_state = monotonic_ms();
+    while (!g.quit) {
+        struct pollfd fds[3];
+        fds[0].fd = ctl_fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        fds[1].fd = pcm_fd;
+        fds[1].events = POLLIN;
+        fds[1].revents = 0;
+        nfds_t nfds = 2;
+        int stream_fd = g.client_fd;
+        if (stream_fd >= 0) {
+            fds[2].fd = stream_fd;
+            fds[2].events = POLLIN;
+            fds[2].revents = 0;
+            nfds = 3;
+        }
+
+        int pr = poll(fds, nfds, 200);
+        if (pr > 0) {
+            if (fds[0].revents & POLLIN) handle_ctl(ctl_fd);
+            if (fds[1].revents & POLLIN) handle_pcm_accept(pcm_fd);
+            if (nfds == 3 && g.client_fd == stream_fd &&
+                (fds[2].revents & (POLLIN | POLLHUP | POLLERR)))
+                handle_stream();
+        }
+
+        uint64_t now = monotonic_ms();
+        if (now - last_state >= 500) {
+            write_state();
+            last_state = now;
+        }
+        if (g.eq_dirty && now - g.eq_dirty_since >= 1200) {
+            if (!shelf_eq_save(g.eq_cfg_path, &g.eq))
+                shelf_log("cannot write %s: %s", g.eq_cfg_path, strerror(errno));
+            g.eq_dirty = false;
+        }
+    }
+
+    if (g.eq_dirty) {
+        if (!shelf_eq_save(g.eq_cfg_path, &g.eq))
+            shelf_log("cannot write %s: %s", g.eq_cfg_path, strerror(errno));
+        g.eq_dirty = false;
+    }
+    if (g.client_fd >= 0) stream_reset("shutdown");
+    close(ctl_fd);
+    close(pcm_fd);
+    unlink(SHELF_AUDIOD_CTL);
+    unlink(SHELF_AUDIOD_PCM);
+    unlink(SHELF_AUDIOD_STATE);
+    shelf_log("shelf-audiod exited");
+    return 0;
+}

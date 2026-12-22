@@ -83,18 +83,24 @@ HOST_CJSON := $(BUILD_HOST)/cjson/cJSON.o
 TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 
 UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
-	src/shelf_storage.c src/shelf_audio.c src/shelf_eq.c src/shelf_ui.c \
-	src/shelf_music_ui.c src/shelf_eq_ui.c src/calculator_engine.c \
-	src/shelf_notify.c src/shelf_notify_ui.c \
+	src/shelf_storage.c src/shelf_audio.c src/shelf_audioc.c src/shelf_eq.c \
+	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c \
+	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
-DAEMON_COMMON_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_eq.c src/shelf_dsp.c src/shelf_tags.c src/shelf_library.c src/shelfd.c src/vorbis_decoder.c
+AUDIOD_SRCS := src/shelf_log.c src/shelf_eq.c src/shelf_dsp.c src/shelf_audiod.c
+HOST_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_null.c
+TARGET_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_tinyalsa.c
+TARGET_TEST_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_null.c
+
+MUSICD_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_audioc.c src/shelf_tags.c \
+	src/shelf_library.c src/shelf_music.c src/vorbis_decoder.c
 TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c src/mp4_demux.c
-HOST_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) src/shelf_aout_null.c
-TARGET_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) $(TARGET_DECODER_SRCS) src/shelf_aout_tinyalsa.c
-TARGET_TEST_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) $(TARGET_DECODER_SRCS) src/shelf_aout_null.c
+HOST_MUSICD_SRCS := $(MUSICD_SRCS)
+TARGET_MUSICD_SRCS := $(MUSICD_SRCS) $(TARGET_DECODER_SRCS)
+TARGET_TEST_MUSICD_SRCS := $(TARGET_MUSICD_SRCS)
 STB_VORBIS_SRC := third_party/stb_vorbis/stb_vorbis.c
 STB_VORBIS_OBJ_HOST := $(BUILD_HOST)/stb_vorbis.o
 STB_VORBIS_OBJ_TARGET := $(BUILD_TARGET)/stb_vorbis.o
@@ -112,17 +118,20 @@ TARGET_DECODER_LIBS := $(FAAD2_OBJS) $(OPUS_OBJS) $(OGG_OBJS) $(OPUSFILE_OBJS)
 
 HOST_UI_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_UI_SRCS))
 TARGET_UI_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_UI_SRCS))
-HOST_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_DAEMON_SRCS))
-TARGET_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_DAEMON_SRCS))
-TARGET_TEST_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_DAEMON_SRCS))
+HOST_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_AUDIOD_SRCS))
+TARGET_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_AUDIOD_SRCS))
+TARGET_TEST_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_AUDIOD_SRCS))
+HOST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_MUSICD_SRCS))
+TARGET_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_MUSICD_SRCS))
+TARGET_TEST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_MUSICD_SRCS))
 
 .PHONY: all host target test-daemon video-test clean
 
 all: host target
 
-host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelfd
-target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelfd
-test-daemon: $(BUILD_TARGET)/shelfd_test
+host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd
+target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd
+test-daemon: $(BUILD_TARGET)/shelf-audiod_test $(BUILD_TARGET)/shelf-musicd_test
 video-test: $(BUILD_HOST)/video_test $(BUILD_TARGET)/video_test
 
 $(BUILD_HOST)/lvgl/%.o: $(LVGL_DIR)/src/%.c
@@ -196,16 +205,25 @@ $(BUILD_TARGET)/%.o: src/%.c
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_CJSON)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
-$(BUILD_HOST)/shelfd: $(HOST_DAEMON_OBJS) $(STB_VORBIS_OBJ_HOST)
+$(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
+	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
+
+$(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
-$(BUILD_TARGET)/shelfd: $(TARGET_DAEMON_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_TINYALSA_OBJS) $(TARGET_DECODER_LIBS)
+$(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
-$(BUILD_TARGET)/shelfd_test: $(TARGET_TEST_DAEMON_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
+$(BUILD_TARGET)/shelf-musicd: $(TARGET_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
+	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-audiod_test: $(TARGET_TEST_AUDIOD_OBJS)
+	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-musicd_test: $(TARGET_TEST_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_HOST)/video_test: $(VIDEO_HOST_OBJS) $(MPEG2_HOST_OBJS)

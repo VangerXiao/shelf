@@ -1,5 +1,5 @@
 #include "shelf_eq_ui.h"
-#include "shelf_audio.h"
+#include "shelf_audioc.h"
 #include "shelf_eq.h"
 
 #include <stdbool.h>
@@ -72,7 +72,7 @@ static void toggle_cb(lv_event_t * e)
 {
     (void) e;
     g_cfg.enabled = !g_cfg.enabled;
-    shelf_audio_command("eq %s", g_cfg.enabled ? "on" : "off");
+    shelf_audioc_command("eq %s", g_cfg.enabled ? "on" : "off");
     update_toggle_label();
 }
 
@@ -85,7 +85,7 @@ static void preset_arrow_cb(lv_event_t * e)
     if (g_cfg.preset < 0) next = *dir > 0 ? 0 : count - 1;
     else next = (g_cfg.preset + *dir + count) % count;
     shelf_eq_set_preset(&g_cfg, next);
-    shelf_audio_command("eq preset %d", next);
+    shelf_audioc_command("eq preset %d", next);
     apply_config_to_widgets();
 }
 
@@ -99,7 +99,7 @@ static void band_cb(lv_event_t * e)
     g_cfg.preset = -1;
     update_value_label(band);
     update_preset_label();
-    shelf_audio_command("eq band %d %d", band, value);
+    shelf_audioc_command("eq band %d %d", band, value);
 }
 
 static void reset_cb(lv_event_t * e)
@@ -108,7 +108,7 @@ static void reset_cb(lv_event_t * e)
     bool enabled = g_cfg.enabled;
     shelf_eq_defaults(&g_cfg);
     g_cfg.enabled = enabled;
-    shelf_audio_command("eq reset");
+    shelf_audioc_command("eq reset");
     apply_config_to_widgets();
 }
 
@@ -257,7 +257,7 @@ void shelf_eq_ui_build_panel(lv_obj_t * parent)
 {
     shelf_eq_ui_reset();
     shelf_eq_defaults(&g_cfg);
-    shelf_eq_load(SHELFD_EQ, &g_cfg);
+    shelf_eq_load(SHELF_AUDIOD_EQ, &g_cfg);
     build_panel(parent);
     apply_config_to_widgets();
 }

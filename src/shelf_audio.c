@@ -68,7 +68,6 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
             have_state = true;
         } else if (strcmp(key, "track") == 0) out->track = atoi(val);
         else if (strcmp(key, "total") == 0) out->total = atoi(val);
-        else if (strcmp(key, "volume") == 0) out->volume = atoi(val);
         else if (strcmp(key, "scanning") == 0) out->scanning = atoi(val) != 0;
         else if (strcmp(key, "position_ms") == 0) out->position_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "duration_ms") == 0) out->duration_ms = strtoull(val, NULL, 10);

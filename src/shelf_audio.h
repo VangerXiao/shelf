@@ -6,13 +6,11 @@
 #include <stdint.h>
 
 #include "shelf_tags.h"
-#include "shelf_eq.h"
 
-/* Files exchanged with the background audio service on tmpfs. */
+/* Files exchanged with the background music service on tmpfs. */
 #define SHELFD_FIFO  "/tmp/shelfd.fifo"
 #define SHELFD_STATE "/tmp/shelfd.state"
 #define SHELFD_LIST  "/tmp/shelfd.list"
-#define SHELFD_EQ    "/tmp/shelfd.eq"
 
 #define SHELF_AUDIO_PATH_LEN 768
 
@@ -26,7 +24,6 @@ typedef struct {
     int state;
     int track;
     int total;
-    int volume;
     bool scanning;
     uint64_t position_ms;
     uint64_t duration_ms;
@@ -45,7 +42,7 @@ typedef struct {
     int track;
 } shelf_audio_track_t;
 
-/* Send one command line to shelfd. Returns 0 when the daemon accepted it. */
+/* Send one command line to shelf-musicd. Returns 0 when accepted. */
 int shelf_audio_command(const char * fmt, ...);
 bool shelf_audio_read_state(shelf_audio_state_t * out);
 int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count);

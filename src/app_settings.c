@@ -1,5 +1,5 @@
 #include "shelf_app_api.h"
-#include "shelf_audio.h"
+#include "shelf_audioc.h"
 #include "shelf_eq_ui.h"
 
 #include <stdbool.h>
@@ -87,7 +87,7 @@ static void volume_changed_cb(lv_event_t * e)
     char text[16];
     snprintf(text, sizeof(text), "%d%%", v);
     lv_label_set_text(g_volume_value, text);
-    shelf_audio_command("volume %d", v);
+    shelf_audioc_command("set_volume %d", v);
 }
 
 static void build_header(const char * title_text, const char * subtitle_text,
@@ -180,8 +180,8 @@ static void build_audio_page(void)
     build_header("音频输出", "系统音量与输出路由", true);
 
     int volume = 60;
-    shelf_audio_state_t state;
-    if (shelf_audio_read_state(&state) &&
+    shelf_audioc_state_t state;
+    if (shelf_audioc_read_state(&state) &&
         state.volume >= 0 && state.volume <= 100)
         volume = state.volume;
 

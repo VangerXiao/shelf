@@ -1,0 +1,43 @@
+#ifndef SHELF_AUDIOC_H
+#define SHELF_AUDIOC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Runtime files of the system audio service (shelf-audiod). */
+#define SHELF_AUDIOD_CTL   "/tmp/shelf-audiod.ctl"
+#define SHELF_AUDIOD_PCM   "/tmp/shelf-audiod.pcm"
+#define SHELF_AUDIOD_STATE "/tmp/shelf-audiod.state"
+#define SHELF_AUDIOD_EQ    "/tmp/shelf-audiod.eq"
+
+#define SHELF_AUDIOC_PROTO_VERSION 1
+
+typedef struct {
+    int version;
+    int volume;        /* 0..100 */
+    bool muted;
+    char output[32];   /* internal; future: usb_dac_card, ... */
+    bool eq_enabled;
+    int eq_preset;
+    bool streaming;
+    char source[33];   /* app id of the active PCM client, or empty */
+    unsigned int rate;
+} shelf_audioc_state_t;
+
+/* Sends one control command to shelf-audiod ("set_volume 30", "set_mute 1",
+ * "eq preset 2", "get_status", ...). Returns 0 when the service replied ok. */
+int shelf_audioc_command(const char * fmt, ...);
+bool shelf_audioc_read_state(shelf_audioc_state_t * out);
+
+/* PCM client: connects to the audio service and negotiates a stream.
+ * Returns a socket fd on success (handshake already done) or -1. */
+int shelf_audioc_stream_open(unsigned int rate, unsigned int channels,
+                             const char * format, const char * app_id, int priority);
+/* Sends interleaved s16le frames to the stream; 0 on success, -1 on error. */
+int shelf_audioc_stream_write(int fd, const int16_t * interleaved,
+                              uint32_t frames, unsigned int channels);
+/* Asks the service to drop the active stream immediately (no drain). */
+int shelf_audioc_stream_abort(void);
+
+#endif
