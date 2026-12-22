@@ -397,16 +397,25 @@ static void home_bar_clicked_cb(lv_event_t * e)
  * boot back to HiByOS first, so the device does not land in Shelf again. */
 static void set_next_boot_stock(void)
 {
-    FILE * f = fopen("/boot_target.txt", "w");
-    if (f) {
+    static const char * paths[] = {
+        "/card/.Firmware/boot_target.txt",
+        "/boot_target.txt",
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        FILE * f = fopen(paths[i], "w");
+        if (!f) {
+            shelf_log("cannot write %s: %s", paths[i], strerror(errno));
+            continue;
+        }
         fputs("stock\n", f);
         fflush(f);
         fsync(fileno(f));
         fclose(f);
-        shelf_log("next boot target: stock");
-    } else {
-        shelf_log("cannot write /boot_target.txt: %s", strerror(errno));
+        shelf_log("next boot target: stock (%s)", paths[i]);
+        sync();
+        return;
     }
+    shelf_log("could not write the next-boot marker");
     sync();
 }
 

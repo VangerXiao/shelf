@@ -74,6 +74,19 @@ int main(void)
     if (mount("tmpfs", "/tmp", "tmpfs", 0, "mode=1777") != 0)
         log_line("tmpfs mount failed: %d", errno);
 
+    /* Expose the whole card inside the chroot. The hook already mounts it on
+     * the HiByOS side; this second mount (same device) gives Shelf a reliable
+     * writable path for the next-boot marker and, later, the user's Music
+     * folder. Failure is not fatal: the hook's boot-target bind stays as a
+     * fallback. */
+    mkdir("/card", 0755);
+    if (mount("/dev/mmcblk0p1", "/card", "exfat", 0, NULL) == 0)
+        log_line("card mounted at /card");
+    else if (mount("/dev/mmcblk0p1", "/card", "vfat", 0, NULL) == 0)
+        log_line("card mounted at /card (vfat)");
+    else
+        log_line("card mount at /card failed: %d", errno);
+
     log_line("=== shelf boot %ld", (long) time(NULL));
 
     if (copy_file(APP_SRC, APP_RUN) != 0) {
