@@ -124,6 +124,9 @@ TARGET_TEST_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_
 HOST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_MUSICD_SRCS))
 TARGET_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_MUSICD_SRCS))
 TARGET_TEST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_MUSICD_SRCS))
+HOST_SRC_DEPS := $(patsubst src/%.c,$(BUILD_HOST)/%.d,$(sort $(HOST_UI_SRCS) $(HOST_AUDIOD_SRCS) $(HOST_MUSICD_SRCS)))
+TARGET_SRC_DEPS := $(patsubst src/%.c,$(BUILD_TARGET)/%.d,$(sort $(TARGET_UI_SRCS) $(TARGET_AUDIOD_SRCS) $(TARGET_TEST_AUDIOD_SRCS) $(TARGET_MUSICD_SRCS)))
+-include $(HOST_SRC_DEPS) $(TARGET_SRC_DEPS)
 
 .PHONY: all host target test-daemon video-test clean
 
@@ -196,11 +199,11 @@ $(BUILD_TARGET)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 
 $(BUILD_HOST)/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_TARGET)/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
+	$(TARGET_CC) $(TARGET_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_CJSON)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)

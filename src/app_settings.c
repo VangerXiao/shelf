@@ -23,6 +23,8 @@ static const char * const g_rgain_subs[] = {
     "使用每首曲目的 ReplayGain 音轨增益",
     "使用 ReplayGain 专辑增益（整张专辑电平一致）",
 };
+static const char * const g_output_keys[] = {"internal", "usb_dac"};
+static const char * const g_output_titles[] = {"内置音频", "外接 USB DAC"};
 
 static const shelf_app_t * g_app;
 static lv_obj_t * g_root;
@@ -30,6 +32,10 @@ static lv_obj_t * g_volume_slider;
 static lv_obj_t * g_volume_value;
 static lv_obj_t * g_rgain_rows[3];
 static lv_obj_t * g_rgain_marks[3];
+static lv_obj_t * g_output_rows[2];
+static lv_obj_t * g_output_marks[2];
+static lv_obj_t * g_output_subs[2];
+static uint32_t g_last_refresh;
 static int g_page = PAGE_ROOT;
 static int g_pending_page = -1;
 
@@ -70,6 +76,12 @@ static void switch_page_async(void * user_data)
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
     }
+    for (int i = 0; i < 2; i++) {
+        g_output_rows[i] = NULL;
+        g_output_marks[i] = NULL;
+        g_output_subs[i] = NULL;
+    }
+    g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
     else if (g_page == PAGE_AUDIO) build_audio_page();
@@ -106,6 +118,83 @@ static void volume_changed_cb(lv_event_t * e)
     snprintf(text, sizeof(text), "%d%%", v);
     lv_label_set_text(g_volume_value, text);
     shelf_audioc_command("set_volume %d", v);
+}
+
+static void audio_output_refresh(void)
+{
+    shelf_audioc_state_t st;
+    bool ok = shelf_audioc_read_state(&st);
+    int sel = (ok && strcmp(st.output, "usb_dac") == 0) ? 1 : 0;
+    for (int i = 0; i < 2; i++) {
+        if (g_output_rows[i])
+            lv_obj_set_style_bg_opa(g_output_rows[i],
+                                    ok && i == sel ? 20 : 8, 0);
+        if (g_output_marks[i])
+            lv_obj_set_style_text_opa(g_output_marks[i],
+                                      ok && i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    if (g_output_subs[1]) {
+        char text[80];
+        if (!ok || !st.usb_dac)
+            snprintf(text, sizeof(text), "未检测到 USB DAC");
+        else if (st.usb_dac_name[0])
+            snprintf(text, sizeof(text), "%s", st.usb_dac_name);
+        else
+            snprintf(text, sizeof(text), "已连接");
+        lv_label_set_text(g_output_subs[1], text);
+        lv_obj_set_style_text_color(g_output_subs[1],
+                                    lv_color_hex(st.usb_dac ? 0x9AA6B8 : 0x6B7385), 0);
+    }
+}
+
+static void output_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx > 1) return;
+    if (idx == 1) {
+        shelf_audioc_state_t st;
+        if (!shelf_audioc_read_state(&st) || !st.usb_dac) {
+            audio_output_refresh();
+            return;
+        }
+    }
+    shelf_audioc_command("set_output %s", g_output_keys[idx]);
+    audio_output_refresh();
+}
+
+static void build_output_row(int idx, int y)
+{
+    lv_obj_t * row = ui_obj(g_root, 20, y, 440, 78);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(row, 8, 0);
+    lv_obj_set_style_radius(row, 20, 0);
+    lv_obj_add_event_cb(row, output_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) idx);
+    g_output_rows[idx] = row;
+
+    lv_obj_t * title = lv_label_create(row);
+    lv_label_set_text(title, g_output_titles[idx]);
+    set_font(title, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_set_pos(title, 22, 12);
+
+    lv_obj_t * sub = lv_label_create(row);
+    lv_label_set_text(sub, idx == 0 ? "耳机 / 线路输出" : "未检测到 USB DAC");
+    set_font(sub, g_font_12);
+    lv_obj_set_style_text_color(sub, lv_color_hex(0x9AA6B8), 0);
+    lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(sub, 22, 44);
+    lv_obj_set_size(sub, 340, 18);
+    g_output_subs[idx] = sub;
+
+    lv_obj_t * mark = lv_label_create(row);
+    lv_label_set_text(mark, "已选");
+    set_font(mark, g_font_12);
+    lv_obj_set_style_text_color(mark, lv_color_hex(0x7FB8FF), 0);
+    lv_obj_set_pos(mark, 386, 30);
+    g_output_marks[idx] = mark;
 }
 
 static void build_header(const char * title_text, const char * subtitle_text,
@@ -208,7 +297,7 @@ static void build_audio_page(void)
     lv_label_set_text(label, "系统音量");
     set_font(label, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
-    lv_obj_set_pos(label, 30, 150);
+    lv_obj_set_pos(label, 30, 140);
 
     g_volume_value = lv_label_create(g_root);
     char text[16];
@@ -217,12 +306,12 @@ static void build_audio_page(void)
     set_font(g_volume_value, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(g_volume_value, lv_color_hex(0x7FB8FF), 0);
     lv_obj_set_style_text_align(g_volume_value, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(g_volume_value, 360, 150);
+    lv_obj_set_pos(g_volume_value, 360, 140);
     lv_obj_set_width(g_volume_value, 90);
 
     g_volume_slider = lv_slider_create(g_root);
     lv_obj_remove_style_all(g_volume_slider);
-    lv_obj_set_pos(g_volume_slider, 30, 196);
+    lv_obj_set_pos(g_volume_slider, 30, 184);
     lv_obj_set_size(g_volume_slider, 420, 32);
     lv_slider_set_range(g_volume_slider, 0, 100);
     lv_slider_set_value(g_volume_slider, volume, LV_ANIM_OFF);
@@ -244,7 +333,24 @@ static void build_audio_page(void)
     lv_label_set_text(hint, "全局音量 · 影响音乐和后续接入的应用");
     set_font(hint, g_font_12);
     lv_obj_set_style_text_color(hint, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(hint, 30, 246);
+    lv_obj_set_pos(hint, 30, 228);
+
+    lv_obj_t * out_title = lv_label_create(g_root);
+    lv_label_set_text(out_title, "输出设备");
+    set_font(out_title, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(out_title, lv_color_white(), 0);
+    lv_obj_set_pos(out_title, 30, 284);
+
+    build_output_row(0, 322);
+    build_output_row(1, 410);
+
+    lv_obj_t * out_hint = lv_label_create(g_root);
+    lv_label_set_text(out_hint, "USB DAC 使用软件音量 · 切换输出不中断当前播放");
+    set_font(out_hint, g_font_12);
+    lv_obj_set_style_text_color(out_hint, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(out_hint, 30, 504);
+
+    audio_output_refresh();
 }
 
 static void rgain_apply_marks(int sel)
@@ -328,6 +434,12 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
     }
+    for (int i = 0; i < 2; i++) {
+        g_output_rows[i] = NULL;
+        g_output_marks[i] = NULL;
+        g_output_subs[i] = NULL;
+    }
+    g_last_refresh = lv_tick_get();
 
     g_root = lv_obj_create(parent);
     lv_obj_remove_style_all(g_root);
@@ -351,12 +463,27 @@ static void app_settings_destroy(void)
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
     }
+    for (int i = 0; i < 2; i++) {
+        g_output_rows[i] = NULL;
+        g_output_marks[i] = NULL;
+        g_output_subs[i] = NULL;
+    }
     g_app = NULL;
+}
+
+static void app_settings_tick(void)
+{
+    if (g_page != PAGE_AUDIO) return;
+    uint32_t now = lv_tick_get();
+    if (now - g_last_refresh < 500) return;
+    g_last_refresh = now;
+    audio_output_refresh();
 }
 
 static const shelf_app_ops_t g_settings_ops = {
     .id = "settings",
     .create = app_settings_create,
+    .tick = app_settings_tick,
     .destroy = app_settings_destroy,
 };
 SHELF_APP_REGISTER(g_settings_ops);

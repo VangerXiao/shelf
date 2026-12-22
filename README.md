@@ -18,6 +18,7 @@ TF card (.Firmware/shelf/)                device
   music.db          ── same bind ────────→ /opt/shelf/music.db    (library cache)
   audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
   music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode + ReplayGain)
+  output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
@@ -42,8 +43,9 @@ the hook/menu do.
 - The launcher discovers built-in modules through `shelf_app_api.h`; it does
   not contain app-id branches.
 - Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
-  **设置 → 音频输出** owns system volume and **设置 → 播放** selects the
-  ReplayGain mode. They talk to the system audio/music services; see
+  **设置 → 音频输出** owns system volume and output routing (internal / USB
+  DAC); and **设置 → 播放** selects the ReplayGain mode. They talk to the
+  system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
@@ -107,13 +109,18 @@ Playback features in `shelf-musicd`:
 
 Two background processes are started by the boot stub:
 
-- `shelf-audiod` — the system audio service. It owns ALSA (card 0 / device 0
-  via tinyalsa, S16_LE stereo), system volume/mute, the global 10-band EQ/DSP,
-  audio focus and the PCM client socket. The codec volume is driven through
-  `Left Playback Volume` / `Right Playback Volume` (raw 49 for the 60% point);
-  if those controls are absent it falls back to a software gain on the same dB
-  curve. The R1 has no speaker: wired headphones (or a Bluetooth output) are
-  required to hear anything.
+- `shelf-audiod` — the system audio service. It owns ALSA output (card 0 /
+  device 0 via tinyalsa, S16_LE stereo), system volume/mute, the global 10-band
+  EQ/DSP, audio focus, output routing and the PCM client socket. External USB
+  Audio class devices are discovered from `/proc/asound/cards` (polled every
+  second); selecting one opens that card and saves the route in `output.cfg`.
+  The internal codec volume is driven through `Left Playback Volume` /
+  `Right Playback Volume` (raw 49 for the 60% point); USB DACs use a software
+  gain on the same dB curve (the same fallback applies when the codec controls
+  are absent). Switching output reopens the PCM device without closing the
+  client stream; unplugging an active USB DAC resets the stream and falls back
+  to internal. The R1 has no speaker: wired headphones (or a Bluetooth output)
+  are required to hear anything.
 - `shelf-musicd` — the music service. It scans/tags the library, manages the
   queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus into PCM frames, which it
   streams to `shelf-audiod`. It never opens ALSA itself.
@@ -122,15 +129,15 @@ Files on tmpfs:
 
 - `/tmp/shelf-audiod.ctl` — versioned control socket (`v1 <cmd>\n` →
   `ok ...` / `err ...`): `get_status`, `set_volume <0..100>`, `set_mute <0|1>`,
-  `set_output <name>`, `eq on|off`, `eq preset <n>`, `eq band <b> <dB>`,
+  `set_output <internal|usb_dac>`, `eq on|off`, `eq preset <n>`, `eq band <b> <dB>`,
   `eq reset`, `stream_abort`, `quit`.
 - `/tmp/shelf-audiod.pcm` — PCM client socket. Handshake
   `v1 open rate=<hz> channels=2 format=s16le app=<id> priority=<n>\n`,
   reply `ok stream=1 period=<frames>` or `err busy|bad_request|...`, then raw
   interleaved S16_LE frames until EOF. One active stream; a higher priority
   (or the same app id) preempts the current one.
-- `/tmp/shelf-audiod.state` — volume, mute, output, EQ and stream state
-  (written on change and every 500 ms).
+- `/tmp/shelf-audiod.state` — volume, mute, output, `usb_dac`, `usb_dac_name`,
+  EQ and stream state (written on change and every 500 ms).
 - `/tmp/shelf-audiod.eq` — current equalizer snapshot.
 - `/tmp/shelfd.fifo`, `/tmp/shelfd.state`, `/tmp/shelfd.list` — Music UI
   commands (`play [n]`, `toggle`, `pause`, `resume`, `stop`, `next`, `prev`,
@@ -146,6 +153,16 @@ Vocal / Bass Boost / Treble Boost presets and a reset action. The DSP is Shelf's
 own RBJ peaking-biquad implementation with an automatic pre-attenuation and a
 peak limiter. Settings are applied to the background stream at the next audio
 block boundary and saved to `audio.cfg` on the card (debounced; also on shutdown).
+
+## Audio output
+
+**设置 → 音频输出** owns system volume and the output route: internal
+(headphone/line) or an external USB DAC. When a USB DAC is attached it appears
+with its ALSA card name; selecting it routes playback (and any active stream)
+to that card with software volume. The preference is saved in `output.cfg` and
+is applied whenever the DAC is attached; without it playback falls back to
+internal. The R1's USB host role and real USB DAC hotplug still need a hardware
+pass.
 
 ## Video
 
@@ -201,11 +218,15 @@ Split into `shelf-audiod` (system audio) and `shelf-musicd` (music), with the
 full Music-library scanner/cache, implemented and covered by host/QEMU tests
 awaiting the next device pass. Music service Phase 2 (queue modes, seek,
 gapless, ReplayGain with persistent `music.cfg`, Music app progress/mode
-controls, Settings 播放 page) is implemented and host/QEMU tested. Built-in app registry,
+controls, Settings 播放 page) is implemented and host/QEMU tested. Phase 3
+external USB DAC output (device discovery, selection, hotplug fallback,
+persistent `output.cfg`, mid-stream route switch) and the Settings 音频输出
+page are implemented and host-tested; real R1 USB DAC/hotplug behavior still
+needs a device pass. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
-next: USB DAC output page, external app runtime (fork/exec, framebuffer and
-input hand-over), queue add/remove UI, persisting icon order, album art/lyrics,
-search, and verification of the full card library on the R1. Video (P0):
+next: external app runtime (fork/exec, framebuffer and input hand-over), queue
+add/remove UI, persisting icon order, album art/lyrics, search, and
+verification of the full card library on the R1. Video (P0):
 MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
 framebuffer output, rotation, audio sync and the Shelf UI are next.

@@ -3,16 +3,30 @@
 
 #include <stdint.h>
 
+#define SHELF_AOUT_MAX_DEVICES 4
+
+typedef struct {
+    char id[16];     /* "internal" or "usb_dac" */
+    char label[64];  /* display name */
+    int card;        /* ALSA card number */
+    int device;      /* ALSA device number */
+    int usb;         /* 1 for USB Audio class cards */
+} shelf_aout_device_t;
+
 typedef struct shelf_aout shelf_aout_t;
 
-shelf_aout_t * shelf_aout_open(unsigned int rate, unsigned int channels);
+/* Lists available playback outputs. Entry 0 is always the internal output;
+ * a USB DAC is appended when one is detected. Returns the number of entries. */
+int shelf_aout_list_devices(shelf_aout_device_t * out, int max);
+
+shelf_aout_t * shelf_aout_open(int card, int device, unsigned int rate, unsigned int channels);
 int shelf_aout_write(shelf_aout_t * a, const int16_t * frames, unsigned int frame_count);
 void shelf_aout_drain(shelf_aout_t * a);
 void shelf_aout_close(shelf_aout_t * a);
 
-/* Sets the codec's Left/Right Playback Volume raw value. Returns 1 when the
- * hardware volume controls were written, 0 when unavailable. Raw 0 is the
- * loudest setting; higher values attenuate. */
-int shelf_aout_set_volume_raw(int raw);
+/* Sets the internal codec's Left/Right Playback Volume raw value. Returns 1
+ * when the hardware volume controls were written, 0 when unavailable. Raw 0
+ * is the loudest setting; higher values attenuate. */
+int shelf_aout_set_volume_raw(int card, int raw);
 
 #endif

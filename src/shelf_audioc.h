@@ -17,7 +17,9 @@ typedef struct {
     int version;
     int volume;        /* 0..100 */
     bool muted;
-    char output[32];   /* internal; future: usb_dac_card, ... */
+    char output[32];   /* internal or usb_dac */
+    bool usb_dac;      /* a USB DAC is currently detected */
+    char usb_dac_name[64];
     bool eq_enabled;
     int eq_preset;
     bool streaming;

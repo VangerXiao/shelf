@@ -53,6 +53,11 @@ typedef struct {
     int use_sw_gain;
     int sw_gain_percent;
     char output[32];
+    char output_pref[32];
+    char output_cfg_path[PATH_MAX];
+    bool usb_present;
+    int usb_card;
+    char usb_label[64];
     shelf_eq_config_t eq;
     char eq_cfg_path[PATH_MAX];
     bool eq_dirty;
@@ -108,7 +113,8 @@ static int volume_percent_to_sw_gain(int percent)
 static void apply_volume(void)
 {
     int raw = volume_percent_to_raw(g.volume);
-    int hw = shelf_aout_set_volume_raw(raw);
+    /* The internal codec has hardware volume; USB DACs use software gain. */
+    int hw = strcmp(g.output, "usb_dac") == 0 ? 0 : shelf_aout_set_volume_raw(0, raw);
     g.use_sw_gain = hw ? 0 : 1;
     g.sw_gain_percent = hw ? 100 : volume_percent_to_sw_gain(g.volume);
     shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%d%%%s",
@@ -125,6 +131,8 @@ static void write_state(void)
     fprintf(f, "volume=%d\n", g.volume);
     fprintf(f, "muted=%d\n", g.muted ? 1 : 0);
     fprintf(f, "output=%s\n", g.output);
+    fprintf(f, "usb_dac=%d\n", g.usb_present ? 1 : 0);
+    fprintf(f, "usb_dac_name=%s\n", g.usb_present ? g.usb_label : "");
     fprintf(f, "eq_enabled=%d\n", g.eq.enabled ? 1 : 0);
     fprintf(f, "eq_preset=%d\n", g.eq.preset);
     fprintf(f, "streaming=%d\n", streaming ? 1 : 0);
@@ -185,6 +193,120 @@ static void stream_finish_drain(void)
 {
     if (g.aout) shelf_aout_drain(g.aout);
     stream_reset("end of stream");
+}
+
+/* --------------------------------------------------------- output routing */
+
+static const char * effective_output(void)
+{
+    if (strcmp(g.output_pref, "usb_dac") == 0 && g.usb_present) return "usb_dac";
+    return "internal";
+}
+
+static int output_card_for(const char * name)
+{
+    if (strcmp(name, "usb_dac") == 0 && g.usb_present) return g.usb_card;
+    return 0;
+}
+
+/* Switches the active route. If a stream is playing, the PCM device is
+ * reopened on the new card; on failure the old device stays active. */
+static int retarget_output(const char * target)
+{
+    if (strcmp(g.output, target) == 0) return 0;
+    if (g.client_fd >= 0 && g.aout) {
+        shelf_aout_t * na = shelf_aout_open(output_card_for(target), 0,
+                                            g.rate, g.channels);
+        if (!na) return -1;
+        shelf_aout_close(g.aout);
+        g.aout = na;
+    }
+    snprintf(g.output, sizeof(g.output), "%s", target);
+    shelf_log("output: route %s", g.output);
+    return 0;
+}
+
+static void update_output_presence(void)
+{
+    shelf_aout_device_t devs[SHELF_AOUT_MAX_DEVICES];
+    int n = shelf_aout_list_devices(devs, SHELF_AOUT_MAX_DEVICES);
+    bool usb = false;
+    int card = -1;
+    char label[64] = "";
+    for (int i = 0; i < n; i++) {
+        if (!devs[i].usb) continue;
+        usb = true;
+        card = devs[i].card;
+        snprintf(label, sizeof(label), "%s", devs[i].label);
+        break;
+    }
+    if (usb == g.usb_present &&
+        (!usb || (card == g.usb_card && strcmp(label, g.usb_label) == 0)))
+        return;
+
+    bool had = g.usb_present;
+    g.usb_present = usb;
+    g.usb_card = card;
+    snprintf(g.usb_label, sizeof(g.usb_label), "%s", label);
+    if (usb)
+        shelf_log("output: USB DAC detected: %s (card %d)", g.usb_label, g.usb_card);
+    else if (had)
+        shelf_log("output: USB DAC removed");
+
+    const char * target = effective_output();
+    if (strcmp(g.output, target) == 0) {
+        write_state();
+        return;
+    }
+    if (strcmp(target, "internal") == 0) {
+        if (g.client_fd >= 0) stream_reset("output removed");
+        snprintf(g.output, sizeof(g.output), "internal");
+        apply_volume();
+    } else if (retarget_output("usb_dac") != 0) {
+        shelf_log("output: cannot open USB DAC %s", g.usb_label);
+    } else {
+        apply_volume();
+    }
+    write_state();
+}
+
+static void load_output_cfg(void)
+{
+    snprintf(g.output_pref, sizeof(g.output_pref), "internal");
+    snprintf(g.output, sizeof(g.output), "internal");
+    FILE * f = fopen(g.output_cfg_path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char * nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        if (strncmp(line, "output=", 7) != 0) continue;
+        const char * v = line + 7;
+        if (strcmp(v, "usb_dac") == 0)
+            snprintf(g.output_pref, sizeof(g.output_pref), "usb_dac");
+        else if (strcmp(v, "internal") == 0)
+            snprintf(g.output_pref, sizeof(g.output_pref), "internal");
+    }
+    fclose(f);
+}
+
+static void save_output_cfg(void)
+{
+    char tmp[PATH_MAX + 8];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g.output_cfg_path) >= (int) sizeof(tmp))
+        return;
+    FILE * f = fopen(tmp, "w");
+    if (!f) {
+        shelf_log("cannot write %s: %s", g.output_cfg_path, strerror(errno));
+        return;
+    }
+    fprintf(f, "# shelf audio output\noutput=%s\n", g.output_pref);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (rename(tmp, g.output_cfg_path) != 0)
+        shelf_log("cannot write %s: %s", g.output_cfg_path, strerror(errno));
 }
 
 /* Processes one block in place: system EQ + volume/mute gain, then output.
@@ -324,10 +446,10 @@ static void handle_ctl_line(int fd, char * line)
 
     if (strcmp(cmd, "get_status") == 0) {
         reply_line(fd,
-                   "ok version=%d volume=%d muted=%d output=%s eq_enabled=%d "
+                   "ok version=%d volume=%d muted=%d output=%s usb_dac=%d eq_enabled=%d "
                    "eq_preset=%d streaming=%d rate=%u source=%s",
                    SHELF_AUDIOC_PROTO_VERSION, g.volume, g.muted ? 1 : 0,
-                   g.output, g.eq.enabled ? 1 : 0, g.eq.preset,
+                   g.output, g.usb_present ? 1 : 0, g.eq.enabled ? 1 : 0, g.eq.preset,
                    g.client_fd >= 0 ? 1 : 0,
                    g.client_fd >= 0 ? g.rate : 0u,
                    g.client_fd >= 0 ? g.client_app : "");
@@ -347,10 +469,21 @@ static void handle_ctl_line(int fd, char * line)
         write_state();
         reply_line(fd, "ok muted=%d", g.muted ? 1 : 0);
     } else if (strncmp(cmd, "set_output ", 11) == 0) {
-        if (strcmp(cmd + 11, "internal") == 0)
-            reply_line(fd, "ok output=internal");
-        else
+        const char * name = cmd + 11;
+        if (strcmp(name, "internal") != 0 && strcmp(name, "usb_dac") != 0) {
             reply_line(fd, "err unsupported_output");
+        } else if (strcmp(name, "usb_dac") == 0 && !g.usb_present) {
+            reply_line(fd, "err no_usb_dac");
+        } else if (retarget_output(name) != 0) {
+            reply_line(fd, "err output_unavailable");
+        } else {
+            snprintf(g.output_pref, sizeof(g.output_pref), "%s", name);
+            save_output_cfg();
+            apply_volume();
+            shelf_log("output: selected %s", g.output_pref);
+            write_state();
+            reply_line(fd, "ok output=%s", g.output);
+        }
     } else if (strcmp(cmd, "eq on") == 0) {
         g.eq.enabled = true;
         eq_changed();
@@ -482,7 +615,10 @@ static void handle_pcm_accept(int pcm_fd)
         }
     }
 
-    shelf_aout_t * aout = shelf_aout_open((unsigned int) rate, (unsigned int) channels);
+    const char * target = effective_output();
+    int card = output_card_for(target);
+    shelf_aout_t * aout = shelf_aout_open(card, 0, (unsigned int) rate,
+                                          (unsigned int) channels);
     if (!aout) {
         reply_line(fd, "err output_unavailable");
         close(fd);
@@ -506,8 +642,13 @@ static void handle_pcm_accept(int pcm_fd)
     g.aout = aout;
     g.pcm = pcm;
     g.pending_bytes = 0;
+    if (strcmp(g.output, target) != 0) {
+        snprintf(g.output, sizeof(g.output), "%s", target);
+        apply_volume();
+    }
     shelf_dsp_init(&g.dsp, (int) rate, &g.eq);
-    shelf_log("pcm: stream from %s (%luHz, %lu ch, priority %d)", app, rate, channels, priority);
+    shelf_log("pcm: stream from %s (%luHz, %lu ch, priority %d, output %s card %d)",
+              app, rate, channels, priority, g.output, card);
     reply_line(fd, "ok stream=1 period=%d", PERIOD_FRAMES);
     write_state();
 }
@@ -521,10 +662,14 @@ int main(void)
     memset(&g, 0, sizeof(g));
     g.client_fd = -1;
     g.volume = DEFAULT_VOLUME;
+    snprintf(g.output_pref, sizeof(g.output_pref), "internal");
     snprintf(g.output, sizeof(g.output), "internal");
 
     shelf_log("=== shelf-audiod starting (root=%s)", shelf_root());
 
+    shelf_path(g.output_cfg_path, sizeof(g.output_cfg_path), "/output.cfg");
+    load_output_cfg();
+    update_output_presence();
     apply_volume();
 
     shelf_path(g.eq_cfg_path, sizeof(g.eq_cfg_path), "/audio.cfg");
@@ -542,6 +687,7 @@ int main(void)
     write_state();
 
     uint64_t last_state = monotonic_ms();
+    uint64_t last_output_poll = last_state;
     while (!g.quit) {
         struct pollfd fds[3];
         fds[0].fd = ctl_fd;
@@ -572,6 +718,10 @@ int main(void)
         if (now - last_state >= 500) {
             write_state();
             last_state = now;
+        }
+        if (now - last_output_poll >= 1000) {
+            update_output_presence();
+            last_output_poll = now;
         }
         if (g.eq_dirty && now - g.eq_dirty_since >= 1200) {
             if (!shelf_eq_save(g.eq_cfg_path, &g.eq))

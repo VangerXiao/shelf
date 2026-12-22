@@ -134,6 +134,9 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
         else if (strcmp(key, "muted") == 0) out->muted = atoi(val) != 0;
         else if (strcmp(key, "output") == 0)
             snprintf(out->output, sizeof(out->output), "%s", val);
+        else if (strcmp(key, "usb_dac") == 0) out->usb_dac = atoi(val) != 0;
+        else if (strcmp(key, "usb_dac_name") == 0)
+            snprintf(out->usb_dac_name, sizeof(out->usb_dac_name), "%s", val);
         else if (strcmp(key, "eq_enabled") == 0) out->eq_enabled = atoi(val) != 0;
         else if (strcmp(key, "eq_preset") == 0) out->eq_preset = atoi(val);
         else if (strcmp(key, "streaming") == 0) out->streaming = atoi(val) != 0;
