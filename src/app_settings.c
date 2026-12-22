@@ -1,4 +1,5 @@
 #include "shelf_app_api.h"
+#include "shelf_audio.h"
 #include "shelf_audioc.h"
 #include "shelf_eq_ui.h"
 
@@ -12,18 +13,30 @@ enum {
     PAGE_ROOT = 0,
     PAGE_EQ,
     PAGE_AUDIO,
+    PAGE_PLAY,
+};
+
+static const char * const g_rgain_keys[] = {"off", "track", "album"};
+static const char * const g_rgain_titles[] = {"关闭", "按单曲增益", "按专辑增益"};
+static const char * const g_rgain_subs[] = {
+    "不调整音量，保持文件原始电平",
+    "使用每首曲目的 ReplayGain 音轨增益",
+    "使用 ReplayGain 专辑增益（整张专辑电平一致）",
 };
 
 static const shelf_app_t * g_app;
 static lv_obj_t * g_root;
 static lv_obj_t * g_volume_slider;
 static lv_obj_t * g_volume_value;
+static lv_obj_t * g_rgain_rows[3];
+static lv_obj_t * g_rgain_marks[3];
 static int g_page = PAGE_ROOT;
 static int g_pending_page = -1;
 
 static void build_root_page(void);
 static void build_eq_page(void);
 static void build_audio_page(void);
+static void build_play_page(void);
 
 static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -53,9 +66,14 @@ static void switch_page_async(void * user_data)
     lv_obj_clean(g_root);
     g_volume_slider = NULL;
     g_volume_value = NULL;
+    for (int i = 0; i < 3; i++) {
+        g_rgain_rows[i] = NULL;
+        g_rgain_marks[i] = NULL;
+    }
 
     if (g_page == PAGE_EQ) build_eq_page();
     else if (g_page == PAGE_AUDIO) build_audio_page();
+    else if (g_page == PAGE_PLAY) build_play_page();
     else build_root_page();
 }
 
@@ -167,6 +185,7 @@ static void build_root_page(void)
     build_header("设置", "系统与音频", false);
     build_row(150, "音效", "全局均衡器 · 影响所有播放源", PAGE_EQ);
     build_row(252, "音频输出", "系统音量与输出路由", PAGE_AUDIO);
+    build_row(354, "播放", "ReplayGain 音量平衡", PAGE_PLAY);
 }
 
 static void build_eq_page(void)
@@ -228,6 +247,76 @@ static void build_audio_page(void)
     lv_obj_set_pos(hint, 30, 246);
 }
 
+static void rgain_apply_marks(int sel)
+{
+    for (int i = 0; i < 3; i++) {
+        if (g_rgain_rows[i])
+            lv_obj_set_style_bg_opa(g_rgain_rows[i], i == sel ? 20 : 8, 0);
+        if (g_rgain_marks[i])
+            lv_obj_set_style_text_opa(g_rgain_marks[i], i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void rgain_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx > 2) return;
+    shelf_audio_command("rgain %s", g_rgain_keys[idx]);
+    rgain_apply_marks(idx);
+}
+
+static void build_play_page(void)
+{
+    build_header("播放", "ReplayGain 音量平衡", true);
+
+    lv_obj_t * desc = lv_label_create(g_root);
+    lv_label_set_text(desc, "按文件标签自动调整播放音量");
+    set_font(desc, g_font_12);
+    lv_obj_set_style_text_color(desc, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(desc, 30, 138);
+
+    int sel = 0;
+    shelf_audio_state_t st;
+    if (shelf_audio_read_state(&st)) {
+        for (int i = 0; i < 3; i++)
+            if (strcmp(st.rgain, g_rgain_keys[i]) == 0) sel = i;
+    }
+
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t * row = ui_obj(g_root, 20, 174 + i * 96, 440, 82);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(row, i == sel ? 20 : 8, 0);
+        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_add_event_cb(row, rgain_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_rgain_rows[i] = row;
+
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, g_rgain_titles[i]);
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(title, lv_color_white(), 0);
+        lv_obj_set_pos(title, 22, 12);
+
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, g_rgain_subs[i]);
+        set_font(sub, g_font_12);
+        lv_obj_set_style_text_color(sub, lv_color_hex(0x9AA6B8), 0);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(sub, 22, 46);
+        lv_obj_set_size(sub, 350, 18);
+
+        lv_obj_t * mark = lv_label_create(row);
+        lv_label_set_text(mark, "已选");
+        set_font(mark, g_font_12);
+        lv_obj_set_style_text_color(mark, lv_color_hex(0x7FB8FF), 0);
+        lv_obj_set_style_text_opa(mark, i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(mark, 386, 32);
+        g_rgain_marks[i] = mark;
+    }
+}
+
 static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     g_app = app;
@@ -235,6 +324,10 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     g_pending_page = -1;
     g_volume_slider = NULL;
     g_volume_value = NULL;
+    for (int i = 0; i < 3; i++) {
+        g_rgain_rows[i] = NULL;
+        g_rgain_marks[i] = NULL;
+    }
 
     g_root = lv_obj_create(parent);
     lv_obj_remove_style_all(g_root);
@@ -254,6 +347,10 @@ static void app_settings_destroy(void)
     g_root = NULL;
     g_volume_slider = NULL;
     g_volume_value = NULL;
+    for (int i = 0; i < 3; i++) {
+        g_rgain_rows[i] = NULL;
+        g_rgain_marks[i] = NULL;
+    }
     g_app = NULL;
 }
 

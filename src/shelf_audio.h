@@ -29,6 +29,8 @@ typedef struct {
     uint64_t duration_ms;
     char title[256];
     char error[256];
+    char mode[16];     /* sequential, repeat_all, repeat_one, shuffle */
+    char rgain[8];     /* off, track, album */
 } shelf_audio_state_t;
 
 /* One row of /tmp/shelfd.list. */

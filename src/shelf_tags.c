@@ -237,7 +237,82 @@ static void decode_text_value(uint8_t encoding, const uint8_t * body, size_t len
     tag_set(out, cap, tmp);
 }
 
+static bool parse_gain_db(const char * s, size_t len, float * out)
+{
+    if (!s || len == 0 || !out) return false;
+    char tmp[32];
+    size_t n = len < sizeof(tmp) - 1 ? len : sizeof(tmp) - 1;
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0) {
+            if (o > 0) break;
+            continue;
+        }
+        tmp[o++] = c;
+    }
+    tmp[o] = '\0';
+    if (o == 0) return false;
+    char * end = NULL;
+    errno = 0;
+    float db = strtof(tmp, &end);
+    if (end == tmp || errno == ERANGE) return false;
+    if (!(db >= -60.0f && db <= 60.0f)) return false;
+    *out = db;
+    return true;
+}
+
 /* ------------------------------------------------------------- ID3 tags */
+
+static void id3_txxx(const uint8_t * data, size_t n, shelf_tags_t * out)
+{
+    if (!data || n < 2) return;
+    uint8_t enc = data[0];
+    const uint8_t * p = data + 1;
+    size_t len = n - 1;
+    char desc[64];
+    size_t dlen = 0;
+    if (enc == 0 || enc == 3) {
+        while (dlen < len && p[dlen]) dlen++;
+        if (dlen >= len) return;
+        size_t copy = dlen < sizeof(desc) - 1 ? dlen : sizeof(desc) - 1;
+        memcpy(desc, p, copy);
+        desc[copy] = '\0';
+        p += dlen + 1;
+        len -= dlen + 1;
+    } else {
+        /* UTF-16 description: match the ASCII characters in the low bytes. */
+        size_t i = 0;
+        while (i + 1 < len && (p[i] || p[i + 1])) {
+            uint16_t u = enc == 1 ? (uint16_t) (p[i] | (p[i + 1] << 8))
+                                  : (uint16_t) ((p[i] << 8) | p[i + 1]);
+            if (u == 0xfeff && i == 0) { i += 2; continue; }
+            if (u >= 0x20 && u < 0x7f && dlen < sizeof(desc) - 1)
+                desc[dlen++] = (char) u;
+            else
+                dlen = sizeof(desc);
+            i += 2;
+        }
+        if (i + 1 >= len) return;
+        desc[dlen] = '\0';
+        p += i + 2;
+        len -= i + 2;
+    }
+    if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") != 0 &&
+        strcasecmp(desc, "REPLAYGAIN_ALBUM_GAIN") != 0)
+        return;
+    char value[64];
+    decode_text_value(enc, p, len, value, sizeof(value));
+    float db = 0.0f;
+    if (!parse_gain_db(value, strlen(value), &db)) return;
+    if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") == 0) {
+        out->rg_track_gain = db;
+        out->has_rg_track = 1;
+    } else {
+        out->rg_album_gain = db;
+        out->has_rg_album = 1;
+    }
+}
 
 static bool id3_parse_v2(FILE * f, shelf_tags_t * out)
 {
@@ -289,7 +364,7 @@ static bool id3_parse_v2(FILE * f, shelf_tags_t * out)
                     strcmp(id, "TALB") == 0 || strcmp(id, "TPE2") == 0 ||
                     strcmp(id, "TCON") == 0 || strcmp(id, "TRCK") == 0 ||
                     strcmp(id, "TPOS") == 0 || strcmp(id, "TYER") == 0 ||
-                    strcmp(id, "TDRC") == 0 ||
+                    strcmp(id, "TDRC") == 0 || strcmp(id, "TXXX") == 0 ||
                     strcmp(id, "TT2") == 0 || strcmp(id, "TP1") == 0 ||
                     strcmp(id, "TAL") == 0 || strcmp(id, "TP2") == 0 ||
                     strcmp(id, "TCO") == 0 || strcmp(id, "TRK") == 0 ||
@@ -298,6 +373,11 @@ static bool id3_parse_v2(FILE * f, shelf_tags_t * out)
             uint8_t data[TAG_TEXT_MAX];
             size_t n = size < sizeof(data) ? size : sizeof(data);
             if (fread(data, 1, n, f) != n) break;
+            if (strcmp(id, "TXXX") == 0) {
+                id3_txxx(data, n, out);
+                pos += header + (off_t) size;
+                continue;
+            }
             char value[256];
             decode_text_value(data[0], data + 1, n > 0 ? n - 1 : 0,
                               value, sizeof(value));
@@ -566,6 +646,18 @@ static void parse_vorbis_comments(const uint8_t * data, size_t len, size_t off,
             char tmp[32];
             tag_set_len(tmp, sizeof(tmp), value, vlen);
             if (!out->year) out->year = leading_year(tmp);
+        } else if (klen == 21 && strncasecmp((const char *) s, "REPLAYGAIN_TRACK_GAIN", 21) == 0) {
+            float db = 0.0f;
+            if (parse_gain_db(value, vlen, &db)) {
+                out->rg_track_gain = db;
+                out->has_rg_track = 1;
+            }
+        } else if (klen == 21 && strncasecmp((const char *) s, "REPLAYGAIN_ALBUM_GAIN", 21) == 0) {
+            float db = 0.0f;
+            if (parse_gain_db(value, vlen, &db)) {
+                out->rg_album_gain = db;
+                out->has_rg_album = 1;
+            }
         }
     }
 }

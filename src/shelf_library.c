@@ -19,10 +19,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define LIBRARY_DB_VERSION 2
+#define LIBRARY_DB_VERSION 3
 #define LIBRARY_MAX_DEPTH 8
 #define LIBRARY_MAX_TRACKS 12000
-#define LIBRARY_DB_FIELDS 15
+#define LIBRARY_DB_FIELDS 17
 
 typedef struct {
     char path[SHELF_PATH_LEN];
@@ -190,9 +190,10 @@ static void fill_track(shelf_track_t * track, const scan_file_t * file)
     if (!track->tags.title[0]) title_fallback(file->path, track->tags.title, sizeof(track->tags.title));
 }
 
-/* Persistent cache.  15 tab-separated fields:
+/* Persistent cache.  17 tab-separated fields:
  * path, size, mtime, format, duration, rate, channels, title, artist, album,
- * album_artist, genre, track, disc, year */
+ * album_artist, genre, track, disc, year, replaygain track gain, replaygain
+ * album gain (dB as text; empty when the file has no such tag) */
 static bool cache_load(const char * path, shelf_track_t ** out, int * out_count)
 {
     *out = NULL;
@@ -245,6 +246,14 @@ static bool cache_load(const char * path, shelf_track_t ** out, int * out_count)
         t.tags.track = atoi(field[12]);
         t.tags.disc = atoi(field[13]);
         t.tags.year = atoi(field[14]);
+        if (field[15][0]) {
+            t.tags.rg_track_gain = strtof(field[15], NULL);
+            t.tags.has_rg_track = 1;
+        }
+        if (field[16][0]) {
+            t.tags.rg_album_gain = strtof(field[16], NULL);
+            t.tags.has_rg_album = 1;
+        }
 
         if (count == cap) {
             int ncap = cap ? cap * 2 : 64;
@@ -277,12 +286,18 @@ static bool cache_write(const char * path, const shelf_track_t * tracks, int cou
         db_field(fal, sizeof(fal), t->tags.album);
         db_field(faa, sizeof(faa), t->tags.album_artist);
         db_field(fg, sizeof(fg), t->tags.genre);
-        fprintf(f, "%s\t%llu\t%lld\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n",
+        char rg_track[24] = "", rg_album[24] = "";
+        if (t->tags.has_rg_track)
+            snprintf(rg_track, sizeof(rg_track), "%.2f", (double) t->tags.rg_track_gain);
+        if (t->tags.has_rg_album)
+            snprintf(rg_album, sizeof(rg_album), "%.2f", (double) t->tags.rg_album_gain);
+        fprintf(f, "%s\t%llu\t%lld\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
                 fp, (unsigned long long) t->size, (long long) t->mtime,
                 t->format, (unsigned long long) t->tags.duration_ms,
                 t->tags.sample_rate, t->tags.channels,
                 ft, fa, fal, faa, fg,
-                t->tags.track, t->tags.disc, t->tags.year);
+                t->tags.track, t->tags.disc, t->tags.year,
+                rg_track, rg_album);
     }
     if (fflush(f) != 0) { fclose(f); unlink(tmp); return false; }
     int fd = fileno(f);

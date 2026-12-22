@@ -35,11 +35,16 @@ static lv_obj_t * g_subtitle;
 static lv_obj_t * g_now_title;
 static lv_obj_t * g_elapsed;
 static lv_obj_t * g_total_time;
+static lv_obj_t * g_progress_hit;
 static lv_obj_t * g_progress_fill;
+static lv_obj_t * g_mode_hit;
+static lv_obj_t * g_mode_label;
 static lv_obj_t * g_play_hit;
 static lv_obj_t * g_play_icon;
 static lv_obj_t * g_prev_hit;
 static lv_obj_t * g_next_hit;
+static char g_last_mode[16];
+static uint64_t g_duration_ms;
 static row_slot_t g_row_slots[LIST_POOL];
 static int g_row_track[LIST_POOL];
 static shelf_audio_track_t * g_tracks;
@@ -131,6 +136,47 @@ static void next_clicked_cb(lv_event_t * e)
 {
     (void) e;
     shelf_audio_command("next");
+}
+
+static const char * mode_label(const char * mode)
+{
+    if (strcmp(mode, "sequential") == 0) return "顺序播放";
+    if (strcmp(mode, "repeat_one") == 0) return "单曲循环";
+    if (strcmp(mode, "shuffle") == 0) return "随机播放";
+    return "列表循环";
+}
+
+static const char * mode_next(const char * mode)
+{
+    if (strcmp(mode, "repeat_all") == 0) return "sequential";
+    if (strcmp(mode, "sequential") == 0) return "repeat_one";
+    if (strcmp(mode, "repeat_one") == 0) return "shuffle";
+    return "repeat_all";
+}
+
+static void mode_clicked_cb(lv_event_t * e)
+{
+    (void) e;
+    const char * cur = g_last_mode[0] ? g_last_mode : "repeat_all";
+    shelf_audio_command("set_mode %s", mode_next(cur));
+}
+
+static void progress_clicked_cb(lv_event_t * e)
+{
+    (void) e;
+    if (!g_progress_hit || g_duration_ms == 0) return;
+    if (g_last_state == SHELF_AUDIO_STOPPED) return;
+    lv_indev_t * indev = lv_indev_active();
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    lv_area_t area;
+    lv_obj_get_coords(g_progress_hit, &area);
+    int x = (int) (p.x - area.x1);
+    if (x < 0) x = 0;
+    if (x > PROGRESS_W) x = PROGRESS_W;
+    uint64_t ms = g_duration_ms * (uint64_t) x / PROGRESS_W;
+    shelf_audio_command("seek %llu", (unsigned long long) ms);
 }
 
 static void update_visible_rows(bool force)
@@ -337,11 +383,18 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_pos(g_now_title, 16, 10);
     lv_obj_set_size(g_now_title, PROGRESS_W, 26);
 
-    lv_obj_t * track = ui_obj(panel, 16, 42, PROGRESS_W, 4);
+    g_progress_hit = ui_obj(panel, 16, 30, PROGRESS_W, 28);
+    lv_obj_add_flag(g_progress_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_progress_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_progress_hit, progress_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * track = ui_obj(g_progress_hit, 0, 12, PROGRESS_W, 4);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(track, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(track, 36, 0);
     lv_obj_set_style_radius(track, 2, 0);
     g_progress_fill = ui_obj(track, 0, 0, 0, 4);
+    lv_obj_clear_flag(g_progress_fill, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(g_progress_fill, lv_color_hex(0x7FB8FF), 0);
     lv_obj_set_style_bg_opa(g_progress_fill, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_progress_fill, 2, 0);
@@ -393,6 +446,19 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_set_pos(img, 12, 8);
         lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
     }
+
+    g_mode_hit = ui_obj(panel, 330, 68, 90, 64);
+    lv_obj_add_flag(g_mode_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_mode_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_mode_hit, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_mode_hit, 12, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(g_mode_hit, 16, 0);
+    lv_obj_add_event_cb(g_mode_hit, mode_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_mode_label = lv_label_create(g_mode_hit);
+    lv_label_set_text(g_mode_label, "列表循环");
+    set_font(g_mode_label, g_font_12);
+    lv_obj_set_style_text_color(g_mode_label, lv_color_hex(0xB9C2D2), 0);
+    lv_obj_center(g_mode_label);
     (void) 0;
 }
 
@@ -420,7 +486,10 @@ void shelf_music_ui_reset(void)
     g_now_title = NULL;
     g_elapsed = NULL;
     g_total_time = NULL;
+    g_progress_hit = NULL;
     g_progress_fill = NULL;
+    g_mode_hit = NULL;
+    g_mode_label = NULL;
     g_play_hit = NULL;
     g_play_icon = NULL;
     g_prev_hit = NULL;
@@ -429,6 +498,8 @@ void shelf_music_ui_reset(void)
     g_row_first = -1;
     g_highlight = -1;
     g_last_state = -1;
+    g_last_mode[0] = '\0';
+    g_duration_ms = 0;
     g_last_pos_sec = (uint64_t) -1;
     g_last_dur_sec = (uint64_t) -1;
     g_last_title[0] = '\0';
@@ -448,6 +519,7 @@ void shelf_music_ui_update(void)
     bool have = shelf_audio_read_state(&st);
 
     if (!have) {
+        g_duration_ms = 0;
         set_label_if_changed(g_subtitle, g_last_subtitle, sizeof(g_last_subtitle),
                              "后台音乐服务未运行");
         set_empty_label("等待后台音乐服务…");
@@ -459,6 +531,12 @@ void shelf_music_ui_update(void)
     else if (st.total > 0) snprintf(sub, sizeof(sub), "%d 首曲目 · 后台音乐服务", st.total);
     else snprintf(sub, sizeof(sub), "没有找到音乐");
     set_label_if_changed(g_subtitle, g_last_subtitle, sizeof(g_last_subtitle), sub);
+
+    g_duration_ms = st.duration_ms;
+    if (st.mode[0] && strcmp(st.mode, g_last_mode) != 0) {
+        snprintf(g_last_mode, sizeof(g_last_mode), "%s", st.mode);
+        if (g_mode_label) lv_label_set_text(g_mode_label, mode_label(st.mode));
+    }
 
     if (g_list_state == 3 && g_track_count > 0) {
         set_empty_label("");

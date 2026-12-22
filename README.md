@@ -17,6 +17,7 @@ TF card (.Firmware/shelf/)                device
   music/            ── same bind ────────→ /opt/shelf/music/
   music.db          ── same bind ────────→ /opt/shelf/music.db    (library cache)
   audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
+  music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode + ReplayGain)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
@@ -41,8 +42,8 @@ the hook/menu do.
 - The launcher discovers built-in modules through `shelf_app_api.h`; it does
   not contain app-id branches.
 - Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
-  the old standalone 音效 icon is gone. **设置 → 音频输出** owns system volume.
-  Both talk to the system audio service `shelf-audiod`; see
+  **设置 → 音频输出** owns system volume and **设置 → 播放** selects the
+  ReplayGain mode. They talk to the system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
@@ -85,6 +86,23 @@ Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
 stb_vorbis, AAC/HE-AAC uses FAAD2 and Opus uses libopusfile/libopus. The
 analyser also handles HE-AAC (SBR) duration correctly.
 
+Playback features in `shelf-musicd`:
+
+- Queue modes: sequential (stops after the last track), repeat-all (default),
+  repeat-one and shuffle (Fisher-Yates order; manual next/prev follow it).
+  The mode is saved to `music.cfg` and toggled from the Music app's mode
+  button.
+- Seek: `seek <ms>` works while playing or paused; the Music app seeks by
+  tapping or dragging on the progress bar.
+- Gapless advance: when the next track has the same sample rate the open PCM
+  stream is reused and the decoder is swapped; a rate change closes the
+  stream, waits for the output to drain and opens a new one.
+- ReplayGain: track/album gains from FLAC/Vorbis/Opus comments and ID3v2
+  `TXXX` tags are cached in `music.db` (`REPLAYGAIN_TRACK_GAIN`,
+  `REPLAYGAIN_ALBUM_GAIN`) and applied as a fixed-point gain with clamping.
+  Mode `off`/`track`/`album` is saved in `music.cfg` and set in
+  **设置 → 播放**.
+
 ## Audio services
 
 Two background processes are started by the boot stub:
@@ -116,7 +134,9 @@ Files on tmpfs:
 - `/tmp/shelf-audiod.eq` — current equalizer snapshot.
 - `/tmp/shelfd.fifo`, `/tmp/shelfd.state`, `/tmp/shelfd.list` — Music UI
   commands (`play [n]`, `toggle`, `pause`, `resume`, `stop`, `next`, `prev`,
-  `quit`), playback/scan state and the metadata track list.
+  `seek <ms>`, `set_mode sequential|repeat_all|repeat_one|shuffle`,
+  `rgain off|track|album`, `quit`), playback/scan state (including `mode=` and
+  `rgain=`) and the metadata track list.
 
 ## Equalizer
 
@@ -179,11 +199,13 @@ Working on the device: launcher and the initial WAV/FLAC/MP3 playback/Music app.
 Split into `shelf-audiod` (system audio) and `shelf-musicd` (music), with the
 10-band equalizer, volume/mute and AAC/HE-AAC/Opus/Vorbis decoding plus the
 full Music-library scanner/cache, implemented and covered by host/QEMU tests
-awaiting the next device pass. Built-in app registry,
+awaiting the next device pass. Music service Phase 2 (queue modes, seek,
+gapless, ReplayGain with persistent `music.cfg`, Music app progress/mode
+controls, Settings 播放 page) is implemented and host/QEMU tested. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
-next: external app runtime (fork/exec, framebuffer and input hand-over),
-persisting icon order, seek, album art/lyrics, search, and verification of the
-full card library on the R1.  Video (P0): MPEG-1 480p MPEG-PS demuxing and decode are validated on
-host and QEMU; framebuffer output, rotation, audio sync and the Shelf UI are
-next.
+next: USB DAC output page, external app runtime (fork/exec, framebuffer and
+input hand-over), queue add/remove UI, persisting icon order, album art/lyrics,
+search, and verification of the full card library on the R1. Video (P0):
+MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
+framebuffer output, rotation, audio sync and the Shelf UI are next.

@@ -73,8 +73,12 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         else if (strcmp(key, "duration_ms") == 0) out->duration_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "title") == 0) copy_line(out->title, sizeof(out->title), val);
         else if (strcmp(key, "error") == 0) copy_line(out->error, sizeof(out->error), val);
+        else if (strcmp(key, "mode") == 0) copy_line(out->mode, sizeof(out->mode), val);
+        else if (strcmp(key, "rgain") == 0) copy_line(out->rgain, sizeof(out->rgain), val);
     }
     fclose(f);
+    if (!out->mode[0]) snprintf(out->mode, sizeof(out->mode), "repeat_all");
+    if (!out->rgain[0]) snprintf(out->rgain, sizeof(out->rgain), "off");
     return have_state;
 }
 
