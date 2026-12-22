@@ -1,6 +1,6 @@
 #include "shelf.h"
-#include "shelf_music_ui.h"
-#include "shelf_eq_ui.h"
+#include "shelf_app_api.h"
+#include "shelf_notify_ui.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -85,6 +85,7 @@ static shelf_cell_t * g_drag_cell;
 static uint32_t g_suppress_click_until;
 static int g_open_app;
 static shelf_cell_t * g_open_cell;
+static const shelf_app_ops_t * g_current_ops;
 static transition_t g_trans;
 
 static uint32_t g_frame_count;
@@ -273,8 +274,9 @@ static void trans_complete_cb(lv_anim_t * a)
         g_busy = false;
     } else {
         if (g_app_view) {
-            shelf_music_ui_reset();
-            shelf_eq_ui_reset();
+            if (g_current_ops && g_current_ops->destroy)
+                g_current_ops->destroy();
+            g_current_ops = NULL;
             lv_obj_delete(g_app_view);
             g_app_view = NULL;
         }
@@ -440,8 +442,9 @@ static void power_action_cb(lv_event_t * e)
 
 static void show_app_view(int app_index)
 {
-    shelf_music_ui_reset();
-    shelf_eq_ui_reset();
+    if (g_current_ops && g_current_ops->destroy)
+        g_current_ops->destroy();
+    g_current_ops = NULL;
     if (g_app_view) {
         lv_obj_delete(g_app_view);
         g_app_view = NULL;
@@ -457,10 +460,10 @@ static void show_app_view(int app_index)
     lv_obj_set_style_radius(g_app_view, 0, 0);
     lv_obj_add_event_cb(g_app_view, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    if (strcmp(app->id, "music") == 0) {
-        shelf_music_ui_build(g_app_view, app);
-    } else if (strcmp(app->id, "eq") == 0) {
-        shelf_eq_ui_build(g_app_view, app);
+    const shelf_app_ops_t * ops = shelf_app_ops_find(app->id);
+    if (ops) {
+        g_current_ops = ops;
+        ops->create(g_app_view, app);
     } else {
         lv_obj_t * art = create_art(g_app_view, app, 28, 56);
         (void) art;
@@ -787,7 +790,9 @@ static void ui_timer_cb(lv_timer_t * t)
             update_dots(page);
         }
     }
-    shelf_music_ui_update();
+    shelf_notify_ui_update();
+    if (!g_busy && g_app_view && g_current_ops && g_current_ops->tick)
+        g_current_ops->tick();
 }
 
 static void display_event_cb(lv_event_t * e)
@@ -882,7 +887,7 @@ static void build_home(void)
         g_debug_label = lv_label_create(g_scr);
         if (g_font_12) lv_obj_set_style_text_font(g_debug_label, g_font_12, 0);
         lv_obj_set_style_text_color(g_debug_label, lv_color_hex(0x9AA6B8), 0);
-        lv_obj_align(g_debug_label, LV_ALIGN_TOP_RIGHT, -72, 13);
+        lv_obj_align(g_debug_label, LV_ALIGN_TOP_RIGHT, -112, 13);
         lv_label_set_text(g_debug_label, "0fps 0M");
     } else {
         g_debug_label = NULL;
@@ -890,7 +895,7 @@ static void build_home(void)
         if (g_font_12) lv_obj_set_style_text_font(brand, g_font_12, 0);
         lv_obj_set_style_text_color(brand, lv_color_hex(0x8C97A8), 0);
         lv_obj_set_style_text_letter_space(brand, 2, 0);
-        lv_obj_align(brand, LV_ALIGN_TOP_RIGHT, -72, 13);
+        lv_obj_align(brand, LV_ALIGN_TOP_RIGHT, -112, 13);
         lv_label_set_text(brand, "SHELF");
     }
 
@@ -949,6 +954,7 @@ void shelf_ui_init(lv_display_t * disp)
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);
     build_home();
+    shelf_notify_ui_init(shelf_ui_open_app_index);
 }
 
 #ifdef HOST_PREVIEW

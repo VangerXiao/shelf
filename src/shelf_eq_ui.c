@@ -1,4 +1,5 @@
 #include "shelf_eq_ui.h"
+#include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_eq.h"
 
@@ -293,3 +294,15 @@ void shelf_eq_ui_reset(void)
     memset(g_sliders, 0, sizeof(g_sliders));
     memset(g_value_labels, 0, sizeof(g_value_labels));
 }
+
+static void app_eq_create(lv_obj_t * parent, const shelf_app_t * app)
+{
+    shelf_eq_ui_build(parent, app);
+}
+
+static const shelf_app_ops_t g_eq_app_ops = {
+    .id = "eq",
+    .create = app_eq_create,
+    .destroy = shelf_eq_ui_reset,
+};
+SHELF_APP_REGISTER(g_eq_app_ops);

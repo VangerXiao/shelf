@@ -1,4 +1,5 @@
 #include "shelf_music_ui.h"
+#include "shelf_app_api.h"
 #include "shelf_audio.h"
 
 #include <stdbool.h>
@@ -530,3 +531,15 @@ void shelf_music_ui_update(void)
         update_visible_rows(true);
     }
 }
+static void app_music_create(lv_obj_t * parent, const shelf_app_t * app)
+{
+    shelf_music_ui_build(parent, app);
+}
+
+static const shelf_app_ops_t g_music_app_ops = {
+    .id = "music",
+    .create = app_music_create,
+    .tick = shelf_music_ui_update,
+    .destroy = shelf_music_ui_reset,
+};
+SHELF_APP_REGISTER(g_music_app_ops);

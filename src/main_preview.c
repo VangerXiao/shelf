@@ -1,6 +1,8 @@
 /* Host preview: renders a few Shelf states to raw RGB565 frames so layout and
  * animations can be checked on a PC without touching a device. */
 #include "shelf.h"
+#include "shelf_notify.h"
+#include "shelf_notify_ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +34,20 @@ static void advance(int ms)
         lv_timer_handler();
     }
     lv_refr_now(NULL);
+}
+
+static lv_obj_t * find_label(lv_obj_t * obj, const char * text)
+{
+    uint32_t n = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t * child = lv_obj_get_child(obj, (int32_t) i);
+        if (lv_obj_check_type(child, &lv_label_class) &&
+            strcmp(lv_label_get_text(child), text) == 0)
+            return child;
+        lv_obj_t * found = find_label(child, text);
+        if (found) return found;
+    }
+    return NULL;
 }
 
 static void save(const char * dir, const char * name)
@@ -69,6 +85,52 @@ int main(int argc, char ** argv)
         shelf_preview_open_app("eq");
         advance(700);
         save(dir, "eq.raw");
+        return 0;
+    }
+
+    if (strncmp(only, "open:", 5) == 0) {
+        char name[96];
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app(only + 5);
+        advance(1500);
+        snprintf(name, sizeof(name), "%s.raw", only + 5);
+        save(dir, name);
+        return 0;
+    }
+
+    if (strcmp(only, "notify") == 0) {
+        advance(500);
+        shelf_notify_ui_open_shade();
+        advance(500);
+        save(dir, "notify.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "notes-save") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("notes");
+        advance(1200);
+        lv_obj_t * label = find_label(lv_screen_active(), "保存");
+        if (label) {
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+            shelf_log("preview: notes save clicked");
+        } else {
+            shelf_log("preview: notes save button not found");
+        }
+        advance(800);
+        shelf_notify_ui_open_shade();
+        advance(500);
+        save(dir, "notes_notify.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "banner") == 0) {
+        advance(300);
+        shelf_notify_post("calculator", NULL, "计算器", "12 + 3 = 15", 1);
+        advance(600);
+        save(dir, "banner.raw");
         return 0;
     }
 

@@ -34,10 +34,32 @@ stub) do not need a new UPT; only the hook/menu do.
 - Tap an icon: it zooms to full screen, then the app view opens. Tap the Home
   pill or swipe up (on the app background) to go back.
 - Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image.
-  `music` and `eq` have real in-process views; the other demo folders show a
-  placeholder until the external app runtime is added.
+  `music`, `eq`, `calculator` and `notes` have real in-process views; the other
+  demo folders show a placeholder until the external app runtime is added.
+- The launcher discovers built-in modules through `shelf_app_api.h`; it does
+  not contain app-id branches.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
+
+## Apps and notifications
+
+Built-in apps implement a small lifecycle ABI (`create/tick/destroy`) and
+self-register at link time. The manifest (`app.json`) also reserves `version`,
+`type` (`builtin` or future `external`), `exec` and `permissions`
+(`notify`, `network`, `storage`, `audio`, `background`). App-private files live
+in `<root>/data/<app id>/`.
+
+MVP system apps: **计算器** (four-function calculator) and **记事** (local
+note editor with auto-save, a Save button and an English on-screen keyboard;
+a manual save posts a low-priority notification).
+
+Notifications use a small file spool at `<root>/data/notify`: each app posts
+JSON files through `shelf_notify_post()`, and the launcher polls them. The UI
+has a global bell with an unread badge, a swipe-down hot zone, a 3-second
+heads-up banner (priority >= 1) and a notification centre with dismiss/clear and
+tap-to-open. No daemon is required, and future external apps can write the same
+spool or use the same API. The detailed app/external-runtime design is in
+`D:\r1fw\docs\11-Shelf应用平台与通知.md`.
 
 ## Music
 
@@ -134,9 +156,11 @@ card is installed by `D:\r1fw\build-scripts\install_shelf.ps1`.
 Working on the device: launcher, background audio service, and the initial
 WAV/FLAC/MP3 playback/Music app. Implemented and covered by host/QEMU tests,
 awaiting the next device pass: AAC/HE-AAC, Opus and Vorbis decoding, the full
-Music-library scanner/cache, and the 10-band equalizer. Still next: external app
-runtime (fork/exec, framebuffer and input hand-over), persisting icon order,
-seek, album art/lyrics, search, and verification of the full card library on
-the R1.  Video (P0): MPEG-1 480p MPEG-PS demuxing and decode are validated on
+Music-library scanner/cache, and the 10-band equalizer. Built-in app registry,
+the calculator/notes MVP and the notification spool/centre are implemented and
+host-tested; the external process runtime is the next platform step. Still
+next: external app runtime (fork/exec, framebuffer and input hand-over),
+persisting icon order, seek, album art/lyrics, search, and verification of the
+full card library on the R1.  Video (P0): MPEG-1 480p MPEG-PS demuxing and decode are validated on
 host and QEMU; framebuffer output, rotation, audio sync and the Shelf UI are
 next.

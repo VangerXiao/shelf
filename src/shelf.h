@@ -16,12 +16,27 @@
 #define SHELF_PAGE_SIZE (SHELF_GRID_COLS * SHELF_GRID_ROWS)
 #define SHELF_MAX_PAGES 4
 
+#define SHELF_APP_TYPE_BUILTIN 0
+#define SHELF_APP_TYPE_EXTERNAL 1
+
+/* Capability bits reserved by the manifest. Built-in apps are trusted; these
+ * bits are meant for the external app runtime and for documentation. */
+#define SHELF_APP_PERM_NOTIFY (1u << 0)
+#define SHELF_APP_PERM_NETWORK (1u << 1)
+#define SHELF_APP_PERM_STORAGE (1u << 2)
+#define SHELF_APP_PERM_AUDIO (1u << 3)
+#define SHELF_APP_PERM_BACKGROUND (1u << 4)
+
 typedef struct {
     char id[33];
     char name[65];
     char icon[192];   /* absolute path, without the LVGL "S:" drive prefix */
     uint32_t color;   /* accent colour for the app view and the zoom overlay */
     int order;
+    char version[24];
+    char exec[192];   /* external apps: relative path inside the app folder */
+    uint8_t type;     /* SHELF_APP_TYPE_* */
+    uint32_t permissions;
 } shelf_app_t;
 
 /* Fonts shared by the launcher and the music app (loaded once at UI init). */

@@ -51,6 +51,23 @@ static bool safe_name(const char * value)
     return strchr(value, '/') == NULL && strchr(value, '\\') == NULL;
 }
 
+static bool safe_relpath(const char * value)
+{
+    if (!value[0] || value[0] == '/' || strstr(value, "..")) return false;
+    return true;
+}
+
+static uint32_t permission_bit(const char * name)
+{
+    if (strcmp(name, "notify") == 0 || strcmp(name, "notifications") == 0)
+        return SHELF_APP_PERM_NOTIFY;
+    if (strcmp(name, "network") == 0) return SHELF_APP_PERM_NETWORK;
+    if (strcmp(name, "storage") == 0) return SHELF_APP_PERM_STORAGE;
+    if (strcmp(name, "audio") == 0) return SHELF_APP_PERM_AUDIO;
+    if (strcmp(name, "background") == 0) return SHELF_APP_PERM_BACKGROUND;
+    return 0;
+}
+
 static int app_cmp(const void * a, const void * b)
 {
     const shelf_app_t * x = (const shelf_app_t *) a;
@@ -90,6 +107,27 @@ static bool load_app(const char * apps_dir, const char * id, shelf_app_t * out, 
     if (cJSON_IsString(item) && item->valuestring[0] == '#') {
         unsigned long c = strtoul(item->valuestring + 1, NULL, 16);
         if (c <= 0xFFFFFFul) out->color = (uint32_t) c;
+    }
+
+    item = cJSON_GetObjectItemCaseSensitive(root, "version");
+    if (cJSON_IsString(item))
+        snprintf(out->version, sizeof(out->version), "%s", item->valuestring);
+
+    item = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (cJSON_IsString(item) && strcmp(item->valuestring, "external") == 0)
+        out->type = SHELF_APP_TYPE_EXTERNAL;
+
+    item = cJSON_GetObjectItemCaseSensitive(root, "exec");
+    if (cJSON_IsString(item) && safe_relpath(item->valuestring))
+        snprintf(out->exec, sizeof(out->exec), "%s", item->valuestring);
+
+    item = cJSON_GetObjectItemCaseSensitive(root, "permissions");
+    if (cJSON_IsArray(item)) {
+        cJSON * permission;
+        cJSON_ArrayForEach(permission, item) {
+            if (cJSON_IsString(permission))
+                out->permissions |= permission_bit(permission->valuestring);
+        }
     }
 
     item = cJSON_GetObjectItemCaseSensitive(root, "icon");
