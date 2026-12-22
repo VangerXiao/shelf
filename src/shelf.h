@@ -24,6 +24,12 @@ typedef struct {
     int order;
 } shelf_app_t;
 
+/* Fonts shared by the launcher and the music app (loaded once at UI init). */
+extern lv_font_t * g_font_12;
+extern lv_font_t * g_font_14;
+extern lv_font_t * g_font_18;
+extern lv_font_t * g_font_30;
+
 extern shelf_app_t g_apps[SHELF_MAX_APPS];
 extern int g_app_count;
 

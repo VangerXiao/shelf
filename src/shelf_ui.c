@@ -1,4 +1,5 @@
 #include "shelf.h"
+#include "shelf_music_ui.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -72,10 +73,10 @@ static lv_obj_t * g_dock;
 static lv_obj_t * g_home_bar;
 static lv_obj_t * g_app_view;
 
-static lv_font_t * g_font_12;
-static lv_font_t * g_font_14;
-static lv_font_t * g_font_18;
-static lv_font_t * g_font_30;
+lv_font_t * g_font_12;
+lv_font_t * g_font_14;
+lv_font_t * g_font_18;
+lv_font_t * g_font_30;
 
 static bool g_busy;
 static bool g_dragging;
@@ -271,6 +272,7 @@ static void trans_complete_cb(lv_anim_t * a)
         g_busy = false;
     } else {
         if (g_app_view) {
+            shelf_music_ui_reset();
             lv_obj_delete(g_app_view);
             g_app_view = NULL;
         }
@@ -427,6 +429,7 @@ static void power_action_cb(lv_event_t * e)
 
 static void show_app_view(int app_index)
 {
+    shelf_music_ui_reset();
     if (g_app_view) {
         lv_obj_delete(g_app_view);
         g_app_view = NULL;
@@ -442,40 +445,44 @@ static void show_app_view(int app_index)
     lv_obj_set_style_radius(g_app_view, 0, 0);
     lv_obj_add_event_cb(g_app_view, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    lv_obj_t * art = create_art(g_app_view, app, 28, 56);
-    (void) art;
+    if (strcmp(app->id, "music") == 0) {
+        shelf_music_ui_build(g_app_view, app);
+    } else {
+        lv_obj_t * art = create_art(g_app_view, app, 28, 56);
+        (void) art;
 
-    lv_obj_t * title = lv_label_create(g_app_view);
-    lv_label_set_text(title, app->name);
-    if (g_font_30) lv_obj_set_style_text_font(title, g_font_30, 0);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 132, 68);
+        lv_obj_t * title = lv_label_create(g_app_view);
+        lv_label_set_text(title, app->name);
+        if (g_font_30) lv_obj_set_style_text_font(title, g_font_30, 0);
+        lv_obj_set_style_text_color(title, lv_color_white(), 0);
+        lv_obj_set_pos(title, 132, 68);
 
-    lv_obj_t * subtitle = lv_label_create(g_app_view);
-    lv_label_set_text(subtitle, "Shelf 预览 · 演示页面");
-    if (g_font_14) lv_obj_set_style_text_font(subtitle, g_font_14, 0);
-    lv_obj_set_style_text_color(subtitle, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(subtitle, 134, 114);
+        lv_obj_t * subtitle = lv_label_create(g_app_view);
+        lv_label_set_text(subtitle, "Shelf 预览 · 演示页面");
+        if (g_font_14) lv_obj_set_style_text_font(subtitle, g_font_14, 0);
+        lv_obj_set_style_text_color(subtitle, lv_color_hex(0xB8C0CF), 0);
+        lv_obj_set_pos(subtitle, 134, 114);
 
-    lv_obj_t * card = new_obj(g_app_view, 32, 220, SHELF_W - 64, 240);
-    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(card, 16, 0);
-    lv_obj_set_style_radius(card, 28, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(card, 22, 0);
+        lv_obj_t * card = new_obj(g_app_view, 32, 220, SHELF_W - 64, 240);
+        lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(card, 16, 0);
+        lv_obj_set_style_radius(card, 28, 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_border_color(card, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(card, 22, 0);
 
-    lv_obj_t * big = lv_label_create(card);
-    lv_label_set_text(big, app->name);
-    if (g_font_30) lv_obj_set_style_text_font(big, g_font_30, 0);
-    lv_obj_set_style_text_color(big, lv_color_white(), 0);
-    lv_obj_align(big, LV_ALIGN_CENTER, 0, -18);
+        lv_obj_t * big = lv_label_create(card);
+        lv_label_set_text(big, app->name);
+        if (g_font_30) lv_obj_set_style_text_font(big, g_font_30, 0);
+        lv_obj_set_style_text_color(big, lv_color_white(), 0);
+        lv_obj_align(big, LV_ALIGN_CENTER, 0, -18);
 
-    lv_obj_t * small = lv_label_create(card);
-    lv_label_set_text(small, "应用内容待接入");
-    if (g_font_14) lv_obj_set_style_text_font(small, g_font_14, 0);
-    lv_obj_set_style_text_color(small, lv_color_hex(0xB9C2D2), 0);
-    lv_obj_align(small, LV_ALIGN_CENTER, 0, 30);
+        lv_obj_t * small = lv_label_create(card);
+        lv_label_set_text(small, "应用内容待接入");
+        if (g_font_14) lv_obj_set_style_text_font(small, g_font_14, 0);
+        lv_obj_set_style_text_color(small, lv_color_hex(0xB9C2D2), 0);
+        lv_obj_align(small, LV_ALIGN_CENTER, 0, 30);
+    }
 
     lv_obj_t * hit = new_obj(g_app_view, 0, 736, SHELF_W, 64);
     lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
@@ -766,6 +773,7 @@ static void ui_timer_cb(lv_timer_t * t)
             update_dots(page);
         }
     }
+    shelf_music_ui_update();
 }
 
 static void display_event_cb(lv_event_t * e)

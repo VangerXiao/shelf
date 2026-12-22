@@ -23,8 +23,11 @@
 
 #define APP_SRC "/opt/shelf/shelf"
 #define APP_RUN "/tmp/shelf"
+#define DAEMON_SRC "/opt/shelf/shelfd"
+#define DAEMON_RUN "/tmp/shelfd"
 #define BOOT_LOG "/opt/shelf/boot.log"
 #define APP_LOG "/opt/shelf/shelf.log"
+#define DAEMON_LOG "/opt/shelf/shelfd.log"
 
 static void log_line(const char * fmt, ...)
 {
@@ -76,6 +79,33 @@ int main(void)
     if (copy_file(APP_SRC, APP_RUN) != 0) {
         log_line("cannot copy %s: %d", APP_SRC, errno);
         for (;;) pause();
+    }
+
+    /* The audio service outlives the foreground app: start it first, logging
+     * to its own file, and never wait for it here. */
+    if (access(DAEMON_SRC, R_OK) == 0) {
+        if (copy_file(DAEMON_SRC, DAEMON_RUN) == 0) {
+            pid_t dpid = fork();
+            if (dpid == 0) {
+                int dlog = open(DAEMON_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (dlog >= 0) {
+                    dup2(dlog, STDOUT_FILENO);
+                    dup2(dlog, STDERR_FILENO);
+                    if (dlog > STDERR_FILENO) close(dlog);
+                }
+                chdir("/opt/shelf");
+                setenv("SHELF_ROOT", "/opt/shelf", 1);
+                setenv("HOME", "/opt/shelf", 1);
+                execl(DAEMON_RUN, "shelfd", (char *) NULL);
+                _exit(127);
+            }
+            if (dpid > 0) log_line("started audio daemon");
+            else log_line("audio daemon fork failed: %d", errno);
+        } else {
+            log_line("cannot copy %s: %d", DAEMON_SRC, errno);
+        }
+    } else {
+        log_line("no audio daemon installed");
     }
 
     int out = open(APP_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0644);

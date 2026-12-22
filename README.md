@@ -59,8 +59,32 @@ The host preview reads `SHELF_ROOT` and writes `home.raw`, `page2.raw` and
 The card image is built by `D:\r1fw\build-scripts\build_shelf_image.sh`; the
 card is installed by `D:\r1fw\build-scripts\install_shelf.ps1`.
 
+## Audio
+
+`shelfd` is a separate background process started by the boot stub. It owns
+ALSA (card 0 / device 0 via tinyalsa, S16_LE stereo) and plays the files under
+`/opt/shelf/music` (WAV, FLAC and MP3 through dr_libs). The UI talks to it with
+a FIFO and two small files on tmpfs:
+
+- `/tmp/shelfd.fifo` — commands (`play [n]`, `toggle`, `pause`, `resume`,
+  `stop`, `next`, `prev`, `quit`)
+- `/tmp/shelfd.state` — current state, rewritten every 250 ms
+- `/tmp/shelfd.list` — the sorted track list
+
+The Music app lists the tracks, highlights the current one and provides
+previous / play-pause / next controls. Playback continues when the app view is
+closed and the launcher returns home.
+
+On the R1 the codec volume is driven through `Left Playback Volume` and
+`Right Playback Volume` (raw 49 for the 60% point). If those controls are not
+present the daemon falls back to a 50% software gain. The R1 has no speaker:
+wired headphones (or a Bluetooth output) are required to hear anything.
+
 ## Status
 
-Spike / layout validation. The next pieces are an external app protocol
-(fork/exec, framebuffer and input hand-over, host snapshot for transitions),
-persisting the icon order, and connecting the music engine.
+Launcher and basic audio: the home grid and app transition work on the device;
+the background audio service, WAV/FLAC/MP3 decoding and the Music app are
+implemented and tested on a host build with a null sink, but still need their
+first real-device sound test. The next pieces are the external app protocol
+(fork/exec, framebuffer and input hand-over), persisting the icon order, a
+real library (tags, cover art, the card's Music folder) and volume/seek.
