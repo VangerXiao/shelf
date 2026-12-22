@@ -29,4 +29,9 @@ void shelf_aout_close(shelf_aout_t * a);
  * is the loudest setting; higher values attenuate. */
 int shelf_aout_set_volume_raw(int card, int raw);
 
+/* Enables the USB port's dual-role/host capability when the board exposes a
+ * controllable Type-C role (R1 TCS1421). Safe to call repeatedly; no-op on
+ * host/null backends or boards without that attribute. */
+void shelf_aout_prepare_host_mode(void);
+
 #endif

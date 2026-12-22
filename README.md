@@ -17,7 +17,7 @@ TF card (.Firmware/shelf/)                device
   music/            ── same bind ────────→ /opt/shelf/music/
   music.db          ── same bind ────────→ /opt/shelf/music.db    (library cache)
   audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
-  music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode + ReplayGain)
+  music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode, ReplayGain, last session)
   output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
   artist.cfg        ── same bind ────────→ /opt/shelf/artist.cfg  (artist splitting settings)
   artist_exceptions.txt ── same bind ────→ /opt/shelf/artist_exceptions.txt (names never split)
@@ -94,11 +94,20 @@ by album artist, album, disc, track, title and path, and rows show title,
 artist and duration.
 
 Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
-`.m4a` (MP4/AAC), `.opus` (Ogg Opus), `.aif`/`.aiff` (AIFF/AIFC PCM).
-WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses stb_vorbis, AAC/HE-AAC uses FAAD2,
-Opus uses libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
+`.m4a` (ALAC or AAC in MP4), `.opus` (Ogg Opus), `.aif`/`.aiff` (AIFF/AIFC PCM).
+WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses stb_vorbis, ALAC uses the vendored
+MIT-licensed decoder under `third_party/alac/`, AAC/HE-AAC uses FAAD2, Opus uses
+libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
 (`NONE`/`twos`/`sowt`, 8/16/24/32-bit). The analyser also handles HE-AAC (SBR)
 duration correctly.
+
+CUE sheets (`*.cue`) in the music folders are parsed into virtual tracks:
+`FILE`, `TRACK`, `TITLE`, `PERFORMER`, `REM GENRE/DATE` and `INDEX 01`
+(`mm:ss:ff` at 75 fps) are supported. The referenced audio file is hidden from
+the normal library list and each CUE track plays only its own range; seek,
+repeat modes, gapless next-track advance and session restore work with CUE
+tracks. CUE metadata is kept out of `music.db` so changing a `.cue` file takes
+effect on the next scan.
 
 The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**) and
 three selectable home styles (Settings → 音乐界面):
@@ -143,6 +152,11 @@ Playback features in `shelf-musicd`:
   `REPLAYGAIN_ALBUM_GAIN`) and applied as a fixed-point gain with clamping.
   Mode `off`/`track`/`album` is saved in `music.cfg` and set in
   **设置 → 播放**.
+- Session persistence: `music.cfg` also stores the current track path, CUE
+  start offset and playback position. After a restart or power cycle the last
+  track is restored; if playback was active/paused it appears paused at the
+  saved position and pressing play resumes from there. Explicit `stop` clears
+  the saved position.
 
 ## Audio services
 
@@ -151,17 +165,23 @@ Two background processes are started by the boot stub:
 - `shelf-audiod` — the system audio service. It owns ALSA output (card 0 /
   device 0 via tinyalsa, S16_LE stereo), system volume/mute, the global 10-band
   EQ/DSP, audio focus, output routing and the PCM client socket. External USB
-  Audio class devices are discovered from `/proc/asound/cards` (polled every
-  second); selecting one opens that card and saves the route in `output.cfg`.
-  The internal codec volume is driven through `Left Playback Volume` /
-  `Right Playback Volume` (raw 49 for the 60% point); USB DACs use a software
-  gain on the same dB curve (the same fallback applies when the codec controls
-  are absent). Switching output reopens the PCM device without closing the
-  client stream; unplugging an active USB DAC resets the stream and falls back
-  to internal. The R1 has no speaker: wired headphones (or a Bluetooth output)
-  are required to hear anything.
+  Audio class devices are discovered from the raw ALSA playback nodes
+  (`/dev/snd/pcmC<N>D0p`, with missing sysfs nodes recreated on demand), and
+  the R1's TCS1421 Type-C role is kept at `NormalDRP` so a USB DAC can
+  enumerate. For external cards tinyalsa has no `plughw` layer, so Shelf tries
+  alternate period sizes and common DAC sample rates and resamples the PCM
+  stream in software when the DAC accepts a different rate; USB Playback
+  Volume/Switch mixer controls are also moved to an audible state on open.
+  Selecting a device saves the route in `output.cfg`. The internal codec
+  volume is driven through `Left Playback Volume` / `Right Playback Volume`
+  (raw 49 for the 60% point); USB DACs use a software gain on the same dB curve
+  (the same fallback applies when the codec controls are absent). Switching
+  output reopens the PCM device without closing the client stream; unplugging
+  an active USB DAC resets the stream and falls back to internal. The R1 has no
+  speaker: wired headphones (or a Bluetooth output) are required to hear
+  anything.
 - `shelf-musicd` — the music service. It scans/tags the library, manages the
-  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus/AIFF into PCM frames, which it
+  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus/ALAC/AIFF into PCM frames, which it
   streams to `shelf-audiod`. It never opens ALSA itself.
 
 Files on tmpfs:
@@ -261,18 +281,23 @@ gapless, ReplayGain with persistent `music.cfg`, Music app progress/mode
 controls, Settings 播放 page) is implemented and host/QEMU tested. Phase 3
 external USB DAC output (device discovery, selection, hotplug fallback,
 persistent `output.cfg`, mid-stream route switch) and the Settings 音频输出
-page are implemented and host-tested; real R1 USB DAC/hotplug behavior still
-needs a device pass. Phase 4 music UI work is partly implemented and
-host-tested: albums/artists/singers browsing tabs, Sonix-style multi-singer
-tokenizer with Settings 歌手 page, embedded cover extraction (ID3v2/FLAC/Ogg/
-MP4/WAV/AIFF) with same-name and folder fallbacks, embedded and sidecar LRC/TXT
-lyrics, AIFF/AIFC playback, and three selectable music home UI styles
-(Apple Music with collapsing large title, QQ Music hero, classic) with the
-Settings 音乐界面 page. Built-in app registry,
+page are implemented and host-tested. The R1 USB path was then revisited:
+detection uses `/dev/snd` (with sysfs node repair), the TCS1421 role is kept
+at `NormalDRP`, raw tinyalsa gains period/rate fallbacks with software
+resampling and USB mixer unmute, so the remaining real-device check is the DAC
+itself. Phase 4 music UI work is partly implemented and host-tested:
+albums/artists/singers browsing tabs, Sonix-style multi-singer tokenizer with
+Settings 歌手 page, embedded cover extraction (ID3v2/FLAC/Ogg/MP4/WAV/AIFF)
+with same-name and folder fallbacks, embedded and sidecar LRC/TXT lyrics,
+AIFF/AIFC playback, and three selectable music home UI styles (Apple Music with
+collapsing large title, QQ Music hero, classic) with the Settings 音乐界面 page.
+ALAC-in-MP4 decoding (vendored MIT decoder), CUE-sheet virtual tracks/segment
+playback, and last-session track/position restore with resume are implemented
+and host/QEMU tested. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over), queue
-add/remove UI, persisting icon order, search, CUE sheets, PEQ/MSEB, and
-verification of the full card library on the R1. Video (P0):
+add/remove UI, persisting icon order, search, PEQ/MSEB, and verification of the
+full card library on the R1. Video (P0):
 MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
 framebuffer output, rotation, audio sync and the Shelf UI are next.

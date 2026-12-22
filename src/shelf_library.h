@@ -13,6 +13,9 @@ typedef struct {
     uint64_t size;
     int64_t mtime;
     shelf_tags_t tags;
+    uint64_t start_ms;  /* CUE virtual track range inside path */
+    uint64_t end_ms;
+    bool cue;
 } shelf_track_t;
 
 typedef struct {

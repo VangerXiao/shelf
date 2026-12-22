@@ -85,3 +85,7 @@ int shelf_aout_set_volume_raw(int card, int raw)
      * have no mixer here, so the daemon falls back to software gain. */
     return card == 0 ? 1 : 0;
 }
+
+void shelf_aout_prepare_host_mode(void)
+{
+}

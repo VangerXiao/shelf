@@ -228,6 +228,7 @@ static int retarget_output(const char * target)
 
 static void update_output_presence(void)
 {
+    shelf_aout_prepare_host_mode();
     shelf_aout_device_t devs[SHELF_AOUT_MAX_DEVICES];
     int n = shelf_aout_list_devices(devs, SHELF_AOUT_MAX_DEVICES);
     bool usb = false;

@@ -36,11 +36,12 @@ include $(OPUS_DIR)/celt_sources.mk
 include $(OPUS_DIR)/silk_sources.mk
 
 HOST_CFLAGS := -O2 -g -Wall -DLV_CONF_INCLUDE_SIMPLE -DHOST_PREVIEW \
-	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis
+	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
+	-Ithird_party/alac
 TARGET_ARCH_CFLAGS := -O2 -g -Wall -march=mips32r2 -mabi=32 -mfp32 -mno-odd-spreg -ffp-contract=off
 TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_AUDIO_DECODERS \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
-	-Ithird_party/tinyalsa/include -Ithird_party/tinyalsa/src \
+	-Ithird_party/alac -Ithird_party/tinyalsa/include -Ithird_party/tinyalsa/src \
 	$(FAAD2_INC) $(OPUS_INC) $(OPUSFILE_INC)
 
 HOST_LDFLAGS := -lpthread -lm
@@ -98,8 +99,9 @@ TARGET_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_tinyalsa.c
 TARGET_TEST_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_null.c
 
 MUSICD_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_audioc.c src/shelf_tags.c \
-	src/shelf_aiff.c src/shelf_library.c src/shelf_music.c src/vorbis_decoder.c
-TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c src/mp4_demux.c
+	src/shelf_aiff.c src/shelf_library.c src/shelf_music.c src/vorbis_decoder.c \
+	src/alac_decoder.c src/mp4_demux.c
+TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c
 HOST_MUSICD_SRCS := $(MUSICD_SRCS)
 TARGET_MUSICD_SRCS := $(MUSICD_SRCS) $(TARGET_DECODER_SRCS)
 TARGET_TEST_MUSICD_SRCS := $(TARGET_MUSICD_SRCS)
@@ -126,6 +128,9 @@ TARGET_TEST_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_
 HOST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_MUSICD_SRCS))
 TARGET_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_MUSICD_SRCS))
 TARGET_TEST_MUSICD_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_MUSICD_SRCS))
+ALAC_SRCS := third_party/alac/alac.c third_party/alac/alacdec.c
+HOST_ALAC_OBJS := $(patsubst third_party/alac/%.c,$(BUILD_HOST)/third_party/alac/%.o,$(ALAC_SRCS))
+TARGET_ALAC_OBJS := $(patsubst third_party/alac/%.c,$(BUILD_TARGET)/third_party/alac/%.o,$(ALAC_SRCS))
 HOST_SRC_DEPS := $(patsubst src/%.c,$(BUILD_HOST)/%.d,$(sort $(HOST_UI_SRCS) $(HOST_AUDIOD_SRCS) $(HOST_MUSICD_SRCS)))
 TARGET_SRC_DEPS := $(patsubst src/%.c,$(BUILD_TARGET)/%.d,$(sort $(TARGET_UI_SRCS) $(TARGET_AUDIOD_SRCS) $(TARGET_TEST_AUDIOD_SRCS) $(TARGET_MUSICD_SRCS)))
 -include $(HOST_SRC_DEPS) $(TARGET_SRC_DEPS)
@@ -195,6 +200,14 @@ $(BUILD_HOST)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
+$(BUILD_HOST)/third_party/alac/%.o: third_party/alac/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -w -Ithird_party/alac -c $< -o $@
+
+$(BUILD_TARGET)/third_party/alac/%.o: third_party/alac/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -w -Ithird_party/alac -c $< -o $@
+
 $(BUILD_TARGET)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
@@ -213,7 +226,7 @@ $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_CJSON)
 $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
-$(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST)
+$(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST) $(HOST_ALAC_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON)
@@ -222,13 +235,13 @@ $(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON)
 $(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
-$(BUILD_TARGET)/shelf-musicd: $(TARGET_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
+$(BUILD_TARGET)/shelf-musicd: $(TARGET_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS) $(TARGET_ALAC_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelf-audiod_test: $(TARGET_TEST_AUDIOD_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
-$(BUILD_TARGET)/shelf-musicd_test: $(TARGET_TEST_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
+$(BUILD_TARGET)/shelf-musicd_test: $(TARGET_TEST_MUSICD_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS) $(TARGET_ALAC_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_HOST)/video_test: $(VIDEO_HOST_OBJS) $(MPEG2_HOST_OBJS)
