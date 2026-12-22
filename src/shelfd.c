@@ -10,6 +10,7 @@
 #include "shelf_audio.h"
 #include "shelf_aout.h"
 #include "shelf_library.h"
+#include "shelf_dsp.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -59,10 +60,15 @@ typedef struct {
     int volume;
     int use_sw_gain;
     int scanning;
+    shelf_eq_config_t eq;
+    int eq_version;
+    int eq_dirty;
+    uint64_t eq_dirty_since;
     uint64_t position_ms;
     uint64_t duration_ms;
     char title[256];
     char error[256];
+    char eq_cfg_path[PATH_MAX];
     shelf_track_t * tracks;
 } daemon_t;
 
@@ -184,6 +190,16 @@ static void write_state(daemon_t * d)
     fprintf(f, "error=%s\n", error);
     fclose(f);
     rename(SHELFD_STATE ".tmp", SHELFD_STATE);
+}
+
+static void eq_write_state(daemon_t * d)
+{
+    shelf_eq_config_t copy;
+    pthread_mutex_lock(&d->lock);
+    copy = d->eq;
+    pthread_mutex_unlock(&d->lock);
+    if (!shelf_eq_save(SHELFD_EQ, &copy))
+        shelf_log("cannot write %s: %s", SHELFD_EQ, strerror(errno));
 }
 
 /* -------------------------------------------------------------- decoders */
@@ -352,7 +368,7 @@ static int play_track(daemon_t * d, int index, int generation)
     decoder_t dec;
     if (!decoder_open(&dec, d->tracks[index].path)) {
         pthread_mutex_lock(&d->lock);
-        snprintf(d->error, sizeof(d->error), "cannot open %s", d->tracks[index].tags.title);
+        snprintf(d->error, sizeof(d->error), "cannot open %.200s", d->tracks[index].tags.title);
         pthread_mutex_unlock(&d->lock);
         return TRACK_FAILED;
     }
@@ -367,6 +383,8 @@ static int play_track(daemon_t * d, int index, int generation)
         return TRACK_FAILED;
     }
 
+    shelf_eq_config_t eq_cfg;
+    int dsp_version;
     pthread_mutex_lock(&d->lock);
     if (d->quit || d->generation != generation) {
         pthread_mutex_unlock(&d->lock);
@@ -374,11 +392,16 @@ static int play_track(daemon_t * d, int index, int generation)
         decoder_close(&dec);
         return TRACK_ABORTED;
     }
+    eq_cfg = d->eq;
+    dsp_version = d->eq_version;
     d->position_ms = 0;
     d->duration_ms = duration_ms;
     snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
     d->error[0] = '\0';
     pthread_mutex_unlock(&d->lock);
+
+    shelf_dsp_t dsp;
+    shelf_dsp_init(&dsp, (int) dec.rate, &eq_cfg);
 
     shelf_log("play [%d/%d] %s (%uHz, %u ch, %llu ms)",
               index + 1, d->total, d->tracks[index].tags.title, dec.rate, dec.channels,
@@ -397,11 +420,20 @@ static int play_track(daemon_t * d, int index, int generation)
     int result = TRACK_ABORTED;
     uint64_t decoded = 0;
     for (;;) {
+        shelf_eq_config_t new_eq;
         pthread_mutex_lock(&d->lock);
         int quit = d->quit;
         int cur_gen = d->generation;
         int state = d->state;
+        int use_sw_gain = d->use_sw_gain;
+        int eq_version = d->eq_version;
+        if (eq_version != dsp_version) new_eq = d->eq;
         pthread_mutex_unlock(&d->lock);
+
+        if (eq_version != dsp_version) {
+            shelf_dsp_configure(&dsp, &new_eq);
+            dsp_version = eq_version;
+        }
 
         if (quit || cur_gen != generation || state == SHELF_AUDIO_STOPPED) {
             result = TRACK_ABORTED;
@@ -422,7 +454,8 @@ static int play_track(daemon_t * d, int index, int generation)
             result = TRACK_ENDED;
             break;
         }
-        if (d->use_sw_gain) {
+        shelf_dsp_process(&dsp, out, frames);
+        if (use_sw_gain) {
             for (uint32_t i = 0; i < frames * 2; i++)
                 out[i] = (int16_t) ((int32_t) out[i] * SW_GAIN_PERCENT / 100);
         }
@@ -520,6 +553,7 @@ static void handle_command(daemon_t * d, char * line)
     if (!line[0]) return;
     shelf_log("command: %s", line);
 
+    bool eq_changed = false;
     pthread_mutex_lock(&d->lock);
     if (strcmp(line, "play") == 0) {
         if (d->total > 0) {
@@ -571,11 +605,53 @@ static void handle_command(daemon_t * d, char * line)
         if (v < 0) v = 0;
         if (v > 100) v = 100;
         d->volume = v;
+    } else if (strcmp(line, "eq on") == 0) {
+        d->eq.enabled = true;
+        d->eq_version++;
+        d->eq_dirty = 1;
+        d->eq_dirty_since = monotonic_ms();
+        eq_changed = true;
+    } else if (strcmp(line, "eq off") == 0) {
+        d->eq.enabled = false;
+        d->eq_version++;
+        d->eq_dirty = 1;
+        d->eq_dirty_since = monotonic_ms();
+        eq_changed = true;
+    } else if (strncmp(line, "eq preset ", 10) == 0) {
+        int preset = atoi(line + 10);
+        if (shelf_eq_set_preset(&d->eq, preset)) {
+            d->eq_version++;
+            d->eq_dirty = 1;
+            d->eq_dirty_since = monotonic_ms();
+            eq_changed = true;
+        }
+    } else if (strncmp(line, "eq band ", 8) == 0) {
+        int band = 0, value = 0;
+        if (sscanf(line + 8, "%d %d", &band, &value) == 2 &&
+            band >= 0 && band < SHELF_EQ_BANDS) {
+            if (value < SHELF_EQ_BAND_MIN_DB) value = SHELF_EQ_BAND_MIN_DB;
+            if (value > SHELF_EQ_BAND_MAX_DB) value = SHELF_EQ_BAND_MAX_DB;
+            d->eq.gain_db[band] = value;
+            d->eq.preset = -1;
+            d->eq_version++;
+            d->eq_dirty = 1;
+            d->eq_dirty_since = monotonic_ms();
+            eq_changed = true;
+        }
+    } else if (strcmp(line, "eq reset") == 0) {
+        bool enabled = d->eq.enabled;
+        shelf_eq_defaults(&d->eq);
+        d->eq.enabled = enabled;
+        d->eq_version++;
+        d->eq_dirty = 1;
+        d->eq_dirty_since = monotonic_ms();
+        eq_changed = true;
     } else {
         snprintf(d->error, sizeof(d->error), "unknown command");
     }
     pthread_cond_broadcast(&d->cond);
     pthread_mutex_unlock(&d->lock);
+    if (eq_changed) eq_write_state(d);
 }
 
 int main(void)
@@ -596,6 +672,15 @@ int main(void)
     d.use_sw_gain = hw_volume ? 0 : 1;
     shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%s",
               d.volume, raw, hw_volume ? "yes" : "no", d.use_sw_gain ? "yes" : "no");
+
+    shelf_path(d.eq_cfg_path, sizeof(d.eq_cfg_path), "/audio.cfg");
+    if (!shelf_eq_load(d.eq_cfg_path, &d.eq))
+        shelf_eq_defaults(&d.eq);
+    d.eq_version = 0;
+    if (!shelf_eq_save(SHELFD_EQ, &d.eq))
+        shelf_log("cannot write %s: %s", SHELFD_EQ, strerror(errno));
+    shelf_log("eq: %s, preset %s", d.eq.enabled ? "on" : "off",
+              shelf_eq_preset_name(d.eq.preset));
 
     unlink(SHELFD_LIST);
     unlink(SHELFD_FIFO);
@@ -667,14 +752,35 @@ int main(void)
             write_state(&d);
             last_state = now;
         }
+
+        int save_eq = 0;
+        shelf_eq_config_t eq_copy;
+        pthread_mutex_lock(&d.lock);
+        if (d.eq_dirty && now - d.eq_dirty_since >= 1200) {
+            eq_copy = d.eq;
+            d.eq_dirty = 0;
+            save_eq = 1;
+        }
+        pthread_mutex_unlock(&d.lock);
+        if (save_eq && !shelf_eq_save(d.eq_cfg_path, &eq_copy))
+            shelf_log("cannot write %s: %s", d.eq_cfg_path, strerror(errno));
     }
 
+    int save_eq = 0;
+    shelf_eq_config_t eq_copy;
     pthread_mutex_lock(&d.lock);
+    if (d.eq_dirty) {
+        eq_copy = d.eq;
+        d.eq_dirty = 0;
+        save_eq = 1;
+    }
     d.quit = 1;
     d.state = SHELF_AUDIO_STOPPED;
     d.generation++;
     pthread_cond_broadcast(&d.cond);
     pthread_mutex_unlock(&d.lock);
+    if (save_eq && !shelf_eq_save(d.eq_cfg_path, &eq_copy))
+        shelf_log("cannot write %s: %s", d.eq_cfg_path, strerror(errno));
     pthread_join(worker, NULL);
     close(fifo);
     unlink(SHELFD_FIFO);

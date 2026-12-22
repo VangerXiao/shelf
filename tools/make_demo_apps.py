@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FONT = os.path.join(HERE, "..", "assets", "icons-src", "MaterialIcons-Regular.ttf")
 
 APPS = [
+    ("eq", "音效", "tune", "#5B6CC9", 0),
     ("music", "音乐", "music_note", "#4A7BF7", 1),
     ("photos", "相册", "photo_library", "#E86A5A", 2),
     ("clock", "时钟", "access_time", "#2FA37E", 3),
@@ -94,6 +95,7 @@ def make_icon(base_hex, glyph_codepoint):
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "apps"
+    only = sys.argv[2] if len(sys.argv) > 2 else None
     with open(os.path.join(HERE, "..", "assets", "icons-src", "codepoints"), encoding="utf-8") as f:
         points = {}
         for line in f:
@@ -102,6 +104,8 @@ def main():
                 points[parts[0]] = int(parts[1], 16)
     os.makedirs(out, exist_ok=True)
     for app_id, name, glyph, color, order in APPS:
+        if only and app_id != only:
+            continue
         folder = os.path.join(out, app_id)
         os.makedirs(folder, exist_ok=True)
         make_icon(color, chr(points[glyph])).save(os.path.join(folder, "icon.png"))

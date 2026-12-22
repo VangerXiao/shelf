@@ -9,18 +9,17 @@ SHELL := /bin/bash
 LVGL_DIR := lvgl
 CJSON_DIR := src/cjson
 
-# AAC/Opus libraries come from the Compas build tree in the cross-build
-# container. Point shelf at its build output; these libraries are target-only.
-COMPAS_AUDIO_DIR ?= /build/cp16nofont
-COMPAS_AUDIO_BUILD := $(COMPAS_AUDIO_DIR)/build_target
-COMPAS_AUDIO_INC := -I$(COMPAS_AUDIO_DIR)/faad2/include -I$(COMPAS_AUDIO_DIR)/faad2/libfaad \
-	-I$(COMPAS_AUDIO_DIR)/opusfile/include -I$(COMPAS_AUDIO_DIR)/opus/include \
-	-I$(COMPAS_AUDIO_DIR)/libogg/include -I$(COMPAS_AUDIO_DIR)/libogg_vendor_config
-COMPAS_AUDIO_OBJS := $(sort $(shell find $(COMPAS_AUDIO_BUILD)/faad2 -name '*.o')) \
-	$(sort $(shell find $(COMPAS_AUDIO_BUILD)/libogg -name '*.o')) \
-	$(sort $(shell find $(COMPAS_AUDIO_BUILD)/opusfile -name '*.o')) \
-	$(sort $(shell find $(COMPAS_AUDIO_BUILD)/opus -name '*.o'))
-TARGET_DECODER_LIBS := $(COMPAS_AUDIO_BUILD)/audio/demux/mp4/mp4_demux.o $(COMPAS_AUDIO_OBJS)
+# AAC/Opus libraries are vendored under third_party/ and built here for the
+# target. The algorithm libraries stay external, but Shelf's wrappers,
+# demuxers and build are its own.
+FAAD2_DIR := third_party/faad2
+OPUS_DIR := third_party/opus
+OPUSFILE_DIR := third_party/opusfile
+OGG_DIR := third_party/libogg
+OGG_CONFIG_DIR := third_party/libogg_vendor_config
+FAAD2_INC := -I$(FAAD2_DIR)/include -I$(FAAD2_DIR)/libfaad
+OPUS_INC := -I$(OPUS_DIR)/include -I$(OPUS_DIR)/celt -I$(OPUS_DIR)/silk -I$(OPUS_DIR)/silk/fixed
+OPUSFILE_INC := -I$(OPUSFILE_DIR)/include -I$(OPUS_DIR)/include -I$(OGG_DIR)/include -I$(OGG_CONFIG_DIR)
 
 HOST_CC ?= gcc
 CROSS ?= /opt/compas-tc/mipsel-linux-musl-cross/bin/mipsel-linux-musl-
@@ -29,17 +28,37 @@ TARGET_STRIP := $(CROSS)strip
 
 BUILD_HOST := build_host
 BUILD_TARGET := build_target
+BUILD_TARGET_THIRD := $(BUILD_TARGET)/third_party
+
+# Xiph source manifests keep the fixed-point Opus source lists consistent.
+include $(OPUS_DIR)/opus_sources.mk
+include $(OPUS_DIR)/celt_sources.mk
+include $(OPUS_DIR)/silk_sources.mk
 
 HOST_CFLAGS := -O2 -g -Wall -DLV_CONF_INCLUDE_SIMPLE -DHOST_PREVIEW \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis
-TARGET_CFLAGS := -O2 -g -Wall -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_AUDIO_DECODERS \
-	-march=mips32r2 -mabi=32 -mfp32 -mno-odd-spreg -ffp-contract=off \
+TARGET_ARCH_CFLAGS := -O2 -g -Wall -march=mips32r2 -mabi=32 -mfp32 -mno-odd-spreg -ffp-contract=off
+TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_AUDIO_DECODERS \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
 	-Ithird_party/tinyalsa/include -Ithird_party/tinyalsa/src \
-	$(COMPAS_AUDIO_INC)
+	$(FAAD2_INC) $(OPUS_INC) $(OPUSFILE_INC)
 
 HOST_LDFLAGS := -lpthread -lm
 TARGET_LDFLAGS := -static -no-pie -lpthread -lm
+
+# Third-party codec build flags (target only). The allocator overrides make
+# libogg/libopusfile use the same bounded allocator as the Opus wrapper.
+OPUSFILE_ALLOC_FLAGS := -Dmalloc=compas_opusfile_malloc -Dcalloc=compas_opusfile_calloc \
+	-Drealloc=compas_opusfile_realloc -Dfree=compas_opusfile_free
+FAAD2_CFLAGS := $(TARGET_ARCH_CFLAGS) -w -DHAVE_INTTYPES_H=1 -DHAVE_MEMCPY=1 \
+	-DHAVE_STRING_H=1 -DHAVE_STRINGS_H=1 -DHAVE_SYS_STAT_H=1 -DHAVE_SYS_TYPES_H=1 \
+	-DHAVE_LRINTF=1 -DAPPLY_DRC -DPACKAGE_VERSION=\"2.11.2\" $(FAAD2_INC)
+OPUS_CFLAGS := $(TARGET_ARCH_CFLAGS) -w -DOPUS_BUILD -DVAR_ARRAYS -DHAVE_LRINTF=1 \
+	-DHAVE_LRINT=1 -DFIXED_POINT=1 $(OPUS_INC)
+OGG_CFLAGS := $(TARGET_ARCH_CFLAGS) -w $(OPUSFILE_ALLOC_FLAGS) \
+	-I$(OGG_CONFIG_DIR) -I$(OGG_DIR)/include
+OPUSFILE_CFLAGS := $(TARGET_ARCH_CFLAGS) -w -DOP_HAVE_LRINTF=1 $(OPUSFILE_ALLOC_FLAGS) \
+	-I$(OPUSFILE_DIR)/include -I$(OPUS_DIR)/include -I$(OGG_CONFIG_DIR) -I$(OGG_DIR)/include
 
 LVGL_SRCS := $(sort $(shell find $(LVGL_DIR)/src -name '*.c'))
 HOST_LVGL_OBJS := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD_HOST)/lvgl/%.o,$(LVGL_SRCS))
@@ -51,18 +70,29 @@ TARGET_TINYALSA_OBJS := $(patsubst third_party/tinyalsa/src/%.c,$(BUILD_TARGET)/
 HOST_CJSON := $(BUILD_HOST)/cjson/cJSON.o
 TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 
-UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_audio.c src/shelf_ui.c src/shelf_music_ui.c
+UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_audio.c src/shelf_eq.c src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
-DAEMON_COMMON_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_tags.c src/shelf_library.c src/shelfd.c src/vorbis_decoder.c
-TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c
+DAEMON_COMMON_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_eq.c src/shelf_dsp.c src/shelf_tags.c src/shelf_library.c src/shelfd.c src/vorbis_decoder.c
+TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c src/mp4_demux.c
 HOST_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) src/shelf_aout_null.c
 TARGET_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) $(TARGET_DECODER_SRCS) src/shelf_aout_tinyalsa.c
 TARGET_TEST_DAEMON_SRCS := $(DAEMON_COMMON_SRCS) $(TARGET_DECODER_SRCS) src/shelf_aout_null.c
 STB_VORBIS_SRC := third_party/stb_vorbis/stb_vorbis.c
 STB_VORBIS_OBJ_HOST := $(BUILD_HOST)/stb_vorbis.o
 STB_VORBIS_OBJ_TARGET := $(BUILD_TARGET)/stb_vorbis.o
+
+FAAD2_SRCS := $(sort $(shell find $(FAAD2_DIR)/libfaad -name '*.c'))
+OPUS_TARGET_SRCS := $(addprefix $(OPUS_DIR)/,$(OPUS_SOURCES) $(OPUS_SOURCES_FLOAT) \
+	$(CELT_SOURCES) $(SILK_SOURCES) $(SILK_SOURCES_FIXED))
+OGG_SRCS := $(OGG_DIR)/src/bitwise.c $(OGG_DIR)/src/framing.c
+OPUSFILE_SRCS := $(addprefix $(OPUSFILE_DIR)/src/,info.c internal.c opusfile.c stream.c)
+FAAD2_OBJS := $(patsubst $(FAAD2_DIR)/libfaad/%.c,$(BUILD_TARGET_THIRD)/faad2/%.o,$(FAAD2_SRCS))
+OPUS_OBJS := $(patsubst $(OPUS_DIR)/%.c,$(BUILD_TARGET_THIRD)/opus/%.o,$(OPUS_TARGET_SRCS))
+OGG_OBJS := $(patsubst $(OGG_DIR)/src/%.c,$(BUILD_TARGET_THIRD)/libogg/%.o,$(OGG_SRCS))
+OPUSFILE_OBJS := $(patsubst $(OPUSFILE_DIR)/src/%.c,$(BUILD_TARGET_THIRD)/opusfile/%.o,$(OPUSFILE_SRCS))
+TARGET_DECODER_LIBS := $(FAAD2_OBJS) $(OPUS_OBJS) $(OGG_OBJS) $(OPUSFILE_OBJS)
 
 HOST_UI_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_UI_SRCS))
 TARGET_UI_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_UI_SRCS))
@@ -97,6 +127,22 @@ $(STB_VORBIS_OBJ_HOST): $(STB_VORBIS_SRC)
 $(STB_VORBIS_OBJ_TARGET): $(STB_VORBIS_SRC)
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET_THIRD)/faad2/%.o: $(FAAD2_DIR)/libfaad/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(FAAD2_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET_THIRD)/opus/%.o: $(OPUS_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(OPUS_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET_THIRD)/libogg/%.o: $(OGG_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(OGG_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET_THIRD)/opusfile/%.o: $(OPUSFILE_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(OPUSFILE_CFLAGS) -c $< -o $@
 
 $(BUILD_HOST)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p $(dir $@)

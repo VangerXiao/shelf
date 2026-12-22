@@ -63,6 +63,15 @@ int main(int argc, char ** argv)
 
     shelf_ui_init(disp);
 
+    if (strcmp(only, "eq") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("eq");
+        advance(700);
+        save(dir, "eq.raw");
+        return 0;
+    }
+
     if (strcmp(only, "app") == 0) {
         shelf_preview_show_page(0);
         advance(200);

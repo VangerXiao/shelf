@@ -10,35 +10,88 @@ five-system Mutiboot release.
 TF card (.Firmware/shelf/)                device
   rootfs.squashfs   ── mounted by hook ──→ /   (stub + empty dirs only, ~53 KB)
   shelf             ── bind ─────────────→ /opt/shelf/shelf  (copied to /tmp, executed)
+  shelfd            ── same bind ────────→ /opt/shelf/shelfd (background audio service)
   assets/           ── same bind ────────→ /opt/shelf/assets/
   apps/<id>/        ── same bind ────────→ /opt/shelf/apps/
+  music/            ── same bind ────────→ /opt/shelf/music/
+  music.db          ── same bind ────────→ /opt/shelf/music.db  (library cache)
+  audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg (EQ settings)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
 The multi-boot hook (`S20switch`, in the compas-player repo, local branch
-`shelf`) mounts the squashfs, binds the card directory over `/opt/shelf` and
-runs the stub as `/linuxrc`. The stub mounts a tmpfs on `/tmp`, copies the UI
-binary there and executes it. Only a handful of card files need to change while
-iterating; neither a new UPT nor a reflash is required after the first one.
+`shelf`) mounts the squashfs, binds the card directory over `/opt/shelf`, mounts
+the whole card at `/card` inside the chroot and runs the stub as `/linuxrc`. The
+stub mounts a tmpfs on `/tmp`, copies `shelf`/`shelfd` there, starts `shelfd`
+and executes the UI. Card-only content changes (apps, music, binaries, rootfs
+stub) do not need a new UPT; only the hook/menu do.
 
 ## UI
 
-- LVGL 9.5 with the framebuffer double-buffer patch from the Compas tree.
+- LVGL 9.5 with the framebuffer double-buffer patch.
 - 480x800, RGB565, 4x4 app grid with two pages and a dock.
 - Long-press a grid icon and drag to reorder it on the same page.
-- Tap an icon: it zooms to full screen, then a demo app view opens. Tap the Home
-  pill or swipe up to go back.
+- Tap an icon: it zooms to full screen, then the app view opens. Tap the Home
+  pill or swipe up (on the app background) to go back.
+- Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image.
+  `music` and `eq` have real in-process views; the other demo folders show a
+  placeholder until the external app runtime is added.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
-- Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image. The
-  current build shows an in-process placeholder; running external binaries is
-  the next step.
+
+## Music
+
+`music.db` is a persistent library cache built by `shelfd` from two roots:
+
+- `/card/Music` (the card's Music folder)
+- `/opt/shelf/music` (files shipped with Shelf)
+
+The scanner reads tags itself (ID3v2/ID3v1, FLAC Vorbis comments, MP4 `ilst`,
+Ogg Opus/Vorbis comments, WAV headers) and caches by path + size + mtime. The
+Music app loads the whole library and uses a small recycled row pool instead of
+creating one widget per song; the list is sorted by album artist, album, disc,
+track, title and path.
+
+Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
+`.m4a` (MP4/AAC), `.opus` (Ogg Opus). WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses
+stb_vorbis, AAC/HE-AAC uses FAAD2 and Opus uses libopusfile/libopus. The
+analyser also handles HE-AAC (SBR) duration correctly.
+
+## Audio service
+
+`shelfd` is a separate background process started by the boot stub. It owns
+ALSA (card 0 / device 0 via tinyalsa, S16_LE stereo) and survives leaving the
+Music app. The UI talks to it through:
+
+- `/tmp/shelfd.fifo` — commands (`play [n]`, `toggle`, `pause`, `resume`,
+  `stop`, `next`, `prev`, `eq ...`, `quit`)
+- `/tmp/shelfd.state` — playback/scan state, rewritten every 250 ms
+- `/tmp/shelfd.list` — metadata-bearing track list
+- `/tmp/shelfd.eq` — current equalizer settings
+
+The codec volume is driven through `Left Playback Volume` and
+`Right Playback Volume` (raw 49 for the 60% point). If those controls are not
+present the daemon falls back to a 50% software gain. The R1 has no speaker:
+wired headphones (or a Bluetooth output) are required to hear anything.
+
+## Equalizer
+
+The **音效** app (first icon on the home page) edits a 10-band graphic EQ:
+31 Hz through 16 kHz, -12..+12 dB, with Flat / Pop / Rock / Jazz / Classical /
+Vocal / Bass Boost / Treble Boost presets and a reset action. The DSP is Shelf's
+own RBJ peaking-biquad implementation with an automatic pre-attenuation and a
+peak limiter. Settings are applied to the background stream at the next audio
+block boundary and saved to `audio.cfg` on the card (debounced; also on shutdown).
 
 ## Dependencies
 
 - LVGL v9.5.0 with the Compas framebuffer/evdev patches, placed in `lvgl/`
   beside the Makefile (not vendored here).
 - `src/cjson` (MIT) for manifest parsing.
+- `third_party/dr_libs` (public domain/MIT), `third_party/stb_vorbis`
+  (public domain/MIT), `third_party/tinyalsa` (BSD), `third_party/faad2`
+  (GPLv2), `third_party/opus`, `third_party/libogg` and `third_party/opusfile`
+  (BSD). See the license files in each directory.
 - `assets/icons-src/` holds the Material Icons font and its Apache-2.0 license,
   used only by `tools/make_demo_apps.py` to draw the demo icons.
 - The UI font is a Noto Sans CJK subset on the card (`assets/fonts/ui.ttf`);
@@ -49,42 +102,25 @@ iterating; neither a new UPT nor a reflash is required after the first one.
 Inside the build container, with the LVGL tree staged at `lvgl/`:
 
 ```sh
-make host      # host preview into build_host/shelf_host
-make target    # cross-compile for R1 (mipsel-linux-musl, static, no-pie)
+make host          # host preview and null-output daemon in build_host/
+make target        # cross-compile for R1 (mipsel-linux-musl, static, no-pie)
+make test-daemon   # target daemon with the null sink, for qemu tests
 ```
 
-The host preview reads `SHELF_ROOT` and writes `home.raw`, `page2.raw` and
-`app.raw` (480x800 RGB565) for inspection with a small converter.
+The AAC/Opus libraries are compiled from the vendored sources; they no longer
+come from another project's build tree. The host preview reads `SHELF_ROOT` and
+writes `home.raw`, `page2.raw` and `app.raw` (480x800 RGB565) for inspection
+with a small converter.
 
 The card image is built by `D:\r1fw\build-scripts\build_shelf_image.sh`; the
 card is installed by `D:\r1fw\build-scripts\install_shelf.ps1`.
 
-## Audio
-
-`shelfd` is a separate background process started by the boot stub. It owns
-ALSA (card 0 / device 0 via tinyalsa, S16_LE stereo) and plays the files under
-`/opt/shelf/music` (WAV, FLAC and MP3 through dr_libs). The UI talks to it with
-a FIFO and two small files on tmpfs:
-
-- `/tmp/shelfd.fifo` — commands (`play [n]`, `toggle`, `pause`, `resume`,
-  `stop`, `next`, `prev`, `quit`)
-- `/tmp/shelfd.state` — current state, rewritten every 250 ms
-- `/tmp/shelfd.list` — the sorted track list
-
-The Music app lists the tracks, highlights the current one and provides
-previous / play-pause / next controls. Playback continues when the app view is
-closed and the launcher returns home.
-
-On the R1 the codec volume is driven through `Left Playback Volume` and
-`Right Playback Volume` (raw 49 for the 60% point). If those controls are not
-present the daemon falls back to a 50% software gain. The R1 has no speaker:
-wired headphones (or a Bluetooth output) are required to hear anything.
-
 ## Status
 
-Launcher and basic audio: the home grid and app transition work on the device;
-the background audio service, WAV/FLAC/MP3 decoding and the Music app are
-implemented and tested on a host build with a null sink, but still need their
-first real-device sound test. The next pieces are the external app protocol
-(fork/exec, framebuffer and input hand-over), persisting the icon order, a
-real library (tags, cover art, the card's Music folder) and volume/seek.
+Working on the device: launcher, background audio service, and the initial
+WAV/FLAC/MP3 playback/Music app. Implemented and covered by host/QEMU tests,
+awaiting the next device pass: AAC/HE-AAC, Opus and Vorbis decoding, the full
+Music-library scanner/cache, and the 10-band equalizer. Still next: external app
+runtime (fork/exec, framebuffer and input hand-over), persisting icon order,
+seek, album art/lyrics, search, and verification of the full card library on
+the R1.

@@ -1,5 +1,6 @@
 #include "shelf.h"
 #include "shelf_music_ui.h"
+#include "shelf_eq_ui.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -273,6 +274,7 @@ static void trans_complete_cb(lv_anim_t * a)
     } else {
         if (g_app_view) {
             shelf_music_ui_reset();
+            shelf_eq_ui_reset();
             lv_obj_delete(g_app_view);
             g_app_view = NULL;
         }
@@ -439,6 +441,7 @@ static void power_action_cb(lv_event_t * e)
 static void show_app_view(int app_index)
 {
     shelf_music_ui_reset();
+    shelf_eq_ui_reset();
     if (g_app_view) {
         lv_obj_delete(g_app_view);
         g_app_view = NULL;
@@ -456,6 +459,8 @@ static void show_app_view(int app_index)
 
     if (strcmp(app->id, "music") == 0) {
         shelf_music_ui_build(g_app_view, app);
+    } else if (strcmp(app->id, "eq") == 0) {
+        shelf_eq_ui_build(g_app_view, app);
     } else {
         lv_obj_t * art = create_art(g_app_view, app, 28, 56);
         (void) art;

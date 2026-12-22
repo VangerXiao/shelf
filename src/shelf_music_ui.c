@@ -254,6 +254,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_border_width(g_list, 0, 0);
     lv_obj_set_style_pad_all(g_list, 0, 0);
     lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
 
@@ -265,6 +266,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
         memset(slot, 0, sizeof(*slot));
         slot->row = ui_obj(g_list, 0, 0, LIST_W, LIST_ROW_H);
         lv_obj_add_flag(slot->row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(slot->row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_radius(slot->row, 14, 0);
         lv_obj_set_style_bg_color(slot->row, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(slot->row, 0, 0);
@@ -345,6 +347,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
 
     g_prev_hit = ui_obj(panel, 112, 68, 72, 64);
     lv_obj_add_flag(g_prev_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_prev_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_prev_hit, prev_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     char src_prev[640];
     if (asset_src("music_prev.png", src_prev, sizeof(src_prev))) {
@@ -356,6 +359,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
 
     g_play_hit = ui_obj(panel, 188, 64, 64, 64);
     lv_obj_add_flag(g_play_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_play_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_radius(g_play_hit, 32, 0);
     lv_obj_set_style_bg_color(g_play_hit, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(g_play_hit, 22, 0);
@@ -367,6 +371,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
 
     g_next_hit = ui_obj(panel, 256, 68, 72, 64);
     lv_obj_add_flag(g_next_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_next_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_next_hit, next_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     char src_next[640];
     if (asset_src("music_next.png", src_next, sizeof(src_next))) {

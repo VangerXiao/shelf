@@ -57,7 +57,9 @@ static void title_fallback(const char * path, char * out, size_t cap)
 {
     const char * base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    snprintf(out, cap, "%s", base);
+    size_t n = strnlen(base, cap ? cap - 1 : 0);
+    memcpy(out, base, n);
+    out[n] = '\0';
     char * dot = strrchr(out, '.');
     if (dot && dot != out) *dot = '\0';
 }

@@ -6,11 +6,13 @@
 #include <stdint.h>
 
 #include "shelf_tags.h"
+#include "shelf_eq.h"
 
 /* Files exchanged with the background audio service on tmpfs. */
 #define SHELFD_FIFO  "/tmp/shelfd.fifo"
 #define SHELFD_STATE "/tmp/shelfd.state"
 #define SHELFD_LIST  "/tmp/shelfd.list"
+#define SHELFD_EQ    "/tmp/shelfd.eq"
 
 #define SHELF_AUDIO_PATH_LEN 768
 
