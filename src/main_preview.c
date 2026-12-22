@@ -5,6 +5,7 @@
 #include "shelf_music_ui.h"
 #include "shelf_notify.h"
 #include "shelf_notify_ui.h"
+#include "shelf_drawer.h"
 
 void shelf_settings_preview_scroll(int y);
 
@@ -93,6 +94,25 @@ int main(int argc, char ** argv)
             lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
         advance(800);
         save(dir, strcmp(only, "eq") == 0 ? "eq.raw" : "settings_eq.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-peq") == 0 ||
+        strcmp(only, "settings-mseb") == 0 ||
+        strcmp(only, "settings-fx") == 0) {
+        const char * item = strcmp(only, "settings-peq") == 0 ? "参数均衡" :
+                            strcmp(only, "settings-mseb") == 0 ? "MSEB" : "音质增强";
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        lv_obj_t * label = find_label(lv_screen_active(), item);
+        if (label)
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        advance(800);
+        save(dir, strcmp(only, "settings-peq") == 0 ? "settings_peq.raw" :
+                   strcmp(only, "settings-mseb") == 0 ? "settings_mseb.raw" :
+                                                        "settings_fx.raw");
         return 0;
     }
 
@@ -248,6 +268,19 @@ int main(int argc, char ** argv)
         advance(1500);
         snprintf(name, sizeof(name), "%s.raw", only + 5);
         save(dir, name);
+        return 0;
+    }
+
+    if (strcmp(only, "drawer") == 0 || strcmp(only, "drawer-music") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        if (strcmp(only, "drawer-music") == 0) {
+            shelf_preview_open_app("music");
+            advance(1000);
+        }
+        shelf_drawer_open();
+        advance(500);
+        save(dir, strcmp(only, "drawer-music") == 0 ? "drawer_music.raw" : "drawer.raw");
         return 0;
     }
 

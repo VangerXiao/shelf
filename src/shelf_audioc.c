@@ -139,6 +139,22 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
             snprintf(out->usb_dac_name, sizeof(out->usb_dac_name), "%s", val);
         else if (strcmp(key, "eq_enabled") == 0) out->eq_enabled = atoi(val) != 0;
         else if (strcmp(key, "eq_preset") == 0) out->eq_preset = atoi(val);
+        else if (strcmp(key, "tone_mode") == 0) out->tone_mode = atoi(val);
+        else if (strcmp(key, "peq_enabled") == 0) out->peq_enabled = atoi(val) != 0;
+        else if (strcmp(key, "mseb_enabled") == 0) out->mseb_enabled = atoi(val) != 0;
+        else if (strcmp(key, "crossfeed_enabled") == 0) out->crossfeed_enabled = atoi(val) != 0;
+        else if (strcmp(key, "crossfeed") == 0) out->crossfeed = atoi(val);
+        else if (strcmp(key, "crossfeed_angle") == 0) out->crossfeed_angle = atoi(val);
+        else if (strcmp(key, "width_enabled") == 0) out->width_enabled = atoi(val) != 0;
+        else if (strcmp(key, "width_pct") == 0) out->width_pct = atoi(val);
+        else if (strcmp(key, "bass_enabled") == 0) out->bass_enabled = atoi(val) != 0;
+        else if (strcmp(key, "bass_level") == 0) out->bass_level = atoi(val);
+        else if (strcmp(key, "haas_enabled") == 0) out->haas_enabled = atoi(val) != 0;
+        else if (strcmp(key, "haas_level") == 0) out->haas_level = atoi(val);
+        else if (strcmp(key, "anti_enabled") == 0) out->anti_enabled = atoi(val) != 0;
+        else if (strcmp(key, "anti_level") == 0) out->anti_level = atoi(val);
+        else if (strcmp(key, "fade_enabled") == 0) out->fade_enabled = atoi(val) != 0;
+        else if (strcmp(key, "fade_ms") == 0) out->fade_ms = atoi(val);
         else if (strcmp(key, "streaming") == 0) out->streaming = atoi(val) != 0;
         else if (strcmp(key, "source") == 0)
             snprintf(out->source, sizeof(out->source), "%s", val);

@@ -1,5 +1,6 @@
 #include "shelf_notify_ui.h"
 #include "shelf_notify.h"
+#include "shelf_drawer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -313,7 +314,7 @@ static void hotzone_gesture_cb(lv_event_t * e)
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_BOTTOM)
-        shelf_notify_ui_open_shade();
+        shelf_drawer_open();
 }
 
 static void banner_clicked_cb(lv_event_t * e)

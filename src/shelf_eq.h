@@ -8,12 +8,53 @@
 #define SHELF_EQ_BAND_MAX_DB 12
 #define SHELF_EQ_PRESET_COUNT 8
 
-/* User-facing EQ settings. Preset is 0..SHELF_EQ_PRESET_COUNT-1, or -1 when
- * one of the bands has been edited by hand. */
+#define SHELF_TONE_GRAPHIC 0
+#define SHELF_TONE_PEQ 1
+#define SHELF_TONE_MSEB 2
+
+#define SHELF_PEQ_BANDS 10
+#define SHELF_PEQ_TYPE_PEAK 0
+#define SHELF_PEQ_TYPE_LOW_SHELF 1
+#define SHELF_PEQ_TYPE_HIGH_SHELF 2
+
+#define SHELF_MSEB_CONTROLS 10
+
+typedef struct {
+    int freq_hz;
+    float gain_db;
+    float q;
+    int type;
+    bool enabled;
+} shelf_peq_band_t;
+
+/* User-facing audio settings: graphic EQ, parametric EQ, MSEB tone shaping,
+ * stereo width, headphone crossfeed, Haas surround, perceptual bass,
+ * anti-fatigue tone shaping and track fade in/out. */
 typedef struct {
     bool enabled;
     int preset;
     int gain_db[SHELF_EQ_BANDS];
+
+    int tone_mode;                    /* SHELF_TONE_* */
+    bool peq_enabled;
+    float peq_preamp_db;
+    shelf_peq_band_t peq[SHELF_PEQ_BANDS];
+    bool mseb_enabled;
+    int mseb[SHELF_MSEB_CONTROLS];    /* -100..100 */
+
+    bool width_enabled;
+    float width;                      /* 0.0..2.0, neutral 1.0 */
+    bool crossfeed_enabled;
+    float crossfeed;                  /* 0.0..1.0 */
+    int crossfeed_angle;              /* 0/30/45/60/90 degrees */
+    bool bass_enabled;
+    int bass_level;                   /* 0..100 */
+    bool haas_enabled;
+    int haas_level;                   /* 0..100 */
+    bool anti_enabled;
+    int anti_level;                   /* 0..100 */
+    bool fade_enabled;
+    int fade_ms;                      /* 0..2000 */
 } shelf_eq_config_t;
 
 void shelf_eq_defaults(shelf_eq_config_t * cfg);

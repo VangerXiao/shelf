@@ -757,6 +757,61 @@ static segment_t track_segment(const shelf_track_t * tr, uint32_t rate, uint64_t
     return s;
 }
 
+static uint64_t segment_total_frames(const segment_t * seg, const decoder_t * dec)
+{
+    if (seg->limited) return seg->limit_frames;
+    if (dec->total_frames > seg->start_frame)
+        return dec->total_frames - seg->start_frame;
+    return 0;
+}
+
+static uint32_t fade_frames_for(uint32_t rate)
+{
+    if (rate == 0) return 0;
+    shelf_audioc_state_t st;
+    if (!shelf_audioc_read_state(&st) || !st.fade_enabled || st.fade_ms <= 0)
+        return 0;
+    int ms = st.fade_ms;
+    if (ms > 2000) ms = 2000;
+    uint32_t f = (uint32_t) ((uint64_t) rate * (uint32_t) ms / 1000ull);
+    return f < 2 ? 2 : f;
+}
+
+static void apply_fade_frames(int16_t * out, uint32_t frames, uint32_t fade_frames,
+                              uint32_t * fade_in_left, uint64_t pos_frames,
+                              uint64_t total_seg_frames)
+{
+    for (uint32_t k = 0; k < frames; k++) {
+        float g = 1.0f;
+        if (*fade_in_left > 0) {
+            uint64_t done = (uint64_t) fade_frames - *fade_in_left;
+            float gi = (float) (done + 1) / (float) fade_frames;
+            if (gi < g) g = gi;
+            (*fade_in_left)--;
+        }
+        if (total_seg_frames) {
+            uint64_t cur = pos_frames + k;
+            if (cur < total_seg_frames) {
+                uint64_t rem = total_seg_frames - cur;
+                if (rem <= fade_frames) {
+                    float go = (float) rem / (float) fade_frames;
+                    if (go < g) g = go;
+                }
+            }
+        }
+        if (g < 1.0f) {
+            int32_t l = (int32_t) ((float) out[k * 2] * g);
+            int32_t r = (int32_t) ((float) out[k * 2 + 1] * g);
+            if (l > 32767) l = 32767;
+            else if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767;
+            else if (r < -32768) r = -32768;
+            out[k * 2] = (int16_t) l;
+            out[k * 2 + 1] = (int16_t) r;
+        }
+    }
+}
+
 static int play_from(daemon_t * d, int index, int generation)
 {
     if (index < 0 || index >= d->total) return TRACK_FAILED;
@@ -838,6 +893,10 @@ static int play_from(daemon_t * d, int index, int generation)
 
     int result = TRACK_ABORTED;
     uint64_t pos_frames = start_offset_frames;
+    uint32_t fade_frames = fade_frames_for(dec.rate);
+    uint32_t fade_in_left = fade_frames;
+    uint64_t total_seg_frames = segment_total_frames(&seg, &dec);
+    bool was_paused = false;
     for (;;) {
         pthread_mutex_lock(&d->lock);
         int quit = d->quit;
@@ -875,6 +934,8 @@ static int play_from(daemon_t * d, int index, int generation)
                 shelf_log("seek: decoder could not seek to frame %llu",
                           (unsigned long long) (seg.start_frame + target_frame));
             pos_frames = target_frame;
+            fade_in_left = fade_frames;
+            was_paused = false;
             uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
             if (duration_ms && pos_ms > duration_ms) pos_ms = duration_ms;
             pthread_mutex_lock(&d->lock);
@@ -885,8 +946,13 @@ static int play_from(daemon_t * d, int index, int generation)
         }
 
         if (state == SHELF_AUDIO_PAUSED) {
+            was_paused = true;
             usleep(20000);
             continue;
+        }
+        if (was_paused) {
+            was_paused = false;
+            fade_in_left = fade_frames;
         }
 
         uint32_t want = PERIOD_SIZE;
@@ -972,6 +1038,10 @@ static int play_from(daemon_t * d, int index, int generation)
             index = next;
             pos_frames = 0;
             duration_ms = ndur;
+            fade_frames = fade_frames_for(dec.rate);
+            fade_in_left = fade_frames;
+            total_seg_frames = segment_total_frames(&seg, &dec);
+            was_paused = false;
             pthread_mutex_lock(&d->lock);
             if (d->generation == generation) {
                 d->position_ms = 0;
@@ -988,6 +1058,9 @@ static int play_from(daemon_t * d, int index, int generation)
             continue;
         }
 
+        if (frames > 0 && fade_frames > 0)
+            apply_fade_frames(out, frames, fade_frames, &fade_in_left,
+                              pos_frames, total_seg_frames);
         if (gain_q16 != 65536) apply_gain(out, frames, gain_q16);
         if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
             result = TRACK_FAILED;

@@ -3,6 +3,7 @@
 #include "shelf_audioc.h"
 #include "shelf_artist.h"
 #include "shelf_eq_ui.h"
+#include "shelf_fx_ui.h"
 #include "shelf_music_style.h"
 
 #include <stdbool.h>
@@ -14,6 +15,9 @@
 enum {
     PAGE_ROOT = 0,
     PAGE_EQ,
+    PAGE_PEQ,
+    PAGE_MSEB,
+    PAGE_FX,
     PAGE_AUDIO,
     PAGE_PLAY,
     PAGE_ARTIST,
@@ -64,6 +68,9 @@ static int g_pending_page = -1;
 
 static void build_root_page(void);
 static void build_eq_page(void);
+static void build_peq_page(void);
+static void build_mseb_page(void);
+static void build_fx_page(void);
 static void build_audio_page(void);
 static void build_play_page(void);
 static void build_artist_page(void);
@@ -94,6 +101,7 @@ static void switch_page_async(void * user_data)
 
     g_page = page;
     shelf_eq_ui_reset();
+    shelf_fx_ui_reset();
     lv_obj_clean(g_root);
     g_volume_slider = NULL;
     g_volume_value = NULL;
@@ -121,6 +129,9 @@ static void switch_page_async(void * user_data)
     g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
+    else if (g_page == PAGE_PEQ) build_peq_page();
+    else if (g_page == PAGE_MSEB) build_mseb_page();
+    else if (g_page == PAGE_FX) build_fx_page();
     else if (g_page == PAGE_AUDIO) build_audio_page();
     else if (g_page == PAGE_PLAY) build_play_page();
     else if (g_page == PAGE_ARTIST) build_artist_page();
@@ -472,16 +483,19 @@ static void build_root_page(void)
     lv_obj_set_style_text_color(achev, lv_color_hex(0xB9BEC7), 0);
     lv_obj_set_pos(achev, 414, 22);
 
-    static const setting_item_t items[5] = {
+    static const setting_item_t items[8] = {
         {0xE0A23C, "EQ", "音效", "", PAGE_EQ},
+        {0x7C5CFF, "参", "参数均衡", "10 段 PEQ", PAGE_PEQ},
+        {0x2FA3B8, "M", "MSEB", "10 项音色", PAGE_MSEB},
+        {0xE0603C, "增", "音质增强", "声场/低音", PAGE_FX},
         {0x3478F6, "音", "音频输出", "内置音频", PAGE_AUDIO},
         {0x2FA37E, "播", "播放", "ReplayGain", PAGE_PLAY},
         {0x2FA3B8, "歌", "歌手", "已选", PAGE_ARTIST},
         {0x4A7BF7, "UI", "音乐界面", "苹果风格", PAGE_MUSIC_UI},
     };
-    build_group(g_set_scroll, 170, items, 5);
+    build_group(g_set_scroll, 170, items, 8);
 
-    lv_obj_t * about = ui_obj(g_set_scroll, 16, 484, 448, 100);
+    lv_obj_t * about = ui_obj(g_set_scroll, 16, 682, 448, 100);
     lv_obj_clear_flag(about, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(about, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(about, LV_OPA_COVER, 0);
@@ -502,7 +516,7 @@ static void build_root_page(void)
     lv_obj_set_style_text_color(ch, lv_color_hex(0x9AA0AA), 0);
     lv_obj_set_pos(ch, 24, 72);
 
-    ui_obj(g_set_scroll, 0, 584, 1, 160);
+    ui_obj(g_set_scroll, 0, 798, 1, 160);
     lv_obj_add_event_cb(g_set_scroll, set_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_update_layout(g_set_scroll);
     set_collapse_update();
@@ -512,6 +526,40 @@ static void build_eq_page(void)
 {
     build_header("音效", "全局十段均衡器 · 单位 dB", true);
     shelf_eq_ui_build_panel(g_root);
+}
+
+static lv_obj_t * build_scroll_content(void)
+{
+    lv_obj_t * sc = lv_obj_create(g_root);
+    lv_obj_remove_style_all(sc);
+    lv_obj_set_pos(sc, 0, 132);
+    lv_obj_set_size(sc, SHELF_W, SHELF_H - 150);
+    lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(sc, 0, 0);
+    lv_obj_set_style_pad_all(sc, 0, 0);
+    lv_obj_add_flag(sc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(sc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(sc, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(sc, LV_SCROLLBAR_MODE_OFF);
+    return sc;
+}
+
+static void build_peq_page(void)
+{
+    build_header("参数均衡", "10 段可调频率 / 增益 / Q 值", true);
+    shelf_fx_ui_build_peq(build_scroll_content());
+}
+
+static void build_mseb_page(void)
+{
+    build_header("MSEB", "10 项音色调节 · 自动切换音色引擎", true);
+    shelf_fx_ui_build_mseb(build_scroll_content());
+}
+
+static void build_fx_page(void)
+{
+    build_header("音质增强", "声场、低音、抗疲劳与淡入淡出", true);
+    shelf_fx_ui_build_master(build_scroll_content());
 }
 
 static void build_audio_page(void)
@@ -699,6 +747,7 @@ static void app_settings_destroy(void)
         g_pending_page = -1;
     }
     shelf_eq_ui_reset();
+    shelf_fx_ui_reset();
     g_root = NULL;
     g_volume_slider = NULL;
     g_volume_value = NULL;

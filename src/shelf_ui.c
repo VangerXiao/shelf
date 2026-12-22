@@ -1,6 +1,7 @@
 #include "shelf.h"
 #include "shelf_app_api.h"
 #include "shelf_notify_ui.h"
+#include "shelf_drawer.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -792,6 +793,7 @@ static void ui_timer_cb(lv_timer_t * t)
         }
     }
     shelf_notify_ui_update();
+    shelf_drawer_update();
     if (!g_busy && g_app_view && g_current_ops && g_current_ops->tick)
         g_current_ops->tick();
 }
@@ -957,6 +959,7 @@ void shelf_ui_init(lv_display_t * disp)
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);
     build_home();
     shelf_notify_ui_init(shelf_ui_open_app_index);
+    shelf_drawer_init(shelf_ui_open_app_index);
 }
 
 #ifdef HOST_PREVIEW

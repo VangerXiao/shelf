@@ -1,0 +1,878 @@
+#include "shelf_fx_ui.h"
+#include "shelf_audioc.h"
+#include "shelf_eq.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define FX_ACCENT 0xFF7FB8FF
+#define FX_MUTED 0xFF9AA6B8
+#define FX_CARD_OPA 10
+
+static shelf_eq_config_t g_cfg;
+static bool g_syncing;
+
+enum {
+    FX_FADE = 0,
+    FX_CF,
+    FX_WIDTH,
+    FX_HAAS,
+    FX_BASS,
+    FX_ANTI,
+    FX_COUNT,
+};
+
+static lv_obj_t * g_fx_state[FX_COUNT];
+static lv_obj_t * g_fx_slider[FX_COUNT];
+static lv_obj_t * g_fx_value[FX_COUNT];
+static lv_obj_t * g_fx_mode_pills[3];
+static lv_obj_t * g_fx_angle_pills[5];
+static lv_obj_t * g_peq_toggle_label;
+static lv_obj_t * g_peq_preamp_slider;
+static lv_obj_t * g_peq_preamp_value;
+static lv_obj_t * g_peq_band_btns[SHELF_PEQ_BANDS];
+static lv_obj_t * g_peq_band_title;
+static lv_obj_t * g_peq_type_label;
+static lv_obj_t * g_peq_freq_slider;
+static lv_obj_t * g_peq_freq_value;
+static lv_obj_t * g_peq_gain_slider;
+static lv_obj_t * g_peq_gain_value;
+static lv_obj_t * g_peq_q_slider;
+static lv_obj_t * g_peq_q_value;
+static int g_peq_sel;
+static lv_obj_t * g_mseb_toggle_label;
+static lv_obj_t * g_mseb_sliders[SHELF_MSEB_CONTROLS];
+static lv_obj_t * g_mseb_values[SHELF_MSEB_CONTROLS];
+
+static const char * const mseb_names[SHELF_MSEB_CONTROLS] = {
+    "温度", "低音下潜", "低音质感", "厚度", "人声位置",
+    "女声泛音", "低频齿音", "高频齿音", "瞬态冲击", "空气感",
+};
+static const int cf_angles[5] = {0, 30, 45, 60, 90};
+
+static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
+{
+    lv_obj_t * o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    return o;
+}
+
+static void set_font(lv_obj_t * label, lv_font_t * font)
+{
+    if (font) lv_obj_set_style_text_font(label, font, 0);
+}
+
+static void load_cfg(void)
+{
+    shelf_eq_defaults(&g_cfg);
+    shelf_eq_load(SHELF_AUDIOD_EQ, &g_cfg);
+}
+
+static lv_obj_t * new_card(lv_obj_t * parent, int y, int h)
+{
+    lv_obj_t * card = ui_obj(parent, 16, y, 448, h);
+    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(card, FX_CARD_OPA, 0);
+    lv_obj_set_style_radius(card, 20, 0);
+    return card;
+}
+
+static lv_obj_t * add_label(lv_obj_t * parent, int x, int y, int w, int h,
+                            const char * text, lv_font_t * font, uint32_t color)
+{
+    lv_obj_t * l = lv_label_create(parent);
+    lv_label_set_text(l, text);
+    set_font(l, font);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_pos(l, x, y);
+    lv_obj_set_size(l, w, h);
+    lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    return l;
+}
+
+static void style_slider(lv_obj_t * s, int min, int max, int value, uint32_t accent)
+{
+    lv_slider_set_range(s, min, max);
+    lv_slider_set_value(s, value, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s, 24, LV_PART_MAIN);
+    lv_obj_set_style_radius(s, 14, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s, lv_color_hex(accent), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s, 14, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_radius(s, 14, LV_PART_KNOB);
+    lv_obj_clear_flag(s, LV_OBJ_FLAG_GESTURE_BUBBLE);
+}
+
+/* ------------------------------------------------------- master FX page */
+
+static const char * const tone_mode_cmds[3] = {"graphic", "peq", "mseb"};
+static const char * const tone_mode_names[3] = {"图形 EQ", "参数 PEQ", "MSEB"};
+
+static void update_mode_pills(void)
+{
+    for (int i = 0; i < 3; i++) {
+        if (!g_fx_mode_pills[i]) continue;
+        bool sel = g_cfg.tone_mode == i;
+        lv_obj_set_style_bg_color(g_fx_mode_pills[i],
+                                  sel ? lv_color_hex(0x7FB8FF) : lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_fx_mode_pills[i], sel ? 70 : 10, 0);
+        lv_obj_t * lbl = lv_obj_get_child(g_fx_mode_pills[i], 0);
+        if (lbl) lv_obj_set_style_text_color(lbl, sel ? lv_color_white() : lv_color_hex(0xD8E0EE), 0);
+    }
+}
+
+static void mode_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx > 2) return;
+    g_cfg.tone_mode = idx;
+    shelf_audioc_command("tone mode %s", tone_mode_cmds[idx]);
+    update_mode_pills();
+}
+
+static void update_fx_state(int id);
+static void update_fx_value(int id);
+
+static int fx_enabled(int id)
+{
+    switch (id) {
+    case FX_FADE: return g_cfg.fade_enabled;
+    case FX_CF: return g_cfg.crossfeed_enabled;
+    case FX_WIDTH: return g_cfg.width_enabled;
+    case FX_HAAS: return g_cfg.haas_enabled;
+    case FX_BASS: return g_cfg.bass_enabled;
+    case FX_ANTI: return g_cfg.anti_enabled;
+    default: return 0;
+    }
+}
+
+static void fx_send_enable(int id, int on)
+{
+    switch (id) {
+    case FX_FADE: shelf_audioc_command("fade %s", on ? "on" : "off"); break;
+    case FX_CF: shelf_audioc_command("crossfeed %s", on ? "on" : "off"); break;
+    case FX_WIDTH: shelf_audioc_command("width %s", on ? "on" : "off"); break;
+    case FX_HAAS: shelf_audioc_command("haas %s", on ? "on" : "off"); break;
+    case FX_BASS: shelf_audioc_command("bass %s", on ? "on" : "off"); break;
+    case FX_ANTI: shelf_audioc_command("anti %s", on ? "on" : "off"); break;
+    default: break;
+    }
+}
+
+static void update_fx_state(int id)
+{
+    if (id < 0 || id >= FX_COUNT || !g_fx_state[id]) return;
+    bool on = fx_enabled(id);
+    lv_label_set_text(g_fx_state[id], on ? "已开启" : "已关闭");
+    lv_obj_set_style_text_color(g_fx_state[id],
+                                lv_color_hex(on ? 0x7FB8FF : 0x9AA6B8), 0);
+}
+
+static void update_fx_value(int id)
+{
+    if (id < 0 || id >= FX_COUNT || !g_fx_value[id]) return;
+    char buf[24];
+    switch (id) {
+    case FX_FADE:
+        snprintf(buf, sizeof(buf), "%d ms", g_cfg.fade_ms);
+        break;
+    case FX_CF:
+        snprintf(buf, sizeof(buf), "%d%%", (int) lroundf(g_cfg.crossfeed * 100.0f));
+        break;
+    case FX_WIDTH:
+        snprintf(buf, sizeof(buf), "%d%%", (int) lroundf(g_cfg.width * 100.0f));
+        break;
+    case FX_HAAS:
+        snprintf(buf, sizeof(buf), "%d%%", g_cfg.haas_level);
+        break;
+    case FX_BASS:
+        snprintf(buf, sizeof(buf), "%d%%", g_cfg.bass_level);
+        break;
+    case FX_ANTI:
+        snprintf(buf, sizeof(buf), "%d%%", g_cfg.anti_level);
+        break;
+    default:
+        buf[0] = '\0';
+    }
+    lv_label_set_text(g_fx_value[id], buf);
+}
+
+static void fx_header_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int id = (int) (intptr_t) lv_event_get_user_data(e);
+    int on = !fx_enabled(id);
+    switch (id) {
+    case FX_FADE: g_cfg.fade_enabled = on; break;
+    case FX_CF: g_cfg.crossfeed_enabled = on; break;
+    case FX_WIDTH: g_cfg.width_enabled = on; break;
+    case FX_HAAS: g_cfg.haas_enabled = on; break;
+    case FX_BASS: g_cfg.bass_enabled = on; break;
+    case FX_ANTI: g_cfg.anti_enabled = on; break;
+    default: return;
+    }
+    fx_send_enable(id, on);
+    update_fx_state(id);
+}
+
+static int slider_to_fx_value(int id, int raw)
+{
+    switch (id) {
+    case FX_FADE: return raw;
+    case FX_CF: return raw;
+    case FX_WIDTH: return raw;
+    case FX_HAAS: return raw;
+    case FX_BASS: return raw;
+    case FX_ANTI: return raw;
+    default: return raw;
+    }
+}
+
+static int fx_cfg_slider_value(int id)
+{
+    switch (id) {
+    case FX_FADE: return g_cfg.fade_ms;
+    case FX_CF: return (int) lroundf(g_cfg.crossfeed * 100.0f);
+    case FX_WIDTH: return (int) lroundf(g_cfg.width * 100.0f);
+    case FX_HAAS: return g_cfg.haas_level;
+    case FX_BASS: return g_cfg.bass_level;
+    case FX_ANTI: return g_cfg.anti_level;
+    default: return 0;
+    }
+}
+
+static void fx_slider_cb(lv_event_t * e)
+{
+    if (g_syncing) return;
+    int id = (int) (intptr_t) lv_event_get_user_data(e);
+    if (id < 0 || id >= FX_COUNT || !g_fx_slider[id]) return;
+    int v = slider_to_fx_value(id, (int) lv_slider_get_value(g_fx_slider[id]));
+    switch (id) {
+    case FX_FADE:
+        g_cfg.fade_ms = v;
+        shelf_audioc_command("fade %d", v);
+        if (!g_cfg.fade_enabled) {
+            g_cfg.fade_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    case FX_CF:
+        g_cfg.crossfeed = (float) v / 100.0f;
+        shelf_audioc_command("crossfeed %d", v);
+        if (v > 0 && !g_cfg.crossfeed_enabled) {
+            g_cfg.crossfeed_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    case FX_WIDTH:
+        g_cfg.width = (float) v / 100.0f;
+        shelf_audioc_command("width %.2f", (double) g_cfg.width);
+        if (!g_cfg.width_enabled) {
+            g_cfg.width_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    case FX_HAAS:
+        g_cfg.haas_level = v;
+        shelf_audioc_command("haas %d", v);
+        if (v > 0 && !g_cfg.haas_enabled) {
+            g_cfg.haas_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    case FX_BASS:
+        g_cfg.bass_level = v;
+        shelf_audioc_command("bass %d", v);
+        if (v > 0 && !g_cfg.bass_enabled) {
+            g_cfg.bass_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    case FX_ANTI:
+        g_cfg.anti_level = v;
+        shelf_audioc_command("anti %d", v);
+        if (v > 0 && !g_cfg.anti_enabled) {
+            g_cfg.anti_enabled = true;
+            fx_send_enable(id, 1);
+        }
+        break;
+    default:
+        break;
+    }
+    update_fx_value(id);
+    update_fx_state(id);
+}
+
+static void fx_angle_cb(lv_event_t * e)
+{
+    int angle = (int) (intptr_t) lv_event_get_user_data(e);
+    g_cfg.crossfeed_angle = angle;
+    shelf_audioc_command("crossfeed angle %d", angle);
+    for (int i = 0; i < 5; i++) {
+        if (!g_fx_angle_pills[i]) continue;
+        bool sel = cf_angles[i] == angle;
+        lv_obj_set_style_bg_color(g_fx_angle_pills[i],
+                                  sel ? lv_color_hex(0x7FB8FF) : lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_fx_angle_pills[i], sel ? 70 : 10, 0);
+    }
+}
+
+static void build_fx_block(lv_obj_t * parent, int y, int id, const char * title,
+                           const char * sub, int min, int max, int height)
+{
+    lv_obj_t * card = new_card(parent, y, height);
+    lv_obj_t * header = ui_obj(card, 0, 0, 448, 54);
+    lv_obj_add_flag(header, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(header, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(header, fx_header_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) id);
+    add_label(header, 16, 8, 290, 24, title, g_font_18 ? g_font_18 : g_font_14, 0xFFFFFF);
+    add_label(header, 16, 32, 330, 16, sub, g_font_12, 0x9AA6B8);
+    g_fx_state[id] = add_label(header, 342, 18, 90, 18, "已关闭", g_font_12, 0x9AA6B8);
+    lv_obj_set_style_text_align(g_fx_state[id], LV_TEXT_ALIGN_RIGHT, 0);
+
+    int init = fx_cfg_slider_value(id);
+    lv_obj_t * s = lv_slider_create(card);
+    lv_obj_remove_style_all(s);
+    lv_obj_set_pos(s, 20, 66);
+    lv_obj_set_size(s, 330, 28);
+    style_slider(s, min, max, init, 0x7FB8FF);
+    lv_obj_add_event_cb(s, fx_slider_cb, LV_EVENT_VALUE_CHANGED,
+                        (void *) (intptr_t) id);
+    g_fx_slider[id] = s;
+    g_fx_value[id] = add_label(card, 360, 68, 72, 22, "", g_font_14, 0xE8EBF4);
+    lv_obj_set_style_text_align(g_fx_value[id], LV_TEXT_ALIGN_RIGHT, 0);
+
+    if (id == FX_CF) {
+        add_label(card, 20, 112, 90, 22, "延迟角度", g_font_12, 0x9AA6B8);
+        for (int i = 0; i < 5; i++) {
+            char buf[12];
+            if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "无延迟");
+            else snprintf(buf, sizeof(buf), "%d°", cf_angles[i]);
+            lv_obj_t * p = ui_obj(card, 108 + i * 64, 108, 58, 32);
+            lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            bool sel = g_cfg.crossfeed_angle == cf_angles[i];
+            lv_obj_set_style_bg_color(p, sel ? lv_color_hex(0x7FB8FF) : lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(p, sel ? 70 : 10, 0);
+            lv_obj_set_style_radius(p, 12, 0);
+            lv_obj_add_event_cb(p, fx_angle_cb, LV_EVENT_SHORT_CLICKED,
+                                (void *) (intptr_t) cf_angles[i]);
+            lv_obj_t * l = lv_label_create(p);
+            lv_label_set_text(l, buf);
+            set_font(l, g_font_12);
+            lv_obj_set_style_text_color(l, lv_color_white(), 0);
+            lv_obj_center(l);
+            g_fx_angle_pills[i] = p;
+        }
+    }
+}
+
+void shelf_fx_ui_build_master(lv_obj_t * parent)
+{
+    shelf_fx_ui_reset();
+    load_cfg();
+    add_label(parent, 20, 8, 200, 20, "音色引擎", g_font_12, 0x9AA6B8);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t * p = ui_obj(parent, 16 + i * 152, 30, 144, 42);
+        lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(p, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(p, 10, 0);
+        lv_obj_set_style_radius(p, 18, 0);
+        lv_obj_add_event_cb(p, mode_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+        lv_obj_t * l = lv_label_create(p);
+        lv_label_set_text(l, tone_mode_names[i]);
+        set_font(l, g_font_14);
+        lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        lv_obj_center(l);
+        g_fx_mode_pills[i] = p;
+    }
+    update_mode_pills();
+
+    build_fx_block(parent, 86, FX_FADE, "淡入淡出", "曲目开始/结束与暂停恢复平滑过渡", 0, 2000, 112);
+    build_fx_block(parent, 206, FX_CF, "交叉馈送", "近似音箱串扰，减轻耳机听感疲劳", 0, 100, 158);
+    build_fx_block(parent, 372, FX_WIDTH, "立体声宽度", "0% 单声道 · 100% 原始 · 200% 加宽", 0, 200, 112);
+    build_fx_block(parent, 492, FX_HAAS, "哈斯环绕", "延时对侧信号扩展声场", 0, 100, 112);
+    build_fx_block(parent, 612, FX_BASS, "感知低音增强", "提取低频并生成谐波，小单元也有低频感", 0, 100, 112);
+    build_fx_block(parent, 732, FX_ANTI, "声学抗疲劳", "削减 3 kHz / 8.5 kHz 刺耳能量", 0, 100, 112);
+    ui_obj(parent, 0, 856, 1, 60);
+
+    for (int id = 0; id < FX_COUNT; id++) {
+        update_fx_state(id);
+        update_fx_value(id);
+        g_syncing = true;
+        if (g_fx_slider[id])
+            lv_slider_set_value(g_fx_slider[id], fx_cfg_slider_value(id), LV_ANIM_OFF);
+        g_syncing = false;
+    }
+}
+
+/* ------------------------------------------------------------ PEQ page */
+
+static const char * peq_type_name(int type)
+{
+    if (type == SHELF_PEQ_TYPE_LOW_SHELF) return "低架";
+    if (type == SHELF_PEQ_TYPE_HIGH_SHELF) return "高架";
+    return "峰值";
+}
+
+static int freq_to_slider(int hz)
+{
+    if (hz < 20) hz = 20;
+    if (hz > 20000) hz = 20000;
+    return (int) lround(log((double) hz / 20.0) / log(1000.0) * 1000.0);
+}
+
+static int slider_to_freq(int v)
+{
+    double f = 20.0 * pow(1000.0, (double) v / 1000.0);
+    return (int) lround(f);
+}
+
+static void peq_update_toggle(void)
+{
+    if (!g_peq_toggle_label) return;
+    lv_label_set_text(g_peq_toggle_label, g_cfg.peq_enabled ? "已开启" : "已关闭");
+    lv_obj_set_style_text_color(g_peq_toggle_label,
+                                lv_color_hex(g_cfg.peq_enabled ? 0x7FB8FF : 0x9AA6B8), 0);
+}
+
+static void peq_ensure_active(void)
+{
+    if (!g_cfg.peq_enabled) {
+        g_cfg.peq_enabled = true;
+        shelf_audioc_command("peq on");
+    }
+    if (g_cfg.tone_mode != SHELF_TONE_PEQ) {
+        g_cfg.tone_mode = SHELF_TONE_PEQ;
+        shelf_audioc_command("tone mode peq");
+    }
+    peq_update_toggle();
+}
+
+static void peq_send_band(void)
+{
+    const shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    peq_ensure_active();
+    shelf_audioc_command("peq band %d %d %.1f %.2f %d", g_peq_sel,
+                         b->freq_hz, (double) b->gain_db, (double) b->q, b->type);
+}
+
+static void peq_update_band_ui(void)
+{
+    const shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    char buf[64];
+    snprintf(buf, sizeof(buf), "频段 %d · %s", g_peq_sel + 1, peq_type_name(b->type));
+    if (g_peq_band_title) lv_label_set_text(g_peq_band_title, buf);
+    if (g_peq_type_label) lv_label_set_text(g_peq_type_label, peq_type_name(b->type));
+    g_syncing = true;
+    if (g_peq_freq_slider)
+        lv_slider_set_value(g_peq_freq_slider, freq_to_slider(b->freq_hz), LV_ANIM_OFF);
+    if (g_peq_freq_value) {
+        if (b->freq_hz >= 1000)
+            snprintf(buf, sizeof(buf), "%.2f kHz", (double) b->freq_hz / 1000.0);
+        else
+            snprintf(buf, sizeof(buf), "%d Hz", b->freq_hz);
+        lv_label_set_text(g_peq_freq_value, buf);
+    }
+    if (g_peq_gain_slider)
+        lv_slider_set_value(g_peq_gain_slider, (int) lroundf(b->gain_db * 2.0f), LV_ANIM_OFF);
+    if (g_peq_gain_value) {
+        snprintf(buf, sizeof(buf), "%+.1f dB", (double) b->gain_db);
+        lv_label_set_text(g_peq_gain_value, buf);
+    }
+    if (g_peq_q_slider)
+        lv_slider_set_value(g_peq_q_slider, (int) lroundf(b->q * 100.0f), LV_ANIM_OFF);
+    if (g_peq_q_value) {
+        snprintf(buf, sizeof(buf), "%.2f", (double) b->q);
+        lv_label_set_text(g_peq_q_value, buf);
+    }
+    g_syncing = false;
+    for (int i = 0; i < SHELF_PEQ_BANDS; i++) {
+        if (!g_peq_band_btns[i]) continue;
+        bool sel = i == g_peq_sel;
+        lv_obj_set_style_bg_color(g_peq_band_btns[i],
+                                  sel ? lv_color_hex(0x7FB8FF) : lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_peq_band_btns[i], sel ? 70 : 10, 0);
+    }
+}
+
+static void peq_toggle_cb(lv_event_t * e)
+{
+    (void) e;
+    g_cfg.peq_enabled = !g_cfg.peq_enabled;
+    if (g_cfg.peq_enabled) {
+        g_cfg.tone_mode = SHELF_TONE_PEQ;
+        shelf_audioc_command("tone mode peq");
+        shelf_audioc_command("peq on");
+    } else {
+        shelf_audioc_command("peq off");
+    }
+    peq_update_toggle();
+}
+
+static void peq_preamp_cb(lv_event_t * e)
+{
+    (void) e;
+    if (g_syncing || !g_peq_preamp_slider) return;
+    float db = (float) lv_slider_get_value(g_peq_preamp_slider) / 10.0f;
+    g_cfg.peq_preamp_db = db;
+    shelf_audioc_command("peq preamp %.2f", (double) db);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%+.1f dB", (double) db);
+    if (g_peq_preamp_value) lv_label_set_text(g_peq_preamp_value, buf);
+}
+
+static void peq_band_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= SHELF_PEQ_BANDS) return;
+    g_peq_sel = idx;
+    peq_update_band_ui();
+}
+
+static void peq_type_cb(lv_event_t * e)
+{
+    (void) e;
+    shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    b->type = b->type == SHELF_PEQ_TYPE_PEAK ? SHELF_PEQ_TYPE_LOW_SHELF :
+              b->type == SHELF_PEQ_TYPE_LOW_SHELF ? SHELF_PEQ_TYPE_HIGH_SHELF :
+              SHELF_PEQ_TYPE_PEAK;
+    peq_send_band();
+    peq_update_band_ui();
+}
+
+static void peq_freq_cb(lv_event_t * e)
+{
+    (void) e;
+    if (g_syncing || !g_peq_freq_slider) return;
+    shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    b->freq_hz = slider_to_freq((int) lv_slider_get_value(g_peq_freq_slider));
+    peq_send_band();
+    peq_update_band_ui();
+}
+
+static void peq_gain_cb(lv_event_t * e)
+{
+    (void) e;
+    if (g_syncing || !g_peq_gain_slider) return;
+    shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    b->gain_db = (float) lv_slider_get_value(g_peq_gain_slider) / 2.0f;
+    peq_send_band();
+    peq_update_band_ui();
+}
+
+static void peq_q_cb(lv_event_t * e)
+{
+    (void) e;
+    if (g_syncing || !g_peq_q_slider) return;
+    shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
+    b->q = (float) lv_slider_get_value(g_peq_q_slider) / 100.0f;
+    peq_send_band();
+    peq_update_band_ui();
+}
+
+static void peq_reset_cb(lv_event_t * e)
+{
+    (void) e;
+    shelf_audioc_command("peq reset");
+    load_cfg();
+    peq_update_toggle();
+    g_syncing = true;
+    if (g_peq_preamp_slider)
+        lv_slider_set_value(g_peq_preamp_slider,
+                            (int) lroundf(g_cfg.peq_preamp_db * 10.0f), LV_ANIM_OFF);
+    if (g_peq_preamp_value) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%+.1f dB", (double) g_cfg.peq_preamp_db);
+        lv_label_set_text(g_peq_preamp_value, buf);
+    }
+    g_syncing = false;
+    peq_update_band_ui();
+}
+
+static lv_obj_t * peq_slider_row(lv_obj_t * parent, int y, const char * title,
+                                 int min, int max, int value, const char * value_text,
+                                 lv_event_cb_t cb, lv_obj_t ** out_slider, lv_obj_t ** out_val)
+{
+    add_label(parent, 16, y, 160, 22, title, g_font_14, 0xD8E0EE);
+    *out_val = add_label(parent, 300, y, 132, 22, value_text, g_font_14, 0xE8EBF4);
+    lv_obj_set_style_text_align(*out_val, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_t * s = lv_slider_create(parent);
+    lv_obj_remove_style_all(s);
+    lv_obj_set_pos(s, 16, y + 28);
+    lv_obj_set_size(s, 416, 28);
+    style_slider(s, min, max, value, 0x7FB8FF);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, NULL);
+    *out_slider = s;
+    return s;
+}
+
+void shelf_fx_ui_build_peq(lv_obj_t * parent)
+{
+    shelf_fx_ui_reset();
+    load_cfg();
+    g_peq_sel = 0;
+
+    lv_obj_t * top = new_card(parent, 8, 62);
+    lv_obj_add_flag(top, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(top, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(top, peq_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    add_label(top, 18, 18, 240, 24, "参数均衡 PEQ", g_font_18 ? g_font_18 : g_font_14, 0xFFFFFF);
+    g_peq_toggle_label = add_label(top, 330, 20, 100, 20,
+                                   g_cfg.peq_enabled ? "已开启" : "已关闭", g_font_14, 0x9AA6B8);
+    lv_obj_set_style_text_align(g_peq_toggle_label, LV_TEXT_ALIGN_RIGHT, 0);
+
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%+.1f dB", (double) g_cfg.peq_preamp_db);
+    lv_obj_t * pre = new_card(parent, 80, 74);
+    peq_slider_row(pre, 10, "前级增益", -120, 120,
+                   (int) lroundf(g_cfg.peq_preamp_db * 10.0f), buf,
+                   peq_preamp_cb, &g_peq_preamp_slider, &g_peq_preamp_value);
+
+    add_label(parent, 20, 166, 160, 22, "选择频段", g_font_14, 0xFFFFFF);
+    for (int i = 0; i < SHELF_PEQ_BANDS; i++) {
+        int col = i % 5;
+        int row = i / 5;
+        lv_obj_t * b = ui_obj(parent, 16 + col * 90, 196 + row * 50, 84, 42);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(b, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(b, 10, 0);
+        lv_obj_set_style_radius(b, 16, 0);
+        lv_obj_add_event_cb(b, peq_band_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+        char label[16];
+        snprintf(label, sizeof(label), "%d", i + 1);
+        lv_obj_t * l = lv_label_create(b);
+        lv_label_set_text(l, label);
+        set_font(l, g_font_14);
+        lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        lv_obj_center(l);
+        g_peq_band_btns[i] = b;
+    }
+
+    lv_obj_t * card = new_card(parent, 306, 280);
+    g_peq_band_title = add_label(card, 16, 12, 250, 24, "频段 1 · 低架",
+                                 g_font_18 ? g_font_18 : g_font_14, 0xFFFFFF);
+    lv_obj_t * type = ui_obj(card, 330, 8, 102, 34);
+    lv_obj_add_flag(type, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(type, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(type, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(type, 16, 0);
+    lv_obj_set_style_radius(type, 14, 0);
+    lv_obj_add_event_cb(type, peq_type_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_peq_type_label = lv_label_create(type);
+    lv_label_set_text(g_peq_type_label, peq_type_name(g_cfg.peq[0].type));
+    set_font(g_peq_type_label, g_font_14);
+    lv_obj_set_style_text_color(g_peq_type_label, lv_color_white(), 0);
+    lv_obj_center(g_peq_type_label);
+
+    const shelf_peq_band_t * b = &g_cfg.peq[0];
+    if (b->freq_hz >= 1000) snprintf(buf, sizeof(buf), "%.2f kHz", (double) b->freq_hz / 1000.0);
+    else snprintf(buf, sizeof(buf), "%d Hz", b->freq_hz);
+    add_label(card, 16, 62, 120, 22, "频率", g_font_14, 0xD8E0EE);
+    g_peq_freq_value = add_label(card, 300, 62, 132, 22, buf, g_font_14, 0xE8EBF4);
+    lv_obj_set_style_text_align(g_peq_freq_value, LV_TEXT_ALIGN_RIGHT, 0);
+    g_peq_freq_slider = lv_slider_create(card);
+    lv_obj_remove_style_all(g_peq_freq_slider);
+    lv_obj_set_pos(g_peq_freq_slider, 16, 88);
+    lv_obj_set_size(g_peq_freq_slider, 416, 28);
+    style_slider(g_peq_freq_slider, 0, 1000, freq_to_slider(b->freq_hz), 0x7FB8FF);
+    lv_obj_add_event_cb(g_peq_freq_slider, peq_freq_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    snprintf(buf, sizeof(buf), "%+.1f dB", (double) b->gain_db);
+    add_label(card, 16, 130, 120, 22, "增益", g_font_14, 0xD8E0EE);
+    g_peq_gain_value = add_label(card, 300, 130, 132, 22, buf, g_font_14, 0xE8EBF4);
+    lv_obj_set_style_text_align(g_peq_gain_value, LV_TEXT_ALIGN_RIGHT, 0);
+    g_peq_gain_slider = lv_slider_create(card);
+    lv_obj_remove_style_all(g_peq_gain_slider);
+    lv_obj_set_pos(g_peq_gain_slider, 16, 156);
+    lv_obj_set_size(g_peq_gain_slider, 416, 28);
+    style_slider(g_peq_gain_slider, -24, 24, (int) lroundf(b->gain_db * 2.0f), 0x7FB8FF);
+    lv_obj_add_event_cb(g_peq_gain_slider, peq_gain_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    snprintf(buf, sizeof(buf), "%.2f", (double) b->q);
+    add_label(card, 16, 198, 120, 22, "Q 值", g_font_14, 0xD8E0EE);
+    g_peq_q_value = add_label(card, 300, 198, 132, 22, buf, g_font_14, 0xE8EBF4);
+    lv_obj_set_style_text_align(g_peq_q_value, LV_TEXT_ALIGN_RIGHT, 0);
+    g_peq_q_slider = lv_slider_create(card);
+    lv_obj_remove_style_all(g_peq_q_slider);
+    lv_obj_set_pos(g_peq_q_slider, 16, 224);
+    lv_obj_set_size(g_peq_q_slider, 416, 28);
+    style_slider(g_peq_q_slider, 20, 600, (int) lroundf(b->q * 100.0f), 0x7FB8FF);
+    lv_obj_add_event_cb(g_peq_q_slider, peq_q_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t * reset = ui_obj(parent, 160, 602, 160, 44);
+    lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(reset, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(reset, 14, 0);
+    lv_obj_set_style_radius(reset, 22, 0);
+    lv_obj_add_event_cb(reset, peq_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * rl = lv_label_create(reset);
+    lv_label_set_text(rl, "恢复默认 PEQ");
+    set_font(rl, g_font_14);
+    lv_obj_set_style_text_color(rl, lv_color_hex(0xD8E0EE), 0);
+    lv_obj_center(rl);
+    ui_obj(parent, 0, 662, 1, 40);
+    peq_update_toggle();
+    peq_update_band_ui();
+}
+
+/* ----------------------------------------------------------- MSEB page */
+
+static void mseb_update_toggle(void)
+{
+    if (!g_mseb_toggle_label) return;
+    lv_label_set_text(g_mseb_toggle_label, g_cfg.mseb_enabled ? "已开启" : "已关闭");
+    lv_obj_set_style_text_color(g_mseb_toggle_label,
+                                lv_color_hex(g_cfg.mseb_enabled ? 0x7FB8FF : 0x9AA6B8), 0);
+}
+
+static void mseb_ensure_active(void)
+{
+    if (!g_cfg.mseb_enabled) {
+        g_cfg.mseb_enabled = true;
+        shelf_audioc_command("mseb on");
+    }
+    if (g_cfg.tone_mode != SHELF_TONE_MSEB) {
+        g_cfg.tone_mode = SHELF_TONE_MSEB;
+        shelf_audioc_command("tone mode mseb");
+    }
+    mseb_update_toggle();
+}
+
+static void mseb_toggle_cb(lv_event_t * e)
+{
+    (void) e;
+    g_cfg.mseb_enabled = !g_cfg.mseb_enabled;
+    if (g_cfg.mseb_enabled) {
+        g_cfg.tone_mode = SHELF_TONE_MSEB;
+        shelf_audioc_command("tone mode mseb");
+        shelf_audioc_command("mseb on");
+    } else {
+        shelf_audioc_command("mseb off");
+    }
+    mseb_update_toggle();
+}
+
+static void mseb_slider_cb(lv_event_t * e)
+{
+    if (g_syncing) return;
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= SHELF_MSEB_CONTROLS || !g_mseb_sliders[idx]) return;
+    int v = (int) lv_slider_get_value(g_mseb_sliders[idx]);
+    g_cfg.mseb[idx] = v;
+    shelf_audioc_command("mseb %d %d", idx, v);
+    mseb_ensure_active();
+    char buf[16];
+    if (v > 0) snprintf(buf, sizeof(buf), "+%d", v);
+    else snprintf(buf, sizeof(buf), "%d", v);
+    if (g_mseb_values[idx]) lv_label_set_text(g_mseb_values[idx], buf);
+}
+
+static void mseb_reset_cb(lv_event_t * e)
+{
+    (void) e;
+    shelf_audioc_command("mseb reset");
+    load_cfg();
+    g_syncing = true;
+    for (int i = 0; i < SHELF_MSEB_CONTROLS; i++) {
+        int v = g_cfg.mseb[i];
+        if (g_mseb_sliders[i]) lv_slider_set_value(g_mseb_sliders[i], v, LV_ANIM_OFF);
+        if (g_mseb_values[i]) {
+            char buf[16];
+            if (v > 0) snprintf(buf, sizeof(buf), "+%d", v);
+            else snprintf(buf, sizeof(buf), "%d", v);
+            lv_label_set_text(g_mseb_values[i], buf);
+        }
+    }
+    g_syncing = false;
+    mseb_update_toggle();
+}
+
+void shelf_fx_ui_build_mseb(lv_obj_t * parent)
+{
+    shelf_fx_ui_reset();
+    load_cfg();
+
+    lv_obj_t * top = new_card(parent, 8, 62);
+    lv_obj_add_flag(top, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(top, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(top, mseb_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    add_label(top, 18, 18, 260, 24, "MSEB 音色调节", g_font_18 ? g_font_18 : g_font_14, 0xFFFFFF);
+    g_mseb_toggle_label = add_label(top, 330, 20, 100, 20,
+                                    g_cfg.mseb_enabled ? "已开启" : "已关闭", g_font_14, 0x9AA6B8);
+    lv_obj_set_style_text_align(g_mseb_toggle_label, LV_TEXT_ALIGN_RIGHT, 0);
+
+    add_label(parent, 20, 82, 400, 18, "每项 -100 ~ +100，调整时自动切换到 MSEB 引擎",
+              g_font_12, 0x9AA6B8);
+
+    for (int i = 0; i < SHELF_MSEB_CONTROLS; i++) {
+        int y = 110 + i * 56;
+        lv_obj_t * row = new_card(parent, y, 48);
+        add_label(row, 14, 14, 96, 20, mseb_names[i], g_font_14, 0xE8EBF4);
+        lv_obj_t * s = lv_slider_create(row);
+        lv_obj_remove_style_all(s);
+        lv_obj_set_pos(s, 116, 10);
+        lv_obj_set_size(s, 246, 28);
+        style_slider(s, -100, 100, g_cfg.mseb[i], 0x7FB8FF);
+        lv_obj_add_event_cb(s, mseb_slider_cb, LV_EVENT_VALUE_CHANGED,
+                            (void *) (intptr_t) i);
+        g_mseb_sliders[i] = s;
+        char buf[16];
+        int v = g_cfg.mseb[i];
+        if (v > 0) snprintf(buf, sizeof(buf), "+%d", v);
+        else snprintf(buf, sizeof(buf), "%d", v);
+        g_mseb_values[i] = add_label(row, 368, 14, 64, 20, buf, g_font_12, 0xE8EBF4);
+        lv_obj_set_style_text_align(g_mseb_values[i], LV_TEXT_ALIGN_RIGHT, 0);
+    }
+
+    lv_obj_t * reset = ui_obj(parent, 160, 684, 160, 44);
+    lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(reset, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(reset, 14, 0);
+    lv_obj_set_style_radius(reset, 22, 0);
+    lv_obj_add_event_cb(reset, mseb_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * rl = lv_label_create(reset);
+    lv_label_set_text(rl, "恢复中性");
+    set_font(rl, g_font_14);
+    lv_obj_set_style_text_color(rl, lv_color_hex(0xD8E0EE), 0);
+    lv_obj_center(rl);
+    ui_obj(parent, 0, 744, 1, 40);
+    mseb_update_toggle();
+}
+
+void shelf_fx_ui_reset(void)
+{
+    memset(g_fx_state, 0, sizeof(g_fx_state));
+    memset(g_fx_slider, 0, sizeof(g_fx_slider));
+    memset(g_fx_value, 0, sizeof(g_fx_value));
+    memset(g_fx_mode_pills, 0, sizeof(g_fx_mode_pills));
+    memset(g_fx_angle_pills, 0, sizeof(g_fx_angle_pills));
+    g_peq_toggle_label = NULL;
+    g_peq_preamp_slider = NULL;
+    g_peq_preamp_value = NULL;
+    memset(g_peq_band_btns, 0, sizeof(g_peq_band_btns));
+    g_peq_band_title = NULL;
+    g_peq_type_label = NULL;
+    g_peq_freq_slider = NULL;
+    g_peq_freq_value = NULL;
+    g_peq_gain_slider = NULL;
+    g_peq_gain_value = NULL;
+    g_peq_q_slider = NULL;
+    g_peq_q_value = NULL;
+    g_mseb_toggle_label = NULL;
+    memset(g_mseb_sliders, 0, sizeof(g_mseb_sliders));
+    memset(g_mseb_values, 0, sizeof(g_mseb_values));
+    g_syncing = false;
+}

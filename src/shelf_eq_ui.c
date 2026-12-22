@@ -258,6 +258,7 @@ void shelf_eq_ui_build_panel(lv_obj_t * parent)
     shelf_eq_ui_reset();
     shelf_eq_defaults(&g_cfg);
     shelf_eq_load(SHELF_AUDIOD_EQ, &g_cfg);
+    if (g_cfg.tone_mode != SHELF_TONE_GRAPHIC) g_cfg.enabled = false;
     build_panel(parent);
     apply_config_to_widgets();
 }

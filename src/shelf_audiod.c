@@ -135,6 +135,22 @@ static void write_state(void)
     fprintf(f, "usb_dac_name=%s\n", g.usb_present ? g.usb_label : "");
     fprintf(f, "eq_enabled=%d\n", g.eq.enabled ? 1 : 0);
     fprintf(f, "eq_preset=%d\n", g.eq.preset);
+    fprintf(f, "tone_mode=%d\n", g.eq.tone_mode);
+    fprintf(f, "peq_enabled=%d\n", g.eq.peq_enabled ? 1 : 0);
+    fprintf(f, "mseb_enabled=%d\n", g.eq.mseb_enabled ? 1 : 0);
+    fprintf(f, "crossfeed_enabled=%d\n", g.eq.crossfeed_enabled ? 1 : 0);
+    fprintf(f, "crossfeed=%d\n", (int) lroundf(g.eq.crossfeed * 100.0f));
+    fprintf(f, "crossfeed_angle=%d\n", g.eq.crossfeed_angle);
+    fprintf(f, "width_enabled=%d\n", g.eq.width_enabled ? 1 : 0);
+    fprintf(f, "width_pct=%d\n", (int) lroundf(g.eq.width * 100.0f));
+    fprintf(f, "bass_enabled=%d\n", g.eq.bass_enabled ? 1 : 0);
+    fprintf(f, "bass_level=%d\n", g.eq.bass_level);
+    fprintf(f, "haas_enabled=%d\n", g.eq.haas_enabled ? 1 : 0);
+    fprintf(f, "haas_level=%d\n", g.eq.haas_level);
+    fprintf(f, "anti_enabled=%d\n", g.eq.anti_enabled ? 1 : 0);
+    fprintf(f, "anti_level=%d\n", g.eq.anti_level);
+    fprintf(f, "fade_enabled=%d\n", g.eq.fade_enabled ? 1 : 0);
+    fprintf(f, "fade_ms=%d\n", g.eq.fade_ms);
     fprintf(f, "streaming=%d\n", streaming ? 1 : 0);
     fprintf(f, "source=%s\n", streaming ? g.client_app : "");
     fprintf(f, "rate=%u\n", streaming ? g.rate : 0u);
@@ -426,6 +442,28 @@ static int read_line_fd(int fd, char * out, size_t size)
 
 /* --------------------------------------------------------- control channel */
 
+static int parse_on_off(const char * s)
+{
+    if (!s) return -1;
+    if (strcmp(s, "on") == 0) return 1;
+    if (strcmp(s, "off") == 0) return 0;
+    return -1;
+}
+
+static int clamp_int_range(int v, int lo, int hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static float clamp_float_range(float v, float lo, float hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 static void eq_changed(void)
 {
     if (!shelf_eq_save(SHELF_AUDIOD_EQ, &g.eq))
@@ -487,6 +525,7 @@ static void handle_ctl_line(int fd, char * line)
         }
     } else if (strcmp(cmd, "eq on") == 0) {
         g.eq.enabled = true;
+        g.eq.tone_mode = SHELF_TONE_GRAPHIC;
         eq_changed();
         reply_line(fd, "ok eq_enabled=1");
     } else if (strcmp(cmd, "eq off") == 0) {
@@ -515,11 +554,179 @@ static void handle_ctl_line(int fd, char * line)
             reply_line(fd, "err bad_band");
         }
     } else if (strcmp(cmd, "eq reset") == 0) {
-        bool enabled = g.eq.enabled;
-        shelf_eq_defaults(&g.eq);
-        g.eq.enabled = enabled;
+        g.eq.preset = 0;
+        for (int i = 0; i < SHELF_EQ_BANDS; i++) g.eq.gain_db[i] = 0;
         eq_changed();
         reply_line(fd, "ok");
+    } else if (strncmp(cmd, "tone ", 5) == 0) {
+        const char * mode = cmd + 5;
+        if (strncmp(mode, "mode ", 5) == 0) mode += 5;
+        int m = -1;
+        if (strcmp(mode, "graphic") == 0 || strcmp(mode, "eq") == 0) m = SHELF_TONE_GRAPHIC;
+        else if (strcmp(mode, "peq") == 0) m = SHELF_TONE_PEQ;
+        else if (strcmp(mode, "mseb") == 0) m = SHELF_TONE_MSEB;
+        if (m < 0) {
+            reply_line(fd, "err bad_tone_mode");
+        } else {
+            g.eq.tone_mode = m;
+            eq_changed();
+            reply_line(fd, "ok tone_mode=%d", m);
+        }
+    } else if (strncmp(cmd, "peq ", 4) == 0) {
+        const char * arg = cmd + 4;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.peq_enabled = oo != 0;
+            if (oo) g.eq.tone_mode = SHELF_TONE_PEQ;
+            eq_changed();
+            reply_line(fd, "ok peq_enabled=%d", oo);
+        } else if (strncmp(arg, "preamp ", 7) == 0) {
+            g.eq.peq_preamp_db = clamp_float_range((float) atof(arg + 7), -12.0f, 12.0f);
+            eq_changed();
+            reply_line(fd, "ok peq_preamp=%.2f", (double) g.eq.peq_preamp_db);
+        } else if (strncmp(arg, "band ", 5) == 0) {
+            int idx = -1, type = -1;
+            double freq = 0, gain = 0, q = 0;
+            if (sscanf(arg + 5, "%d %lf %lf %lf %d", &idx, &freq, &gain, &q, &type) == 5 &&
+                idx >= 0 && idx < SHELF_PEQ_BANDS) {
+                shelf_peq_band_t * b = &g.eq.peq[idx];
+                b->freq_hz = clamp_int_range((int) lround(freq), 20, 20000);
+                b->gain_db = clamp_float_range((float) gain, -12.0f, 12.0f);
+                b->q = clamp_float_range((float) q, 0.2f, 6.0f);
+                b->type = clamp_int_range(type, 0, SHELF_PEQ_TYPE_HIGH_SHELF);
+                b->enabled = true;
+                eq_changed();
+                reply_line(fd, "ok");
+            } else {
+                reply_line(fd, "err bad_peq_band");
+            }
+        } else if (strcmp(arg, "reset") == 0) {
+            bool en = g.eq.peq_enabled;
+            int mode = g.eq.tone_mode;
+            shelf_eq_config_t def;
+            shelf_eq_defaults(&def);
+            for (int i = 0; i < SHELF_PEQ_BANDS; i++) g.eq.peq[i] = def.peq[i];
+            g.eq.peq_preamp_db = 0.0f;
+            g.eq.peq_enabled = en;
+            g.eq.tone_mode = mode;
+            eq_changed();
+            reply_line(fd, "ok");
+        } else {
+            reply_line(fd, "err bad_peq");
+        }
+    } else if (strncmp(cmd, "mseb ", 5) == 0) {
+        const char * arg = cmd + 5;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.mseb_enabled = oo != 0;
+            if (oo) g.eq.tone_mode = SHELF_TONE_MSEB;
+            eq_changed();
+            reply_line(fd, "ok mseb_enabled=%d", oo);
+        } else if (strcmp(arg, "reset") == 0) {
+            for (int i = 0; i < SHELF_MSEB_CONTROLS; i++) g.eq.mseb[i] = 0;
+            eq_changed();
+            reply_line(fd, "ok");
+        } else {
+            int idx = -1, value = 0;
+            if (sscanf(arg, "%d %d", &idx, &value) == 2 &&
+                idx >= 0 && idx < SHELF_MSEB_CONTROLS) {
+                g.eq.mseb[idx] = clamp_int_range(value, -100, 100);
+                eq_changed();
+                reply_line(fd, "ok");
+            } else {
+                reply_line(fd, "err bad_mseb");
+            }
+        }
+    } else if (strncmp(cmd, "width ", 6) == 0) {
+        const char * arg = cmd + 6;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.width_enabled = oo != 0;
+            eq_changed();
+            reply_line(fd, "ok width_enabled=%d", oo);
+        } else {
+            char * end = NULL;
+            float v = strtof(arg, &end);
+            if (end && end != arg) {
+                g.eq.width = clamp_float_range(v, 0.0f, 2.0f);
+                eq_changed();
+                reply_line(fd, "ok width=%.2f", (double) g.eq.width);
+            } else {
+                reply_line(fd, "err bad_width");
+            }
+        }
+    } else if (strncmp(cmd, "crossfeed ", 10) == 0) {
+        const char * arg = cmd + 10;
+        if (strncmp(arg, "angle ", 6) == 0) {
+            int a = atoi(arg + 6);
+            if (a != 0 && a != 30 && a != 45 && a != 60 && a != 90) {
+                reply_line(fd, "err bad_crossfeed_angle");
+            } else {
+                g.eq.crossfeed_angle = a;
+                eq_changed();
+                reply_line(fd, "ok crossfeed_angle=%d", a);
+            }
+        } else {
+            int oo = parse_on_off(arg);
+            if (oo >= 0) {
+                g.eq.crossfeed_enabled = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok crossfeed_enabled=%d", oo);
+            } else {
+                float v = (float) atoi(arg) / 100.0f;
+                g.eq.crossfeed = clamp_float_range(v, 0.0f, 1.0f);
+                eq_changed();
+                reply_line(fd, "ok crossfeed=%d", (int) lroundf(g.eq.crossfeed * 100.0f));
+            }
+        }
+    } else if (strncmp(cmd, "bass ", 5) == 0) {
+        const char * arg = cmd + 5;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.bass_enabled = oo != 0;
+            eq_changed();
+            reply_line(fd, "ok bass_enabled=%d", oo);
+        } else {
+            g.eq.bass_level = clamp_int_range(atoi(arg), 0, 100);
+            eq_changed();
+            reply_line(fd, "ok bass_level=%d", g.eq.bass_level);
+        }
+    } else if (strncmp(cmd, "haas ", 5) == 0) {
+        const char * arg = cmd + 5;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.haas_enabled = oo != 0;
+            eq_changed();
+            reply_line(fd, "ok haas_enabled=%d", oo);
+        } else {
+            g.eq.haas_level = clamp_int_range(atoi(arg), 0, 100);
+            eq_changed();
+            reply_line(fd, "ok haas_level=%d", g.eq.haas_level);
+        }
+    } else if (strncmp(cmd, "anti ", 5) == 0) {
+        const char * arg = cmd + 5;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.anti_enabled = oo != 0;
+            eq_changed();
+            reply_line(fd, "ok anti_enabled=%d", oo);
+        } else {
+            g.eq.anti_level = clamp_int_range(atoi(arg), 0, 100);
+            eq_changed();
+            reply_line(fd, "ok anti_level=%d", g.eq.anti_level);
+        }
+    } else if (strncmp(cmd, "fade ", 5) == 0) {
+        const char * arg = cmd + 5;
+        int oo = parse_on_off(arg);
+        if (oo >= 0) {
+            g.eq.fade_enabled = oo != 0;
+            eq_changed();
+            reply_line(fd, "ok fade_enabled=%d", oo);
+        } else {
+            g.eq.fade_ms = clamp_int_range(atoi(arg), 0, 2000);
+            eq_changed();
+            reply_line(fd, "ok fade_ms=%d", g.eq.fade_ms);
+        }
     } else if (strcmp(cmd, "stream_abort") == 0) {
         if (g.client_fd >= 0) stream_reset("aborted");
         reply_line(fd, "ok");

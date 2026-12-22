@@ -45,10 +45,13 @@ the hook/menu do.
   other demo folders show a placeholder until the external app runtime is added.
 - The launcher discovers built-in modules through `shelf_app_api.h`; it does
   not contain app-id branches.
-- Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
-  **设置 → 音频输出** owns system volume and output routing (internal / USB
-  DAC); **设置 → 播放** selects the ReplayGain mode; **设置 → 歌手** configures
-  multi-singer splitting; and **设置 → 音乐界面** selects the music home style
+- Sound effects are system settings now: **设置 → 音效** owns the 10-band
+  graphic EQ, **设置 → 参数均衡** the 10-band PEQ, **设置 → MSEB** the 10-control
+  MSEB tone shaper, and **设置 → 音质增强** crossfeed, stereo width, fade
+  in/out, Haas surround, perceptual bass and anti-fatigue; **设置 → 音频输出**
+  owns system volume and output routing (internal / USB DAC); **设置 → 播放**
+  selects the ReplayGain mode; **设置 → 歌手** configures multi-singer
+  splitting; and **设置 → 音乐界面** selects the music home style
   (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
   follows the reference-style light layout: a 40px bold "设置" title, search
   field, account card, and grouped white setting cards with colored icons;
@@ -56,6 +59,12 @@ the hook/menu do.
   account card uses `assets/avatar.png` when present. They talk to the
   system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
+- Pulling down from the top opens a Gabagool-style quick control drawer over a
+  Gaussian-blurred snapshot of the current screen: translucent rounded panel,
+  eight quick tiles (tone engine, fade, perceptual bass, Haas surround,
+  crossfeed, anti-fatigue, stereo width, output route), system volume and
+  screen brightness sliders, and a compact now-playing card. Swipe up or tap
+  outside to close; the status-bar bell still opens the notification centre.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
 
@@ -73,10 +82,11 @@ a manual save posts a low-priority notification).
 
 Notifications use a small file spool at `<root>/data/notify`: each app posts
 JSON files through `shelf_notify_post()`, and the launcher polls them. The UI
-has a global bell with an unread badge, a swipe-down hot zone, a 3-second
-heads-up banner (priority >= 1) and a notification centre with dismiss/clear and
-tap-to-open. No daemon is required, and future external apps can write the same
-spool or use the same API. The detailed app/external-runtime design is in
+has a global bell with an unread badge, a 3-second heads-up banner
+(priority >= 1) and a notification centre with dismiss/clear and tap-to-open;
+the old top swipe gesture now opens the quick control drawer instead. No daemon
+is required, and future external apps can write the same spool or use the same
+API. The detailed app/external-runtime design is in
 `D:\r1fw\docs\11-Shelf应用平台与通知.md`.
 
 ## Music
@@ -157,14 +167,19 @@ Playback features in `shelf-musicd`:
   track is restored; if playback was active/paused it appears paused at the
   saved position and pressing play resumes from there. Explicit `stop` clears
   the saved position.
+- Fade in/out: when enabled in **设置 → 音质增强**, track starts, pause
+  resumes and seeks ramp in over the configured duration, and the last frames
+  of a track/CUE segment ramp out.
 
 ## Audio services
 
 Two background processes are started by the boot stub:
 
 - `shelf-audiod` — the system audio service. It owns ALSA output (card 0 /
-  device 0 via tinyalsa, S16_LE stereo), system volume/mute, the global 10-band
-  EQ/DSP, audio focus, output routing and the PCM client socket. External USB
+  device 0 via tinyalsa, S16_LE stereo), system volume/mute, the global
+  DSP/effects chain (graphic EQ, parametric PEQ, MSEB, crossfeed, stereo
+  width, Haas surround, perceptual bass, anti-fatigue and limiting), audio
+  focus, output routing and the PCM client socket. External USB
   Audio class devices are discovered from the raw ALSA playback nodes
   (`/dev/snd/pcmC<N>D0p`, with missing sysfs nodes recreated on demand), and
   the R1's TCS1421 Type-C role is kept at `NormalDRP` so a USB DAC can
@@ -205,14 +220,47 @@ Files on tmpfs:
   `rgain=`) and the metadata track list (path, title, artist, album, duration,
   format, track, album artist, disc).
 
-## Equalizer
+## Audio effects and equalizer
 
-The **设置 → 音效** page edits the system-wide 10-band graphic EQ:
-31 Hz through 16 kHz, -12..+12 dB, with Flat / Pop / Rock / Jazz / Classical /
-Vocal / Bass Boost / Treble Boost presets and a reset action. The DSP is Shelf's
-own RBJ peaking-biquad implementation with an automatic pre-attenuation and a
-peak limiter. Settings are applied to the background stream at the next audio
-block boundary and saved to `audio.cfg` on the card (debounced; also on shutdown).
+All processing lives in `shelf-audiod` (DSP code in `shelf_dsp.c`) and is
+configured from Settings or the quick drawer; settings persist in `audio.cfg`
+(debounced) and are also mirrored to `/tmp/shelf-audiod.eq` (full config) and
+`/tmp/shelf-audiod.state` (summary flags for the drawer).
+
+Tone engines (mutually exclusive via `tone mode graphic|peq|mseb`):
+
+- **Graphic EQ** (`设置 → 音效`): 10 fixed bands 31 Hz..16 kHz, -12..+12 dB,
+  eight presets (Flat/Pop/Rock/Jazz/Classical/Vocal/Bass Boost/Treble Boost),
+  automatic pre-attenuation.
+- **Parametric PEQ** (`设置 → 参数均衡`): 10 bands with editable frequency
+  (20 Hz..20 kHz log slider), gain (-12..+12 dB), Q (0.2..6.0) and type
+  (peaking / low shelf / high shelf), plus preamp (-12..+12 dB). Band layout
+  defaults to ISO frequencies with low/high shelves at the ends; reset restores
+  those defaults.
+- **MSEB** (`设置 → MSEB`): the stock R1-style 10-control shaper (temperature,
+  bass extension/texture, thickness, vocal position, female overtones, LF/HF
+  sibilance, impulse, air), implemented as 13 cascaded shelves/peaks with
+  weighted response-compensation headroom.
+
+Independent enhancement stages (`设置 → 音质增强`):
+
+- **Crossfeed**: filtered-difference headphone blend (700 Hz one-pole low-pass,
+  strength 0..100%, interaural delay angle 0/30/45/60/90 degrees); transparent
+  for identical channels at zero delay.
+- **Stereo width**: M/S matrix from mono (0%) through original (100%) to 200%.
+- **Fade in/out**: 0..2000 ms ramp applied by `shelf-musicd` on track start,
+  pause resume, seek and track/CUE end.
+- **Haas surround**: opposite-channel delayed signal (10..18 ms) mixed by level.
+- **Perceptual bass enhancement**: extracts the low band (~160 Hz one-pole)
+  and adds harmonics (`low + local²`-style shaping) for perceived bass on small
+  drivers.
+- **Anti-fatigue**: gentle peaking cut around 3.15 kHz plus high-shelf cut at
+  8.5 kHz, scaled by level.
+
+A stereo-linked peak limiter (0.98 ceiling, fast attack, 0.5 ms release
+coefficient) protects the chain. The graphic EQ test, DSP effect unit check and
+`test_fx_host.sh` cover bypass/PEQ boost/MSEB/crossfeed/width/Haas/bass/
+anti-fatigue, persistence and playback with every stage enabled.
 
 ## Audio output
 
@@ -293,11 +341,15 @@ AIFF/AIFC playback, and three selectable music home UI styles (Apple Music with
 collapsing large title, QQ Music hero, classic) with the Settings 音乐界面 page.
 ALAC-in-MP4 decoding (vendored MIT decoder), CUE-sheet virtual tracks/segment
 playback, and last-session track/position restore with resume are implemented
-and host/QEMU tested. Built-in app registry,
+and host/QEMU tested. Audio quality/effects were extended with editable 10-band
+PEQ, 10-control MSEB, crossfeed (with angle), stereo width, fade in/out, Haas
+surround, perceptual bass harmonics, acoustic anti-fatigue, Settings pages for
+all of them, and a Gaussian-blurred pull-down quick control drawer; changes are
+host-tested and staged for the next device pass. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over), queue
-add/remove UI, persisting icon order, search, PEQ/MSEB, and verification of the
-full card library on the R1. Video (P0):
+add/remove UI, persisting icon order, search, MSEB/PEQ presets and profile
+import, and verification of the full card library on the R1. Video (P0):
 MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
 framebuffer output, rotation, audio sync and the Shelf UI are next.

@@ -22,6 +22,22 @@ typedef struct {
     char usb_dac_name[64];
     bool eq_enabled;
     int eq_preset;
+    int tone_mode;     /* 0 graphic, 1 PEQ, 2 MSEB */
+    bool peq_enabled;
+    bool mseb_enabled;
+    bool crossfeed_enabled;
+    int crossfeed;     /* 0..100 */
+    int crossfeed_angle;
+    bool width_enabled;
+    int width_pct;     /* 0..200 */
+    bool bass_enabled;
+    int bass_level;    /* 0..100 */
+    bool haas_enabled;
+    int haas_level;    /* 0..100 */
+    bool anti_enabled;
+    int anti_level;    /* 0..100 */
+    bool fade_enabled;
+    int fade_ms;
     bool streaming;
     char source[33];   /* app id of the active PCM client, or empty */
     unsigned int rate;
