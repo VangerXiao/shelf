@@ -3,6 +3,7 @@
 #include "shelf_audioc.h"
 #include "shelf_artist.h"
 #include "shelf_eq_ui.h"
+#include "shelf_music_style.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -16,6 +17,7 @@ enum {
     PAGE_AUDIO,
     PAGE_PLAY,
     PAGE_ARTIST,
+    PAGE_MUSIC_UI,
 };
 
 static const char * const g_rgain_keys[] = {"off", "track", "album"};
@@ -40,6 +42,12 @@ static lv_obj_t * g_output_subs[2];
 static lv_obj_t * g_artist_rows[2];
 static lv_obj_t * g_artist_marks[2];
 static lv_obj_t * g_artist_pills[10];
+static lv_obj_t * g_style_rows[3];
+static lv_obj_t * g_style_marks[3];
+static lv_obj_t * g_set_scroll;
+static lv_obj_t * g_set_title_big;
+static lv_obj_t * g_set_title_small;
+static lv_obj_t * g_set_subtitle;
 static const unsigned g_artist_pill_bits[10] = {
     SHELF_ARTIST_SEP_SEMICOLON, SHELF_ARTIST_SEP_SLASH, SHELF_ARTIST_SEP_AMPERSAND,
     SHELF_ARTIST_SEP_COMMA, SHELF_ARTIST_SEP_FEAT, SHELF_ARTIST_SEP_VS,
@@ -58,6 +66,7 @@ static void build_eq_page(void);
 static void build_audio_page(void);
 static void build_play_page(void);
 static void build_artist_page(void);
+static void build_music_ui_page(void);
 
 static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -98,13 +107,22 @@ static void switch_page_async(void * user_data)
         g_artist_rows[i] = NULL;
         g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 3; i++) {
+        g_style_rows[i] = NULL;
+        g_style_marks[i] = NULL;
+    }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
+    g_set_scroll = NULL;
+    g_set_title_big = NULL;
+    g_set_title_small = NULL;
+    g_set_subtitle = NULL;
     g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
     else if (g_page == PAGE_AUDIO) build_audio_page();
     else if (g_page == PAGE_PLAY) build_play_page();
     else if (g_page == PAGE_ARTIST) build_artist_page();
+    else if (g_page == PAGE_MUSIC_UI) build_music_ui_page();
     else build_root_page();
 }
 
@@ -257,10 +275,10 @@ static void build_header(const char * title_text, const char * subtitle_text,
     lv_obj_set_pos(subtitle, title_x + 4, 102);
 }
 
-static void build_row(int y, const char * title_text, const char * subtitle_text,
-                      int page)
+static void build_row(lv_obj_t * parent, int y, const char * title_text,
+                      const char * subtitle_text, int page)
 {
-    lv_obj_t * row = ui_obj(g_root, 20, y, 440, 92);
+    lv_obj_t * row = ui_obj(parent, 20, y, 440, 92);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(row, lv_color_white(), 0);
@@ -288,13 +306,111 @@ static void build_row(int y, const char * title_text, const char * subtitle_text
     lv_obj_set_pos(chevron, 392, 27);
 }
 
+static void set_collapse_update(void)
+{
+    if (!g_set_scroll || !g_set_title_big || !g_set_title_small) return;
+    int sy = (int) lv_obj_get_scroll_y(g_set_scroll);
+    if (sy < 0) sy = 0;
+    if (sy > 60) sy = 60;
+    int t = sy * 255 / 60;
+    lv_obj_set_style_text_opa(g_set_title_big, (lv_opa_t) (255 - t), 0);
+    lv_obj_set_style_text_opa(g_set_title_small, (lv_opa_t) t, 0);
+    if (g_set_subtitle)
+        lv_obj_set_style_text_opa(g_set_subtitle, (lv_opa_t) (255 - t), 0);
+    lv_obj_set_pos(g_set_title_big, 24, 46 - sy * 26 / 60);
+}
+
+static void set_scroll_cb(lv_event_t * e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL)
+        set_collapse_update();
+}
+
 static void build_root_page(void)
 {
-    build_header("设置", "系统与音频", false);
-    build_row(150, "音效", "全局均衡器 · 影响所有播放源", PAGE_EQ);
-    build_row(252, "音频输出", "系统音量与输出路由", PAGE_AUDIO);
-    build_row(354, "播放", "ReplayGain 音量平衡", PAGE_PLAY);
-    build_row(456, "歌手", "多歌手拆分 · 艺术家分组", PAGE_ARTIST);
+    g_set_title_big = lv_label_create(g_root);
+    lv_label_set_text(g_set_title_big, "设置");
+    set_font(g_set_title_big, g_font_40 ? g_font_40 : g_font_30);
+    lv_obj_set_style_text_color(g_set_title_big, lv_color_white(), 0);
+    lv_obj_set_pos(g_set_title_big, 24, 46);
+
+    g_set_title_small = lv_label_create(g_root);
+    lv_label_set_text(g_set_title_small, "设置");
+    set_font(g_set_title_small, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(g_set_title_small, lv_color_white(), 0);
+    lv_obj_set_style_text_opa(g_set_title_small, LV_OPA_TRANSP, 0);
+    lv_obj_set_pos(g_set_title_small, 24, 48);
+
+    g_set_subtitle = lv_label_create(g_root);
+    lv_label_set_text(g_set_subtitle, "系统与音频");
+    set_font(g_set_subtitle, g_font_14);
+    lv_obj_set_style_text_color(g_set_subtitle, lv_color_hex(0xB8C0CF), 0);
+    lv_obj_set_pos(g_set_subtitle, 26, 102);
+
+    g_set_scroll = lv_obj_create(g_root);
+    lv_obj_remove_style_all(g_set_scroll);
+    lv_obj_set_pos(g_set_scroll, 0, 140);
+    lv_obj_set_size(g_set_scroll, SHELF_W, SHELF_H - 204);
+    lv_obj_set_style_bg_opa(g_set_scroll, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g_set_scroll, 0, 0);
+    lv_obj_set_style_pad_all(g_set_scroll, 0, 0);
+    lv_obj_add_flag(g_set_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(g_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(g_set_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(g_set_scroll, LV_SCROLLBAR_MODE_OFF);
+
+    lv_obj_t * section = lv_label_create(g_set_scroll);
+    lv_label_set_text(section, "音频与播放");
+    set_font(section, g_font_12);
+    lv_obj_set_style_text_color(section, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(section, 30, 4);
+
+    static const char * const titles[5] = {
+        "音效", "音频输出", "播放", "歌手", "音乐界面",
+    };
+    static const char * const subs[5] = {
+        "全局均衡器 · 影响所有播放源",
+        "系统音量与输出路由",
+        "ReplayGain 音量平衡",
+        "多歌手拆分 · 艺术家分组",
+        "切换音乐主界面外观",
+    };
+    static const int pages[5] = {
+        PAGE_EQ, PAGE_AUDIO, PAGE_PLAY, PAGE_ARTIST, PAGE_MUSIC_UI,
+    };
+    for (int i = 0; i < 5; i++)
+        build_row(g_set_scroll, 32 + i * 100, titles[i], subs[i], pages[i]);
+
+    lv_obj_t * about = lv_label_create(g_set_scroll);
+    lv_label_set_text(about, "关于");
+    set_font(about, g_font_12);
+    lv_obj_set_style_text_color(about, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(about, 30, 544);
+
+    lv_obj_t * card = ui_obj(g_set_scroll, 20, 570, 440, 100);
+    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(card, 6, 0);
+    lv_obj_set_style_radius(card, 20, 0);
+    lv_obj_t * ct = lv_label_create(card);
+    lv_label_set_text(ct, "Shelf 原型");
+    set_font(ct, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(ct, lv_color_white(), 0);
+    lv_obj_set_pos(ct, 24, 16);
+    lv_obj_t * cs = lv_label_create(card);
+    lv_label_set_text(cs, "系统音频 · 音乐服务 · 本地曲库");
+    set_font(cs, g_font_12);
+    lv_obj_set_style_text_color(cs, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(cs, 24, 48);
+    lv_obj_t * ch = lv_label_create(card);
+    lv_label_set_text(ch, "更多设置项将在后续版本加入");
+    set_font(ch, g_font_12);
+    lv_obj_set_style_text_color(ch, lv_color_hex(0x7F8A9D), 0);
+    lv_obj_set_pos(ch, 24, 70);
+
+    ui_obj(g_set_scroll, 0, 670, 1, 130);
+    lv_obj_add_event_cb(g_set_scroll, set_scroll_cb, LV_EVENT_SCROLL, NULL);
+    lv_obj_update_layout(g_set_scroll);
+    set_collapse_update();
 }
 
 static void build_eq_page(void)
@@ -461,7 +577,15 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
         g_artist_rows[i] = NULL;
         g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 3; i++) {
+        g_style_rows[i] = NULL;
+        g_style_marks[i] = NULL;
+    }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
+    g_set_scroll = NULL;
+    g_set_title_big = NULL;
+    g_set_title_small = NULL;
+    g_set_subtitle = NULL;
     g_last_refresh = lv_tick_get();
 
     g_root = lv_obj_create(parent);
@@ -493,7 +617,15 @@ static void app_settings_destroy(void)
         g_artist_rows[i] = NULL;
         g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 3; i++) {
+        g_style_rows[i] = NULL;
+        g_style_marks[i] = NULL;
+    }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
+    g_set_scroll = NULL;
+    g_set_title_big = NULL;
+    g_set_title_small = NULL;
+    g_set_subtitle = NULL;
     g_app = NULL;
 }
 
@@ -622,6 +754,80 @@ static void build_artist_page(void)
     artist_refresh();
 }
 
+static void style_apply_marks(int sel)
+{
+    for (int i = 0; i < 3; i++) {
+        if (g_style_rows[i])
+            lv_obj_set_style_bg_opa(g_style_rows[i], i == sel ? 20 : 8, 0);
+        if (g_style_marks[i])
+            lv_obj_set_style_text_opa(g_style_marks[i], i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void style_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= SHELF_MUSIC_STYLE_COUNT) return;
+    shelf_music_style_set(idx);
+    style_apply_marks(idx);
+}
+
+static void build_music_ui_page(void)
+{
+    build_header("音乐界面", "选择音乐主界面外观", true);
+
+    lv_obj_t * desc = lv_label_create(g_root);
+    lv_label_set_text(desc, "修改后重新进入音乐应用生效");
+    set_font(desc, g_font_12);
+    lv_obj_set_style_text_color(desc, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(desc, 30, 138);
+
+    static const char * const titles[3] = {
+        "苹果风格 Apple Music",
+        "QQ 音乐风格",
+        "经典列表",
+    };
+    static const char * const subs[3] = {
+        "大标题随列表滚动收缩到顶部",
+        "彩色推荐卡片与胶囊标签",
+        "简洁列表 · 原有布局",
+    };
+    int sel = shelf_music_style_get();
+    for (int i = 0; i < SHELF_MUSIC_STYLE_COUNT; i++) {
+        lv_obj_t * row = ui_obj(g_root, 20, 174 + i * 96, 440, 82);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(row, i == sel ? 20 : 8, 0);
+        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_add_event_cb(row, style_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_style_rows[i] = row;
+
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, titles[i]);
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(title, lv_color_white(), 0);
+        lv_obj_set_pos(title, 22, 12);
+
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, subs[i]);
+        set_font(sub, g_font_12);
+        lv_obj_set_style_text_color(sub, lv_color_hex(0x9AA6B8), 0);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(sub, 22, 46);
+        lv_obj_set_size(sub, 350, 18);
+
+        lv_obj_t * mark = lv_label_create(row);
+        lv_label_set_text(mark, "已选");
+        set_font(mark, g_font_12);
+        lv_obj_set_style_text_color(mark, lv_color_hex(0x7FB8FF), 0);
+        lv_obj_set_style_text_opa(mark, i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(mark, 386, 32);
+        g_style_marks[i] = mark;
+    }
+}
+
 static void app_settings_tick(void)
 {
     if (g_page != PAGE_AUDIO) return;
@@ -638,3 +844,14 @@ static const shelf_app_ops_t g_settings_ops = {
     .destroy = app_settings_destroy,
 };
 SHELF_APP_REGISTER(g_settings_ops);
+
+#ifdef HOST_PREVIEW
+void shelf_settings_preview_scroll(int y)
+{
+    if (!g_set_scroll) return;
+    lv_obj_scroll_to_y(g_set_scroll, y, LV_ANIM_OFF);
+    set_collapse_update();
+    shelf_log("settings UI: preview scroll y=%d",
+              (int) lv_obj_get_scroll_y(g_set_scroll));
+}
+#endif

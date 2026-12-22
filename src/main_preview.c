@@ -1,8 +1,12 @@
 /* Host preview: renders a few Shelf states to raw RGB565 frames so layout and
  * animations can be checked on a PC without touching a device. */
 #include "shelf.h"
+#include "shelf_music_style.h"
+#include "shelf_music_ui.h"
 #include "shelf_notify.h"
 #include "shelf_notify_ui.h"
+
+void shelf_settings_preview_scroll(int y);
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +106,61 @@ int main(int argc, char ** argv)
             lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
         advance(800);
         save(dir, "settings_audio.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-scrolled") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(1000);
+        shelf_settings_preview_scroll(140);
+        advance(400);
+        save(dir, "settings_scrolled.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-music-ui") == 0 ||
+        strcmp(only, "settings-music-ui-qq") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        lv_obj_t * label = find_label(lv_screen_active(), "音乐界面");
+        if (label)
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        advance(800);
+        if (strcmp(only, "settings-music-ui-qq") == 0) {
+            lv_obj_t * row = find_label(lv_screen_active(), "QQ 音乐风格");
+            if (row)
+                lv_obj_send_event(lv_obj_get_parent(row), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(400);
+            save(dir, "settings_music_ui_qq.raw");
+        } else {
+            save(dir, "settings_music_ui.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "music-qq") == 0 || strcmp(only, "music-classic") == 0 ||
+        strcmp(only, "music-apple-scrolled") == 0) {
+        if (strcmp(only, "music-qq") == 0)
+            shelf_music_ui_preview_style(SHELF_MUSIC_STYLE_QQ);
+        else if (strcmp(only, "music-classic") == 0)
+            shelf_music_ui_preview_style(SHELF_MUSIC_STYLE_CLASSIC);
+        else
+            shelf_music_ui_preview_style(SHELF_MUSIC_STYLE_APPLE);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        if (strcmp(only, "music-apple-scrolled") == 0) {
+            shelf_music_ui_preview_scroll(140);
+            advance(400);
+            save(dir, "music_apple_scrolled.raw");
+        } else {
+            save(dir, strcmp(only, "music-qq") == 0 ? "music_qq.raw" : "music_classic.raw");
+        }
         return 0;
     }
 

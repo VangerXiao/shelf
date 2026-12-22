@@ -85,6 +85,7 @@ TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_storage.c src/shelf_audio.c src/shelf_audioc.c src/shelf_eq.c \
 	src/shelf_artist.c src/shelf_embedded.c src/shelf_lyrics.c \
+	src/shelf_music_style.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c

@@ -8,4 +8,9 @@ void shelf_music_ui_build(lv_obj_t * parent, const shelf_app_t * app);
 void shelf_music_ui_update(void);
 void shelf_music_ui_reset(void);
 
+#ifdef HOST_PREVIEW
+void shelf_music_ui_preview_scroll(int y);
+void shelf_music_ui_preview_style(int style);
+#endif
+
 #endif

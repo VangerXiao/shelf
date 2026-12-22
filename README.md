@@ -21,6 +21,7 @@ TF card (.Firmware/shelf/)                device
   output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
   artist.cfg        ── same bind ────────→ /opt/shelf/artist.cfg  (artist splitting settings)
   artist_exceptions.txt ── same bind ────→ /opt/shelf/artist_exceptions.txt (names never split)
+  music_ui.cfg      ── same bind ────────→ /opt/shelf/music_ui.cfg (music home UI style)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
@@ -46,8 +47,12 @@ the hook/menu do.
   not contain app-id branches.
 - Sound effects are system settings now: **设置 → 音效** embeds the equalizer;
   **设置 → 音频输出** owns system volume and output routing (internal / USB
-  DAC); and **设置 → 播放** selects the ReplayGain mode. They talk to the
-  system audio/music services; see
+  DAC); **设置 → 播放** selects the ReplayGain mode; **设置 → 歌手** configures
+  multi-singer splitting; and **设置 → 音乐界面** selects the music home style
+  (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
+  has the same collapsing Apple-style large title: a 40px "设置" title shrinks
+  and fades into a small title at the top as the settings list scrolls up.
+  They talk to the system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
@@ -93,9 +98,16 @@ Opus uses libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
 (`NONE`/`twos`/`sowt`, 8/16/24/32-bit). The analyser also handles HE-AAC (SBR)
 duration correctly.
 
-The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**): the
-album, artist and singer tabs list grouped entries and tapping one drills down
-to its tracks (tap the active tab again to go back). Artist groups use the
+The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**) and
+three selectable home styles (Settings → 音乐界面):
+- **苹果风格 (Apple Music, default)**: dark minimal theme with a large 40px
+  "音乐" title that shrinks/fades into a small title at the top as the list
+  scrolls; accent red pills/progress and a mini-player card.
+- **QQ 音乐风格**: colorful teal-to-blue hero card with cover, title and
+  tagline, green capsule tabs/progress and a matching player panel.
+- **经典列表**: the previous compact blue-dark list layout.
+The album, artist and singer tabs list grouped entries and tapping one drills
+down to its tracks (tap the active tab again to go back). Artist groups use the
 album-artist tag (falling back to the track artist); singer groups use the
 track's artist tag and can split multi-singer tags (`A & B`, `A feat. B`,
 `A、B`, full-width symbols, with `AC/DC`-style exceptions in
@@ -252,7 +264,9 @@ needs a device pass. Phase 4 music UI work is partly implemented and
 host-tested: albums/artists/singers browsing tabs, Sonix-style multi-singer
 tokenizer with Settings 歌手 page, embedded cover extraction (ID3v2/FLAC/Ogg/
 MP4/WAV/AIFF) with same-name and folder fallbacks, embedded and sidecar LRC/TXT
-lyrics, and AIFF/AIFC playback. Built-in app registry,
+lyrics, AIFF/AIFC playback, and three selectable music home UI styles
+(Apple Music with collapsing large title, QQ Music hero, classic) with the
+Settings 音乐界面 page. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over), queue

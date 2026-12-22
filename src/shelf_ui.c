@@ -78,6 +78,7 @@ lv_font_t * g_font_12;
 lv_font_t * g_font_14;
 lv_font_t * g_font_18;
 lv_font_t * g_font_30;
+lv_font_t * g_font_40;
 
 static bool g_busy;
 static bool g_dragging;
@@ -948,6 +949,7 @@ void shelf_ui_init(lv_display_t * disp)
     g_font_14 = load_font("/assets/fonts/ui.ttf", 14);
     g_font_18 = load_font("/assets/fonts/ui.ttf", 18);
     g_font_30 = load_font("/assets/fonts/ui.ttf", 30);
+    g_font_40 = load_font("/assets/fonts/ui.ttf", 40);
 
     shelf_apps_scan();
 
