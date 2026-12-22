@@ -1,0 +1,26 @@
+#ifndef SHELF_MPEGPS_H
+#define SHELF_MPEGPS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Minimal MPEG-1 program-stream demuxer. It returns PES payloads for video
+ * (0xE0..0xEF) and audio (0xC0..0xDF) streams. Elementary video is fed to
+ * libmpeg2; audio packets are MPEG audio frames for the MP3 decoder. */
+typedef enum {
+    SHELF_MPEGPS_VIDEO = 1,
+    SHELF_MPEGPS_AUDIO = 2,
+} shelf_mpegps_type_t;
+
+typedef struct shelf_mpegps shelf_mpegps_t;
+
+shelf_mpegps_t * shelf_mpegps_open(const char * path);
+void shelf_mpegps_close(shelf_mpegps_t * ps);
+
+/* Return the next video/audio PES payload. The returned data points into the
+ * demuxer's internal buffer and is invalidated by the next call. */
+bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,
+                       const uint8_t ** data, size_t * len);
+
+#endif

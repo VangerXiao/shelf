@@ -1,0 +1,23 @@
+libmpeg2 for Shelf
+=================
+
+Source: the Rockbox mpegplayer copy of libmpeg2 (mpeg2dec 0.4.0b),
+originally imported into Rockbox by Dave Chapman. The decoder is licensed
+under version 2 of the GNU General Public License; see the headers of the
+individual source files and `README.rockbox`.
+
+Shelf changes:
+
+- Removed the Rockbox `plugin.h` dependency.  A small local `plugin.h` provides
+  the few section macros and helper macros that the vendor code used.
+- Replaced `rb->memset`/`rb->memcmp`/`rb->memcpy` with standard libc calls.
+- Added an empty `config.h`; `mpeg2dec_config.h` is fixed to the colour
+  (YUV420) configuration.
+- Declared `mpeg2_free` in `mpeg2.h` (the upstream declaration was disabled).
+- Compiles only the portable C paths (`motion_comp_c.c`, C IDCT).  The ARM and
+  ColdFire assembly files are not used by Shelf.
+- Allocation is provided by `src/video/shelf_mpeg2_alloc.c` (aligned,
+  zero-filled heap allocations for the P0 probe; the final player can replace
+  it with a bounded pool).
+- MPEG-PS demuxing is Shelf's own `src/video/shelf_mpegps.c`; it is not part
+  of libmpeg2.

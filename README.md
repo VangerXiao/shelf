@@ -83,6 +83,18 @@ own RBJ peaking-biquad implementation with an automatic pre-attenuation and a
 peak limiter. Settings are applied to the background stream at the next audio
 block boundary and saved to `audio.cfg` on the card (debounced; also on shutdown).
 
+## Video
+
+The current video work is a foreground-only MPEG-1 player.  The input profile
+matches the Rockbox R1 test clips: MPEG-PS, MPEG-1 video up to 800x480 at
+24 fps, and an MP3 audio track.  It is not a background player; leaving the
+video view stops playback.
+
+`make video-test` builds a standalone decoder probe (`build_host/video_test`
+and `build_target/video_test`) that demuxes the program stream and decodes it
+with Shelf's vendored libmpeg2.  Video output, rotation, audio and the Shelf
+UI are still being integrated.
+
 ## Dependencies
 
 - LVGL v9.5.0 with the Compas framebuffer/evdev patches, placed in `lvgl/`
@@ -91,7 +103,8 @@ block boundary and saved to `audio.cfg` on the card (debounced; also on shutdown
 - `third_party/dr_libs` (public domain/MIT), `third_party/stb_vorbis`
   (public domain/MIT), `third_party/tinyalsa` (BSD), `third_party/faad2`
   (GPLv2), `third_party/opus`, `third_party/libogg` and `third_party/opusfile`
-  (BSD). See the license files in each directory.
+  (BSD), and `third_party/libmpeg2` (GPLv2). See the license files in each
+  directory.
 - `assets/icons-src/` holds the Material Icons font and its Apache-2.0 license,
   used only by `tools/make_demo_apps.py` to draw the demo icons.
 - The UI font is a Noto Sans CJK subset on the card (`assets/fonts/ui.ttf`);
@@ -105,6 +118,7 @@ Inside the build container, with the LVGL tree staged at `lvgl/`:
 make host          # host preview and null-output daemon in build_host/
 make target        # cross-compile for R1 (mipsel-linux-musl, static, no-pie)
 make test-daemon   # target daemon with the null sink, for qemu tests
+make video-test    # standalone MPEG-1 decode probe for host and target
 ```
 
 The AAC/Opus libraries are compiled from the vendored sources; they no longer
@@ -123,4 +137,6 @@ awaiting the next device pass: AAC/HE-AAC, Opus and Vorbis decoding, the full
 Music-library scanner/cache, and the 10-band equalizer. Still next: external app
 runtime (fork/exec, framebuffer and input hand-over), persisting icon order,
 seek, album art/lyrics, search, and verification of the full card library on
-the R1.
+the R1.  Video (P0): MPEG-1 480p MPEG-PS demuxing and decode are validated on
+host and QEMU; framebuffer output, rotation, audio sync and the Shelf UI are
+next.

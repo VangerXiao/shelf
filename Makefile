@@ -67,6 +67,18 @@ TARGET_LVGL_OBJS := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD_TARGET)/lvgl/%.o,$(LV
 TINYALSA_SRCS := $(sort $(shell find third_party/tinyalsa/src -name '*.c'))
 TARGET_TINYALSA_OBJS := $(patsubst third_party/tinyalsa/src/%.c,$(BUILD_TARGET)/tinyalsa/%.o,$(TINYALSA_SRCS))
 
+MPEG2_DIR := third_party/libmpeg2
+MPEG2_SRCS := $(MPEG2_DIR)/decode.c $(MPEG2_DIR)/header.c $(MPEG2_DIR)/idct.c \
+	$(MPEG2_DIR)/motion_comp.c $(MPEG2_DIR)/motion_comp_c.c $(MPEG2_DIR)/slice.c
+MPEG2_HOST_CFLAGS := -O2 -g -w
+MPEG2_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -w
+MPEG2_HOST_OBJS := $(patsubst $(MPEG2_DIR)/%.c,$(BUILD_HOST)/third_party/libmpeg2/%.o,$(MPEG2_SRCS))
+MPEG2_TARGET_OBJS := $(patsubst $(MPEG2_DIR)/%.c,$(BUILD_TARGET)/third_party/libmpeg2/%.o,$(MPEG2_SRCS))
+VIDEO_HOST_OBJS := $(BUILD_HOST)/video/shelf_mpegps.o $(BUILD_HOST)/video/shelf_mpeg2_alloc.o \
+	$(BUILD_HOST)/tools/test_video_mpeg1.o
+VIDEO_TARGET_OBJS := $(BUILD_TARGET)/video/shelf_mpegps.o $(BUILD_TARGET)/video/shelf_mpeg2_alloc.o \
+	$(BUILD_TARGET)/tools/test_video_mpeg1.o
+
 HOST_CJSON := $(BUILD_HOST)/cjson/cJSON.o
 TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 
@@ -100,13 +112,14 @@ HOST_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_DAEMON_SRCS))
 TARGET_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_DAEMON_SRCS))
 TARGET_TEST_DAEMON_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_TEST_DAEMON_SRCS))
 
-.PHONY: all host target test-daemon clean
+.PHONY: all host target test-daemon video-test clean
 
 all: host target
 
 host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelfd
 target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelfd
 test-daemon: $(BUILD_TARGET)/shelfd_test
+video-test: $(BUILD_HOST)/video_test $(BUILD_TARGET)/video_test
 
 $(BUILD_HOST)/lvgl/%.o: $(LVGL_DIR)/src/%.c
 	@mkdir -p $(dir $@)
@@ -125,6 +138,22 @@ $(STB_VORBIS_OBJ_HOST): $(STB_VORBIS_SRC)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
 $(STB_VORBIS_OBJ_TARGET): $(STB_VORBIS_SRC)
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/third_party/libmpeg2/%.o: $(MPEG2_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(MPEG2_HOST_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/third_party/libmpeg2/%.o: $(MPEG2_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(MPEG2_TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/tools/%.o: tools/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/tools/%.o: tools/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
 
@@ -173,6 +202,12 @@ $(BUILD_TARGET)/shelfd: $(TARGET_DAEMON_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelfd_test: $(TARGET_TEST_DAEMON_OBJS) $(STB_VORBIS_OBJ_TARGET) $(TARGET_DECODER_LIBS)
+	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_HOST)/video_test: $(VIDEO_HOST_OBJS) $(MPEG2_HOST_OBJS)
+	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/video_test: $(VIDEO_TARGET_OBJS) $(MPEG2_TARGET_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 clean:
