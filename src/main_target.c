@@ -10,6 +10,7 @@
 #include "src/drivers/display/fb/lv_linux_fbdev.h"
 #include "src/drivers/evdev/lv_evdev.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -53,6 +54,7 @@ static void find_touch(char * out, size_t size)
 
 int main(void)
 {
+    signal(SIGPIPE, SIG_IGN);
     lv_init();
     lv_tick_set_cb(tick_get_cb);
 
