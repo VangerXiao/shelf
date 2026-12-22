@@ -45,6 +45,7 @@ static lv_obj_t * g_artist_pills[10];
 static lv_obj_t * g_style_rows[3];
 static lv_obj_t * g_style_marks[3];
 static lv_obj_t * g_set_scroll;
+static lv_obj_t * g_set_bg;
 static lv_obj_t * g_set_title_big;
 static lv_obj_t * g_set_title_small;
 static lv_obj_t * g_set_subtitle;
@@ -113,6 +114,7 @@ static void switch_page_async(void * user_data)
     }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_set_scroll = NULL;
+    g_set_bg = NULL;
     g_set_title_big = NULL;
     g_set_title_small = NULL;
     g_set_subtitle = NULL;
@@ -275,35 +277,72 @@ static void build_header(const char * title_text, const char * subtitle_text,
     lv_obj_set_pos(subtitle, title_x + 4, 102);
 }
 
-static void build_row(lv_obj_t * parent, int y, const char * title_text,
-                      const char * subtitle_text, int page)
+typedef struct {
+    uint32_t color;
+    const char * glyph;
+    const char * title;
+    const char * value;
+    int page;
+} setting_item_t;
+
+static void build_row(lv_obj_t * parent, int y, const setting_item_t * item, bool last)
 {
-    lv_obj_t * row = ui_obj(parent, 20, y, 440, 92);
+    lv_obj_t * row = ui_obj(parent, 0, y, 448, 62);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(row, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(row, 8, 0);
-    lv_obj_set_style_radius(row, 20, 0);
     lv_obj_add_event_cb(row, row_cb, LV_EVENT_SHORT_CLICKED,
-                        (void *) (intptr_t) page);
+                        (void *) (intptr_t) item->page);
+
+    lv_obj_t * icon = ui_obj(row, 16, 11, 40, 40);
+    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(icon, 20, 0);
+    lv_obj_set_style_bg_color(icon, lv_color_hex(item->color), 0);
+    lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_t * glyph = lv_label_create(icon);
+    lv_label_set_text(glyph, item->glyph);
+    set_font(glyph, g_font_12);
+    lv_obj_set_style_text_color(glyph, lv_color_white(), 0);
+    lv_obj_center(glyph);
 
     lv_obj_t * title = lv_label_create(row);
-    lv_label_set_text(title, title_text);
+    lv_label_set_text(title, item->title);
     set_font(title, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 24, 17);
+    lv_obj_set_style_text_color(title, lv_color_hex(0x15171B), 0);
+    lv_obj_set_pos(title, 78, 18);
 
-    lv_obj_t * subtitle = lv_label_create(row);
-    lv_label_set_text(subtitle, subtitle_text);
-    set_font(subtitle, g_font_12);
-    lv_obj_set_style_text_color(subtitle, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(subtitle, 24, 52);
+    if (item->value && item->value[0]) {
+        lv_obj_t * value = lv_label_create(row);
+        lv_label_set_text(value, item->value);
+        set_font(value, g_font_14);
+        lv_obj_set_style_text_color(value, lv_color_hex(0x8B9099), 0);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(value, 230, 20);
+        lv_obj_set_size(value, 160, 18);
+    }
 
     lv_obj_t * chevron = lv_label_create(row);
     lv_label_set_text(chevron, ">");
     set_font(chevron, g_font_30);
-    lv_obj_set_style_text_color(chevron, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(chevron, 392, 27);
+    lv_obj_set_style_text_color(chevron, lv_color_hex(0xB9BEC7), 0);
+    lv_obj_set_pos(chevron, 414, 17);
+
+    if (!last) {
+        lv_obj_t * line = ui_obj(row, 78, 61, 354, 1);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(line, lv_color_hex(0xE5E7EB), 0);
+        lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+    }
+}
+
+static void build_group(lv_obj_t * parent, int y,
+                        const setting_item_t * items, int count)
+{
+    lv_obj_t * card = ui_obj(parent, 16, y, 448, count * 62);
+    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 16, 0);
+    for (int i = 0; i < count; i++)
+        build_row(card, i * 60, &items[i], i == count - 1);
 }
 
 static void set_collapse_update(void)
@@ -317,7 +356,7 @@ static void set_collapse_update(void)
     lv_obj_set_style_text_opa(g_set_title_small, (lv_opa_t) t, 0);
     if (g_set_subtitle)
         lv_obj_set_style_text_opa(g_set_subtitle, (lv_opa_t) (255 - t), 0);
-    lv_obj_set_pos(g_set_title_big, 24, 46 - sy * 26 / 60);
+    lv_obj_set_pos(g_set_title_big, 30, 96 - sy * 70 / 60);
 }
 
 static void set_scroll_cb(lv_event_t * e)
@@ -328,24 +367,26 @@ static void set_scroll_cb(lv_event_t * e)
 
 static void build_root_page(void)
 {
+    g_set_bg = ui_obj(g_root, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_clear_flag(g_set_bg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_set_bg, lv_color_hex(0xF2F3F7), 0);
+    lv_obj_set_style_bg_opa(g_set_bg, LV_OPA_COVER, 0);
+
     g_set_title_big = lv_label_create(g_root);
     lv_label_set_text(g_set_title_big, "设置");
     set_font(g_set_title_big, g_font_40 ? g_font_40 : g_font_30);
-    lv_obj_set_style_text_color(g_set_title_big, lv_color_white(), 0);
-    lv_obj_set_pos(g_set_title_big, 24, 46);
+    lv_obj_set_style_text_color(g_set_title_big, lv_color_hex(0x111318), 0);
+    lv_obj_set_style_text_outline_stroke_color(g_set_title_big,
+                                               lv_color_hex(0x111318), 0);
+    lv_obj_set_style_text_outline_stroke_width(g_set_title_big, 1, 0);
+    lv_obj_set_pos(g_set_title_big, 30, 96);
 
     g_set_title_small = lv_label_create(g_root);
     lv_label_set_text(g_set_title_small, "设置");
     set_font(g_set_title_small, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_set_title_small, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_set_title_small, lv_color_hex(0x111318), 0);
     lv_obj_set_style_text_opa(g_set_title_small, LV_OPA_TRANSP, 0);
-    lv_obj_set_pos(g_set_title_small, 24, 48);
-
-    g_set_subtitle = lv_label_create(g_root);
-    lv_label_set_text(g_set_subtitle, "系统与音频");
-    set_font(g_set_subtitle, g_font_14);
-    lv_obj_set_style_text_color(g_set_subtitle, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(g_set_subtitle, 26, 102);
+    lv_obj_set_pos(g_set_title_small, 30, 48);
 
     g_set_scroll = lv_obj_create(g_root);
     lv_obj_remove_style_all(g_set_scroll);
@@ -359,55 +400,109 @@ static void build_root_page(void)
     lv_obj_set_scroll_dir(g_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_set_scroll, LV_SCROLLBAR_MODE_OFF);
 
-    lv_obj_t * section = lv_label_create(g_set_scroll);
-    lv_label_set_text(section, "音频与播放");
-    set_font(section, g_font_12);
-    lv_obj_set_style_text_color(section, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(section, 30, 4);
+    lv_obj_t * search = ui_obj(g_set_scroll, 16, 26, 448, 38);
+    lv_obj_clear_flag(search, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(search, lv_color_hex(0xE6E8EC), 0);
+    lv_obj_set_style_bg_opa(search, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(search, 19, 0);
+    lv_obj_t * ring = ui_obj(search, 14, 11, 12, 12);
+    lv_obj_clear_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(ring, 7, 0);
+    lv_obj_set_style_border_color(ring, lv_color_hex(0x9DA4AD), 0);
+    lv_obj_set_style_border_width(ring, 2, 0);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_t * handle = ui_obj(search, 25, 20, 3, 8);
+    lv_obj_clear_flag(handle, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(handle, lv_color_hex(0x9DA4AD), 0);
+    lv_obj_set_style_bg_opa(handle, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(handle, 1, 0);
+    lv_obj_set_style_transform_rotation(handle, 450, 0);
+    lv_obj_t * hint = lv_label_create(search);
+    lv_label_set_text(hint, "搜索设置项");
+    set_font(hint, g_font_14);
+    lv_obj_set_style_text_color(hint, lv_color_hex(0x8A9098), 0);
+    lv_obj_set_pos(hint, 42, 11);
 
-    static const char * const titles[5] = {
-        "音效", "音频输出", "播放", "歌手", "音乐界面",
-    };
-    static const char * const subs[5] = {
-        "全局均衡器 · 影响所有播放源",
-        "系统音量与输出路由",
-        "ReplayGain 音量平衡",
-        "多歌手拆分 · 艺术家分组",
-        "切换音乐主界面外观",
-    };
-    static const int pages[5] = {
-        PAGE_EQ, PAGE_AUDIO, PAGE_PLAY, PAGE_ARTIST, PAGE_MUSIC_UI,
-    };
-    for (int i = 0; i < 5; i++)
-        build_row(g_set_scroll, 32 + i * 100, titles[i], subs[i], pages[i]);
+    lv_obj_t * account = ui_obj(g_set_scroll, 16, 84, 448, 72);
+    lv_obj_clear_flag(account, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(account, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(account, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(account, 16, 0);
 
-    lv_obj_t * about = lv_label_create(g_set_scroll);
-    lv_label_set_text(about, "关于");
-    set_font(about, g_font_12);
-    lv_obj_set_style_text_color(about, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(about, 30, 544);
+    lv_obj_t * avatar_box = ui_obj(account, 16, 4, 64, 64);
+    lv_obj_clear_flag(avatar_box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(avatar_box, 32, 0);
+    lv_obj_set_style_clip_corner(avatar_box, true, 0);
+    lv_obj_set_style_bg_opa(avatar_box, LV_OPA_TRANSP, 0);
+    char avatar_path[640];
+    shelf_path(avatar_path, sizeof(avatar_path), "/assets/avatar.png");
+    if (access(avatar_path, R_OK) != 0)
+        shelf_path(avatar_path, sizeof(avatar_path), "/apps/music/icon.png");
+    if (access(avatar_path, R_OK) == 0) {
+        char src[700];
+        snprintf(src, sizeof(src), "S:%s", avatar_path);
+        lv_obj_t * img = lv_image_create(avatar_box);
+        lv_image_set_src(img, src);
+        lv_obj_set_pos(img, 0, 0);
+        lv_obj_set_size(img, 64, 64);
+        lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
+        lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    }
 
-    lv_obj_t * card = ui_obj(g_set_scroll, 20, 570, 440, 100);
-    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(card, 6, 0);
-    lv_obj_set_style_radius(card, 20, 0);
-    lv_obj_t * ct = lv_label_create(card);
+    lv_obj_t * name = lv_label_create(account);
+    lv_label_set_text(name, "VangerXiao");
+    set_font(name, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(name, lv_color_hex(0x15171B), 0);
+    lv_obj_set_pos(name, 100, 12);
+    lv_obj_t * dot = ui_obj(account, 222, 18, 8, 8);
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(dot, 4, 0);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(0xE5484D), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+
+    lv_obj_t * asub = lv_label_create(account);
+    lv_label_set_text(asub, "荣耀账号、查找设备、会员中心等");
+    set_font(asub, g_font_14);
+    lv_obj_set_style_text_color(asub, lv_color_hex(0x8B9099), 0);
+    lv_obj_set_pos(asub, 100, 42);
+
+    lv_obj_t * achev = lv_label_create(account);
+    lv_label_set_text(achev, ">");
+    set_font(achev, g_font_30);
+    lv_obj_set_style_text_color(achev, lv_color_hex(0xB9BEC7), 0);
+    lv_obj_set_pos(achev, 414, 22);
+
+    static const setting_item_t items[5] = {
+        {0xE0A23C, "EQ", "音效", "", PAGE_EQ},
+        {0x3478F6, "音", "音频输出", "内置音频", PAGE_AUDIO},
+        {0x2FA37E, "播", "播放", "ReplayGain", PAGE_PLAY},
+        {0x2FA3B8, "歌", "歌手", "已选", PAGE_ARTIST},
+        {0x4A7BF7, "UI", "音乐界面", "苹果风格", PAGE_MUSIC_UI},
+    };
+    build_group(g_set_scroll, 170, items, 5);
+
+    lv_obj_t * about = ui_obj(g_set_scroll, 16, 484, 448, 100);
+    lv_obj_clear_flag(about, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(about, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(about, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(about, 16, 0);
+    lv_obj_t * ct = lv_label_create(about);
     lv_label_set_text(ct, "Shelf 原型");
     set_font(ct, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(ct, lv_color_white(), 0);
+    lv_obj_set_style_text_color(ct, lv_color_hex(0x15171B), 0);
     lv_obj_set_pos(ct, 24, 16);
-    lv_obj_t * cs = lv_label_create(card);
+    lv_obj_t * cs = lv_label_create(about);
     lv_label_set_text(cs, "系统音频 · 音乐服务 · 本地曲库");
     set_font(cs, g_font_12);
-    lv_obj_set_style_text_color(cs, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(cs, lv_color_hex(0x8B9099), 0);
     lv_obj_set_pos(cs, 24, 48);
-    lv_obj_t * ch = lv_label_create(card);
+    lv_obj_t * ch = lv_label_create(about);
     lv_label_set_text(ch, "更多设置项将在后续版本加入");
     set_font(ch, g_font_12);
-    lv_obj_set_style_text_color(ch, lv_color_hex(0x7F8A9D), 0);
-    lv_obj_set_pos(ch, 24, 70);
+    lv_obj_set_style_text_color(ch, lv_color_hex(0x9AA0AA), 0);
+    lv_obj_set_pos(ch, 24, 72);
 
-    ui_obj(g_set_scroll, 0, 670, 1, 130);
+    ui_obj(g_set_scroll, 0, 584, 1, 160);
     lv_obj_add_event_cb(g_set_scroll, set_scroll_cb, LV_EVENT_SCROLL, NULL);
     lv_obj_update_layout(g_set_scroll);
     set_collapse_update();
@@ -583,6 +678,7 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_set_scroll = NULL;
+    g_set_bg = NULL;
     g_set_title_big = NULL;
     g_set_title_small = NULL;
     g_set_subtitle = NULL;
@@ -623,6 +719,7 @@ static void app_settings_destroy(void)
     }
     for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_set_scroll = NULL;
+    g_set_bg = NULL;
     g_set_title_big = NULL;
     g_set_title_small = NULL;
     g_set_subtitle = NULL;

@@ -50,9 +50,11 @@ the hook/menu do.
   DAC); **设置 → 播放** selects the ReplayGain mode; **设置 → 歌手** configures
   multi-singer splitting; and **设置 → 音乐界面** selects the music home style
   (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
-  has the same collapsing Apple-style large title: a 40px "设置" title shrinks
-  and fades into a small title at the top as the settings list scrolls up.
-  They talk to the system audio/music services; see
+  follows the reference-style light layout: a 40px bold "设置" title, search
+  field, account card, and grouped white setting cards with colored icons;
+  scrolling up collapses the large title into an 18px title at the top. The
+  account card uses `assets/avatar.png` when present. They talk to the
+  system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
