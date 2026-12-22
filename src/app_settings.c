@@ -1,6 +1,7 @@
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
+#include "shelf_artist.h"
 #include "shelf_eq_ui.h"
 
 #include <stdbool.h>
@@ -14,6 +15,7 @@ enum {
     PAGE_EQ,
     PAGE_AUDIO,
     PAGE_PLAY,
+    PAGE_ARTIST,
 };
 
 static const char * const g_rgain_keys[] = {"off", "track", "album"};
@@ -35,6 +37,18 @@ static lv_obj_t * g_rgain_marks[3];
 static lv_obj_t * g_output_rows[2];
 static lv_obj_t * g_output_marks[2];
 static lv_obj_t * g_output_subs[2];
+static lv_obj_t * g_artist_rows[2];
+static lv_obj_t * g_artist_marks[2];
+static lv_obj_t * g_artist_pills[10];
+static const unsigned g_artist_pill_bits[10] = {
+    SHELF_ARTIST_SEP_SEMICOLON, SHELF_ARTIST_SEP_SLASH, SHELF_ARTIST_SEP_AMPERSAND,
+    SHELF_ARTIST_SEP_COMMA, SHELF_ARTIST_SEP_FEAT, SHELF_ARTIST_SEP_VS,
+    SHELF_ARTIST_SEP_X, SHELF_ARTIST_SEP_PLUS, SHELF_ARTIST_SEP_WITH,
+    SHELF_ARTIST_SEP_AND,
+};
+static const char * const g_artist_pill_labels[10] = {
+    ";", "/", "&", ",", "feat.", "vs.", "x", "+", "with", "and",
+};
 static uint32_t g_last_refresh;
 static int g_page = PAGE_ROOT;
 static int g_pending_page = -1;
@@ -43,6 +57,7 @@ static void build_root_page(void);
 static void build_eq_page(void);
 static void build_audio_page(void);
 static void build_play_page(void);
+static void build_artist_page(void);
 
 static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -80,12 +95,16 @@ static void switch_page_async(void * user_data)
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_artist_rows[i] = NULL;
+        g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
     else if (g_page == PAGE_AUDIO) build_audio_page();
     else if (g_page == PAGE_PLAY) build_play_page();
+    else if (g_page == PAGE_ARTIST) build_artist_page();
     else build_root_page();
 }
 
@@ -275,6 +294,7 @@ static void build_root_page(void)
     build_row(150, "音效", "全局均衡器 · 影响所有播放源", PAGE_EQ);
     build_row(252, "音频输出", "系统音量与输出路由", PAGE_AUDIO);
     build_row(354, "播放", "ReplayGain 音量平衡", PAGE_PLAY);
+    build_row(456, "歌手", "多歌手拆分 · 艺术家分组", PAGE_ARTIST);
 }
 
 static void build_eq_page(void)
@@ -438,7 +458,10 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_artist_rows[i] = NULL;
+        g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_last_refresh = lv_tick_get();
 
     g_root = lv_obj_create(parent);
@@ -467,8 +490,136 @@ static void app_settings_destroy(void)
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_artist_rows[i] = NULL;
+        g_artist_marks[i] = NULL;
     }
+    for (int i = 0; i < 10; i++) g_artist_pills[i] = NULL;
     g_app = NULL;
+}
+
+static void artist_refresh(void)
+{
+    bool on[2] = {
+        shelf_artist_split_artists(),
+        shelf_artist_split_album_artists(),
+    };
+    for (int i = 0; i < 2; i++) {
+        if (g_artist_rows[i])
+            lv_obj_set_style_bg_opa(g_artist_rows[i], on[i] ? 20 : 8, 0);
+        if (g_artist_marks[i]) {
+            lv_label_set_text(g_artist_marks[i], on[i] ? "已选" : "关闭");
+            lv_obj_set_style_text_color(g_artist_marks[i],
+                                        on[i] ? lv_color_hex(0x7FB8FF)
+                                              : lv_color_hex(0x7F8A9D), 0);
+        }
+    }
+    unsigned seps = shelf_artist_separators();
+    for (int i = 0; i < 10; i++) {
+        if (!g_artist_pills[i]) continue;
+        bool sel = (seps & g_artist_pill_bits[i]) != 0;
+        lv_obj_set_style_bg_opa(g_artist_pills[i], sel ? 80 : 10, 0);
+    }
+}
+
+static void artist_toggle_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx == 0)
+        shelf_artist_set_split_artists(!shelf_artist_split_artists());
+    else if (idx == 1)
+        shelf_artist_set_split_album_artists(!shelf_artist_split_album_artists());
+    artist_refresh();
+}
+
+static void artist_pill_cb(lv_event_t * e)
+{
+    unsigned bit = (unsigned) (uintptr_t) lv_event_get_user_data(e);
+    shelf_artist_set_separators(shelf_artist_separators() ^ bit);
+    artist_refresh();
+}
+
+static void build_artist_page(void)
+{
+    build_header("歌手", "多位歌手拆分与艺术家分组", true);
+
+    lv_obj_t * desc = lv_label_create(g_root);
+    lv_label_set_text(desc, "按分隔符拆分多位歌手标签（如 A & B、A feat. B）");
+    set_font(desc, g_font_12);
+    lv_obj_set_style_text_color(desc, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(desc, 30, 138);
+
+    static const char * const titles[2] = {"拆分歌手", "拆分专辑艺术家"};
+    static const char * const subs[2] = {
+        "歌手页按拆分后的姓名归类",
+        "艺术家页同样拆分专辑艺术家标签",
+    };
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t * row = ui_obj(g_root, 20, 174 + i * 76, 440, 68);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(row, 8, 0);
+        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_add_event_cb(row, artist_toggle_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_artist_rows[i] = row;
+
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, titles[i]);
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(title, lv_color_white(), 0);
+        lv_obj_set_pos(title, 22, 10);
+
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, subs[i]);
+        set_font(sub, g_font_12);
+        lv_obj_set_style_text_color(sub, lv_color_hex(0x9AA6B8), 0);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(sub, 22, 40);
+        lv_obj_set_size(sub, 320, 18);
+
+        lv_obj_t * mark = lv_label_create(row);
+        lv_label_set_text(mark, "关闭");
+        set_font(mark, g_font_12);
+        lv_obj_set_style_text_color(mark, lv_color_hex(0x7F8A9D), 0);
+        lv_obj_set_pos(mark, 384, 25);
+        g_artist_marks[i] = mark;
+    }
+
+    lv_obj_t * sep_title = lv_label_create(g_root);
+    lv_label_set_text(sep_title, "分隔符");
+    set_font(sep_title, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(sep_title, lv_color_white(), 0);
+    lv_obj_set_pos(sep_title, 30, 336);
+
+    for (int i = 0; i < 10; i++) {
+        int col = i % 5;
+        int row = i / 5;
+        lv_obj_t * pill = ui_obj(g_root, 20 + col * 86, 370 + row * 44, 80, 36);
+        lv_obj_add_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(pill, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(pill, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(pill, 10, 0);
+        lv_obj_set_style_radius(pill, 16, 0);
+        lv_obj_add_event_cb(pill, artist_pill_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (uintptr_t) g_artist_pill_bits[i]);
+        g_artist_pills[i] = pill;
+        lv_obj_t * lbl = lv_label_create(pill);
+        lv_label_set_text(lbl, g_artist_pill_labels[i]);
+        set_font(lbl, g_font_14);
+        lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
+        lv_obj_center(lbl);
+    }
+
+    lv_obj_t * hint = lv_label_create(g_root);
+    lv_label_set_text(hint, "全角符号自动识别；例外名单见卡根 artist_exceptions.txt（默认 AC/DC）");
+    set_font(hint, g_font_12);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(hint, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_pos(hint, 30, 470);
+    lv_obj_set_size(hint, 420, 60);
+
+    artist_refresh();
 }
 
 static void app_settings_tick(void)

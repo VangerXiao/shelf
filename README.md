@@ -19,6 +19,8 @@ TF card (.Firmware/shelf/)                device
   audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
   music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode + ReplayGain)
   output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
+  artist.cfg        ── same bind ────────→ /opt/shelf/artist.cfg  (artist splitting settings)
+  artist_exceptions.txt ── same bind ────→ /opt/shelf/artist_exceptions.txt (names never split)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
@@ -91,14 +93,25 @@ Opus uses libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
 (`NONE`/`twos`/`sowt`, 8/16/24/32-bit). The analyser also handles HE-AAC (SBR)
 duration correctly.
 
-The Music app has three library views (**歌曲 / 专辑 / 艺术家**): the album and
-artist tabs list grouped entries and tapping one drills down to that album's or
-artist's tracks (tap the active tab again to go back). The header shows the
-current track's cover: first a same-name image beside the file (e.g.
-`song.jpg`), then the folder cover (`cover.jpg`/`cover.jpeg`/`cover.png`,
-`folder.*`, `album.*` or `front.*`). The **歌词** button opens a synced
-lyrics panel driven by a sidecar file with the same basename (`.lrc`/`.LRC`,
-`[mm:ss.xx]` timestamps, optional `[offset:]`).
+The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**): the
+album, artist and singer tabs list grouped entries and tapping one drills down
+to its tracks (tap the active tab again to go back). Artist groups use the
+album-artist tag (falling back to the track artist); singer groups use the
+track's artist tag and can split multi-singer tags (`A & B`, `A feat. B`,
+`A、B`, full-width symbols, with `AC/DC`-style exceptions in
+`artist_exceptions.txt`) following Sonix's tokenizer rules. **设置 → 歌手**
+controls splitting and the enabled separators (`artist.cfg`).
+
+The header shows the current track's cover: the picture embedded in the file's
+tags first (ID3v2 APIC/PIC, FLAC PICTURE, Ogg/Opus
+`METADATA_BLOCK_PICTURE`/`COVERART`, MP4 `covr`, WAV/AIFF ID3 chunk), then a
+same-name image beside the file (e.g. `song.jpg`), then the folder cover
+(`cover.*`, `folder.*`, `album.*`, `front.*`). The **歌词** button opens a
+synced lyrics panel; lyrics come from `<name>.lrc`, `<title>.lrc`, then the
+file's tags (Vorbis comments, ID3 USLT/SYLT/TXXX, MP4 `©lyr`), then
+`<name>.txt`/`<title>.txt`. LRC timestamps, multiple stamps per line, `[offset:]`
+and enhanced-LRC `<mm:ss.xx>` word stamps are supported; UTF-8/UTF-16/Latin-1
+text is accepted.
 
 Playback features in `shelf-musicd`:
 
@@ -236,12 +249,14 @@ external USB DAC output (device discovery, selection, hotplug fallback,
 persistent `output.cfg`, mid-stream route switch) and the Settings 音频输出
 page are implemented and host-tested; real R1 USB DAC/hotplug behavior still
 needs a device pass. Phase 4 music UI work is partly implemented and
-host-tested: albums/artists browsing tabs, folder cover display (PNG/JPEG),
-synced LRC lyrics panel and AIFF/AIFC playback. Built-in app registry,
+host-tested: albums/artists/singers browsing tabs, Sonix-style multi-singer
+tokenizer with Settings 歌手 page, embedded cover extraction (ID3v2/FLAC/Ogg/
+MP4/WAV/AIFF) with same-name and folder fallbacks, embedded and sidecar LRC/TXT
+lyrics, and AIFF/AIFC playback. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over), queue
-add/remove UI, persisting icon order, search, CUE sheets, embedded cover art,
-PEQ/MSEB, and verification of the full card library on the R1. Video (P0):
+add/remove UI, persisting icon order, search, CUE sheets, PEQ/MSEB, and
+verification of the full card library on the R1. Video (P0):
 MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
 framebuffer output, rotation, audio sync and the Shelf UI are next.

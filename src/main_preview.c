@@ -105,8 +105,36 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "settings-artist") == 0 ||
+        strcmp(only, "settings-artist-toggle") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        lv_obj_t * label = find_label(lv_screen_active(), "歌手");
+        if (label)
+            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        advance(800);
+        if (strcmp(only, "settings-artist-toggle") == 0) {
+            lv_obj_t * row = find_label(lv_screen_active(), "拆分专辑艺术家");
+            if (row)
+                lv_obj_send_event(lv_obj_get_parent(row), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(300);
+            lv_obj_t * xpill = find_label(lv_screen_active(), "x");
+            if (xpill)
+                lv_obj_send_event(lv_obj_get_parent(xpill), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(300);
+            save(dir, "settings_artist_toggled.raw");
+        } else {
+            save(dir, "settings_artist.raw");
+        }
+        return 0;
+    }
+
     if (strcmp(only, "music-albums") == 0 || strcmp(only, "music-lyrics") == 0 ||
-        strcmp(only, "music-album-detail") == 0) {
+        strcmp(only, "music-album-detail") == 0 ||
+        strcmp(only, "music-singers") == 0 ||
+        strcmp(only, "music-singer-detail") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("music");
@@ -127,6 +155,22 @@ int main(int argc, char ** argv)
                 lv_obj_send_event(lv_obj_get_parent(album), LV_EVENT_SHORT_CLICKED, NULL);
             advance(500);
             save(dir, "music_album_detail.raw");
+        } else if (strcmp(only, "music-singers") == 0 ||
+                   strcmp(only, "music-singer-detail") == 0) {
+            lv_obj_t * tab = find_label(lv_screen_active(), "歌手");
+            if (tab)
+                lv_obj_send_event(lv_obj_get_parent(tab), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(400);
+            if (strcmp(only, "music-singer-detail") == 0) {
+                lv_obj_t * singer = find_label(lv_screen_active(), "Beta");
+                if (singer)
+                    lv_obj_send_event(lv_obj_get_parent(singer), LV_EVENT_SHORT_CLICKED, NULL);
+                advance(500);
+                save(dir, "music_singer_detail.raw");
+            } else {
+                advance(500);
+                save(dir, "music_singers.raw");
+            }
         } else {
             lv_obj_t * label = find_label(lv_screen_active(), "歌词");
             if (label)
