@@ -105,6 +105,38 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "music-albums") == 0 || strcmp(only, "music-lyrics") == 0 ||
+        strcmp(only, "music-album-detail") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        if (strcmp(only, "music-albums") == 0) {
+            lv_obj_t * label = find_label(lv_screen_active(), "专辑");
+            if (label)
+                lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(500);
+            save(dir, "music_albums.raw");
+        } else if (strcmp(only, "music-album-detail") == 0) {
+            lv_obj_t * tab = find_label(lv_screen_active(), "专辑");
+            if (tab)
+                lv_obj_send_event(lv_obj_get_parent(tab), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(400);
+            lv_obj_t * album = find_label(lv_screen_active(), "First Album");
+            if (album)
+                lv_obj_send_event(lv_obj_get_parent(album), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(500);
+            save(dir, "music_album_detail.raw");
+        } else {
+            lv_obj_t * label = find_label(lv_screen_active(), "歌词");
+            if (label)
+                lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+            advance(500);
+            save(dir, "music_lyrics.raw");
+        }
+        return 0;
+    }
+
     if (strncmp(only, "open:", 5) == 0) {
         char name[96];
         shelf_preview_show_page(0);

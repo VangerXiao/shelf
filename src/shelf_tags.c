@@ -7,6 +7,7 @@
  * not acceptable.  Tags are decoded to UTF-8 and normalised to a single line.
  */
 #include "shelf_tags.h"
+#include "shelf_aiff.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1083,6 +1084,17 @@ void shelf_tags_read(const char * path, shelf_tags_t * tags)
         FILE * f = fopen(path, "rb");
         if (!f) return;
         wav_parse(f, tags);
+        fclose(f);
+    } else if (strcasecmp(dot, ".aif") == 0 || strcasecmp(dot, ".aiff") == 0) {
+        FILE * f = fopen(path, "rb");
+        if (!f) return;
+        shelf_aiff_info_t info;
+        if (shelf_aiff_read_info(f, &info)) {
+            tags->channels = (uint32_t) info.channels;
+            tags->sample_rate = info.sample_rate;
+            if (info.sample_rate)
+                tags->duration_ms = info.frames * 1000ull / info.sample_rate;
+        }
         fclose(f);
     }
 }

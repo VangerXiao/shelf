@@ -99,19 +99,17 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
         if (nl) *nl = '\0';
         if (line[0] == '\0') continue;
 
-        char * field[7];
+        char * field[9];
+        int nf = 0;
         char * p = line;
-        bool bad = false;
-        for (int i = 0; i < 7; i++) {
-            field[i] = p;
-            if (i < 6) {
-                char * tab = strchr(p, '\t');
-                if (!tab) { bad = true; break; }
-                *tab = '\0';
-                p = tab + 1;
-            }
+        while (nf < 9) {
+            field[nf++] = p;
+            char * tab = strchr(p, '\t');
+            if (!tab) break;
+            *tab = '\0';
+            p = tab + 1;
         }
-        if (bad) continue;
+        if (nf < 7) continue;
 
         if (n == cap) {
             int ncap = cap ? cap * 2 : 64;
@@ -131,6 +129,8 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
         t->duration_ms = strtoull(field[4], NULL, 10);
         snprintf(t->format, sizeof(t->format), "%s", field[5]);
         t->track = atoi(field[6]);
+        if (nf > 7) snprintf(t->album_artist, sizeof(t->album_artist), "%s", field[7]);
+        if (nf > 8) t->disc = atoi(field[8]);
         n++;
     }
     fclose(f);

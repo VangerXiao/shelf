@@ -12,6 +12,7 @@
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
 #include "shelf_library.h"
+#include "shelf_aiff.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -83,11 +84,14 @@ typedef struct {
 } daemon_t;
 
 typedef struct {
-    int type; /* 1 wav, 2 flac, 3 mp3, 4 aac, 5 m4a, 6 opus, 7 vorbis */
+    int type; /* 1 wav, 2 flac, 3 mp3, 4 aac, 5 m4a, 6 opus, 7 vorbis, 8 aiff */
     drwav wav;
     drflac * flac;
     drmp3 mp3;
     vorbis_decoder_wrap_t * vorbis;
+    FILE * aiff_fp;
+    shelf_aiff_info_t aiff;
+    uint8_t * aiff_buf;
 #ifdef SHELF_TARGET_AUDIO_DECODERS
     aac_decoder_t * aac;
     opus_decoder_wrap_t * opus;
@@ -168,17 +172,21 @@ static void write_list(daemon_t * d)
     for (int i = 0; i < total; i++) {
         const shelf_track_t * t = &tracks[i];
         char path[SHELF_PATH_LEN], title[256], artist[192], album[192];
+        char album_artist[192];
         snprintf(path, sizeof(path), "%s", t->path);
         snprintf(title, sizeof(title), "%s", t->tags.title);
         snprintf(artist, sizeof(artist), "%s", t->tags.artist);
         snprintf(album, sizeof(album), "%s", t->tags.album);
+        snprintf(album_artist, sizeof(album_artist), "%s", t->tags.album_artist);
         single_line(path);
         single_line(title);
         single_line(artist);
         single_line(album);
-        fprintf(f, "%s\t%s\t%s\t%s\t%llu\t%s\t%d\n",
+        single_line(album_artist);
+        fprintf(f, "%s\t%s\t%s\t%s\t%llu\t%s\t%d\t%s\t%d\n",
                 path, title, artist, album,
-                (unsigned long long) t->tags.duration_ms, t->format, t->tags.track);
+                (unsigned long long) t->tags.duration_ms, t->format, t->tags.track,
+                album_artist, t->tags.disc);
     }
     fclose(f);
     rename(SHELFD_LIST ".tmp", SHELFD_LIST);
@@ -348,6 +356,47 @@ static int manual_step(daemon_t * d, int delta)
 
 /* -------------------------------------------------------------- decoders */
 
+static uint32_t aiff_read_pcm(decoder_t * dec, uint32_t frames)
+{
+    const shelf_aiff_info_t * ai = &dec->aiff;
+    if (!dec->aiff_fp || !dec->aiff_buf) return 0;
+    size_t bytes = (size_t) (ai->bits / 8);
+    size_t frame_bytes = bytes * (size_t) ai->channels;
+    if (frame_bytes == 0) return 0;
+    size_t got = fread(dec->aiff_buf, 1, (size_t) frames * frame_bytes, dec->aiff_fp);
+    uint32_t nframes = (uint32_t) (got / frame_bytes);
+    size_t samples = (size_t) nframes * (size_t) ai->channels;
+    const uint8_t * p = dec->aiff_buf;
+    for (size_t i = 0; i < samples; i++) {
+        int32_t v;
+        if (bytes == 1) {
+            v = (int32_t) ((int8_t) p[i]) << 8;
+        } else if (bytes == 2) {
+            uint16_t u = ai->little_endian
+                ? (uint16_t) ((uint16_t) p[i * 2] | ((uint16_t) p[i * 2 + 1] << 8))
+                : (uint16_t) (((uint16_t) p[i * 2] << 8) | p[i * 2 + 1]);
+            dec->tmp[i] = (int16_t) u;
+            continue;
+        } else if (bytes == 3) {
+            const uint8_t * q = p + i * 3;
+            uint32_t u = ai->little_endian
+                ? ((uint32_t) q[0] | ((uint32_t) q[1] << 8) | ((uint32_t) q[2] << 16))
+                : (((uint32_t) q[0] << 16) | ((uint32_t) q[1] << 8) | q[2]);
+            v = (int32_t) (u << 8) >> 16;
+        } else {
+            const uint8_t * q = p + i * 4;
+            uint32_t u = ai->little_endian
+                ? ((uint32_t) q[0] | ((uint32_t) q[1] << 8) |
+                   ((uint32_t) q[2] << 16) | ((uint32_t) q[3] << 24))
+                : (((uint32_t) q[0] << 24) | ((uint32_t) q[1] << 16) |
+                   ((uint32_t) q[2] << 8) | q[3]);
+            v = (int32_t) u >> 16;
+        }
+        dec->tmp[i] = (int16_t) v;
+    }
+    return nframes;
+}
+
 static void decoder_close(decoder_t * dec)
 {
     if (!dec) return;
@@ -355,6 +404,10 @@ static void decoder_close(decoder_t * dec)
     else if (dec->type == 2 && dec->flac) drflac_close(dec->flac);
     else if (dec->type == 3) drmp3_uninit(&dec->mp3);
     else if (dec->type == 7 && dec->vorbis) vorbis_close(dec->vorbis);
+    else if (dec->type == 8) {
+        if (dec->aiff_fp) fclose(dec->aiff_fp);
+        free(dec->aiff_buf);
+    }
 #ifdef SHELF_TARGET_AUDIO_DECODERS
     else if ((dec->type == 4 || dec->type == 5) && dec->aac) aac_close(dec->aac);
     else if (dec->type == 6 && dec->opus) opus_close(dec->opus);
@@ -380,6 +433,27 @@ static bool decoder_open(decoder_t * dec, const char * path)
         drwav_uint64 frames = 0;
         if (drwav_get_length_in_pcm_frames(&dec->wav, &frames) == DRWAV_SUCCESS)
             dec->total_frames = frames;
+    } else if (strcasecmp(dot, ".aif") == 0 || strcasecmp(dot, ".aiff") == 0) {
+        dec->aiff_fp = fopen(path, "rb");
+        if (!dec->aiff_fp || !shelf_aiff_read_info(dec->aiff_fp, &dec->aiff)) {
+            shelf_log("decode: cannot open AIFF %s", path);
+            if (dec->aiff_fp) fclose(dec->aiff_fp);
+            dec->aiff_fp = NULL;
+            return false;
+        }
+        dec->type = 8;
+        dec->channels = (uint32_t) dec->aiff.channels;
+        dec->rate = dec->aiff.sample_rate;
+        dec->total_frames = dec->aiff.frames;
+        size_t frame_bytes = (size_t) dec->aiff.channels *
+                             (size_t) (dec->aiff.bits / 8);
+        dec->aiff_buf = (uint8_t *) malloc((size_t) PERIOD_SIZE * frame_bytes);
+        if (!dec->aiff_buf) {
+            shelf_log("decode: out of memory for AIFF %s", path);
+            fclose(dec->aiff_fp);
+            dec->aiff_fp = NULL;
+            return false;
+        }
     } else if (strcasecmp(dot, ".flac") == 0) {
         dec->flac = drflac_open_file(path, NULL);
         if (!dec->flac) {
@@ -475,6 +549,8 @@ static uint32_t decoder_read_stereo(decoder_t * dec, int16_t * out, uint32_t fra
     else if (dec->type == 7) {
         decoder_read_result_t r = vorbis_read_pcm_frames_s16(dec->vorbis, frames, dec->tmp);
         got = r.frames;
+    } else if (dec->type == 8) {
+        got = aiff_read_pcm(dec, frames);
     }
 #ifdef SHELF_TARGET_AUDIO_DECODERS
     else if (dec->type == 4 || dec->type == 5) {
@@ -514,6 +590,13 @@ static bool decoder_seek(decoder_t * dec, uint64_t frame)
         return drmp3_seek_to_pcm_frame(&dec->mp3, frame) == DRMP3_TRUE;
     if (dec->type == 7)
         return vorbis_seek_to_pcm_frame(dec->vorbis, frame);
+    if (dec->type == 8) {
+        if (!dec->aiff_fp) return false;
+        size_t frame_bytes = (size_t) dec->aiff.channels *
+                             (size_t) (dec->aiff.bits / 8);
+        uint64_t off = dec->aiff.data_offset + frame * frame_bytes;
+        return fseeko(dec->aiff_fp, (off_t) off, SEEK_SET) == 0;
+    }
 #ifdef SHELF_TARGET_AUDIO_DECODERS
     if (dec->type == 4 || dec->type == 5)
         return aac_seek_to_pcm_frame(dec->aac, frame);

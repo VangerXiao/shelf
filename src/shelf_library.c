@@ -43,6 +43,10 @@ static bool audio_format(const char * name, char out[8])
     if (strcasecmp(dot, ".flac") == 0) { memcpy(out, "flac", 5); return true; }
     if (strcasecmp(dot, ".mp3") == 0) { memcpy(out, "mp3", 4); return true; }
     if (strcasecmp(dot, ".wav") == 0) { memcpy(out, "wav", 4); return true; }
+    if (strcasecmp(dot, ".aif") == 0 || strcasecmp(dot, ".aiff") == 0) {
+        memcpy(out, "aiff", 5);
+        return true;
+    }
     if (strcasecmp(dot, ".aac") == 0) { memcpy(out, "aac", 4); return true; }
     if (strcasecmp(dot, ".m4a") == 0) { memcpy(out, "m4a", 4); return true; }
     if (strcasecmp(dot, ".opus") == 0) { memcpy(out, "opus", 5); return true; }

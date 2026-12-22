@@ -78,15 +78,26 @@ spool or use the same API. The detailed app/external-runtime design is in
 - `/opt/shelf/music` (files shipped with Shelf)
 
 The scanner reads tags itself (ID3v2/ID3v1, FLAC Vorbis comments, MP4 `ilst`,
-Ogg Opus/Vorbis comments, WAV headers) and caches by path + size + mtime. The
-Music app loads the whole library and uses a small recycled row pool instead of
-creating one widget per song; the list is sorted by album artist, album, disc,
-track, title and path, and rows show title, artist and duration.
+Ogg Opus/Vorbis comments, WAV headers, AIFF/AIFC `COMM` headers) and caches by
+path + size + mtime. The Music app loads the whole library and uses a small
+recycled row pool instead of creating one widget per song; the list is sorted
+by album artist, album, disc, track, title and path, and rows show title,
+artist and duration.
 
 Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
-`.m4a` (MP4/AAC), `.opus` (Ogg Opus). WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses
-stb_vorbis, AAC/HE-AAC uses FAAD2 and Opus uses libopusfile/libopus. The
-analyser also handles HE-AAC (SBR) duration correctly.
+`.m4a` (MP4/AAC), `.opus` (Ogg Opus), `.aif`/`.aiff` (AIFF/AIFC PCM).
+WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses stb_vorbis, AAC/HE-AAC uses FAAD2,
+Opus uses libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
+(`NONE`/`twos`/`sowt`, 8/16/24/32-bit). The analyser also handles HE-AAC (SBR)
+duration correctly.
+
+The Music app has three library views (**歌曲 / 专辑 / 艺术家**): the album and
+artist tabs list grouped entries and tapping one drills down to that album's or
+artist's tracks (tap the active tab again to go back). The header shows the
+current track's folder cover (`cover.jpg`/`cover.jpeg`/`cover.png`,
+`folder.*`, `album.*` or `front.*`), and the **歌词** button opens a synced
+lyrics panel driven by a sidecar file with the same basename (`.lrc`/`.LRC`,
+`[mm:ss.xx]` timestamps, optional `[offset:]`).
 
 Playback features in `shelf-musicd`:
 
@@ -122,7 +133,7 @@ Two background processes are started by the boot stub:
   to internal. The R1 has no speaker: wired headphones (or a Bluetooth output)
   are required to hear anything.
 - `shelf-musicd` — the music service. It scans/tags the library, manages the
-  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus into PCM frames, which it
+  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus/AIFF into PCM frames, which it
   streams to `shelf-audiod`. It never opens ALSA itself.
 
 Files on tmpfs:
@@ -143,7 +154,8 @@ Files on tmpfs:
   commands (`play [n]`, `toggle`, `pause`, `resume`, `stop`, `next`, `prev`,
   `seek <ms>`, `set_mode sequential|repeat_all|repeat_one|shuffle`,
   `rgain off|track|album`, `quit`), playback/scan state (including `mode=` and
-  `rgain=`) and the metadata track list.
+  `rgain=`) and the metadata track list (path, title, artist, album, duration,
+  format, track, album artist, disc).
 
 ## Equalizer
 
@@ -222,11 +234,13 @@ controls, Settings 播放 page) is implemented and host/QEMU tested. Phase 3
 external USB DAC output (device discovery, selection, hotplug fallback,
 persistent `output.cfg`, mid-stream route switch) and the Settings 音频输出
 page are implemented and host-tested; real R1 USB DAC/hotplug behavior still
-needs a device pass. Built-in app registry,
+needs a device pass. Phase 4 music UI work is partly implemented and
+host-tested: albums/artists browsing tabs, folder cover display (PNG/JPEG),
+synced LRC lyrics panel and AIFF/AIFC playback. Built-in app registry,
 the calculator/notes MVP and the notification spool/centre are implemented and
 host-tested; the external process runtime is the next platform step. Still
 next: external app runtime (fork/exec, framebuffer and input hand-over), queue
-add/remove UI, persisting icon order, album art/lyrics, search, and
-verification of the full card library on the R1. Video (P0):
+add/remove UI, persisting icon order, search, CUE sheets, embedded cover art,
+PEQ/MSEB, and verification of the full card library on the R1. Video (P0):
 MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
 framebuffer output, rotation, audio sync and the Shelf UI are next.

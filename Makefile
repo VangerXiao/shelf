@@ -96,7 +96,7 @@ TARGET_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_tinyalsa.c
 TARGET_TEST_AUDIOD_SRCS := $(AUDIOD_SRCS) src/shelf_aout_null.c
 
 MUSICD_SRCS := src/shelf_log.c src/shelf_audio.c src/shelf_audioc.c src/shelf_tags.c \
-	src/shelf_library.c src/shelf_music.c src/vorbis_decoder.c
+	src/shelf_aiff.c src/shelf_library.c src/shelf_music.c src/vorbis_decoder.c
 TARGET_DECODER_SRCS := src/aac_decoder.c src/opus_decoder.c src/opusfile_alloc.c src/mp4_demux.c
 HOST_MUSICD_SRCS := $(MUSICD_SRCS)
 TARGET_MUSICD_SRCS := $(MUSICD_SRCS) $(TARGET_DECODER_SRCS)

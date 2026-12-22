@@ -39,9 +39,11 @@ typedef struct {
     char title[SHELF_TITLE_LEN];
     char artist[SHELF_ARTIST_LEN];
     char album[SHELF_ALBUM_LEN];
+    char album_artist[SHELF_ALBUM_ARTIST_LEN];
     uint64_t duration_ms;
     char format[8];
     int track;
+    int disc;
 } shelf_audio_track_t;
 
 /* Send one command line to shelf-musicd. Returns 0 when accepted. */

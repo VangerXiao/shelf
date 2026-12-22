@@ -191,7 +191,7 @@
  * memory-backed filesystem, hence LV_USE_FS_MEMFS alongside it (confirmed
  * by reading lv_tjpgd.c's decoder_open: it wraps the buffer with
  * lv_fs_make_path_from_buffer() and opens that as if it were a real file). */
-#define LV_USE_TJPGD 0
+#define LV_USE_TJPGD 1
 #define LV_USE_FS_MEMFS 0
 #define LV_FS_MEMFS_LETTER 'M'
 
