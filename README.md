@@ -50,7 +50,7 @@ The scanner reads tags itself (ID3v2/ID3v1, FLAC Vorbis comments, MP4 `ilst`,
 Ogg Opus/Vorbis comments, WAV headers) and caches by path + size + mtime. The
 Music app loads the whole library and uses a small recycled row pool instead of
 creating one widget per song; the list is sorted by album artist, album, disc,
-track, title and path.
+track, title and path, and rows show title, artist and duration.
 
 Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
 `.m4a` (MP4/AAC), `.opus` (Ogg Opus). WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses

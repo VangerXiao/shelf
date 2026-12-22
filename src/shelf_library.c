@@ -19,7 +19,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define LIBRARY_DB_VERSION 1
+#define LIBRARY_DB_VERSION 2
 #define LIBRARY_MAX_DEPTH 8
 #define LIBRARY_MAX_TRACKS 12000
 #define LIBRARY_DB_FIELDS 15

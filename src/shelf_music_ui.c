@@ -24,6 +24,7 @@ typedef struct {
     lv_obj_t * number;
     lv_obj_t * title;
     lv_obj_t * artist;
+    lv_obj_t * time;
 } row_slot_t;
 
 static lv_obj_t * g_list;
@@ -172,6 +173,10 @@ static void update_visible_rows(bool force)
             const char * sub = g_tracks[index].artist[0] ? g_tracks[index].artist
                                                           : g_tracks[index].album;
             lv_label_set_text(slot->artist, sub);
+            char duration[32] = "";
+            if (g_tracks[index].duration_ms > 0)
+                shelf_audio_format_time(g_tracks[index].duration_ms, duration, sizeof(duration));
+            lv_label_set_text(slot->time, duration);
         }
         lv_obj_set_style_bg_opa(slot->row, index == g_highlight ? 20 : 0, 0);
     }
@@ -283,14 +288,21 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_set_style_text_color(slot->title, lv_color_white(), 0);
         lv_label_set_long_mode(slot->title, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(slot->title, 46, 7);
-        lv_obj_set_size(slot->title, LIST_W - 46 - 12, 26);
+        lv_obj_set_size(slot->title, LIST_W - 46 - 58, 26);
 
         slot->artist = lv_label_create(slot->row);
         set_font(slot->artist, g_font_12);
         lv_obj_set_style_text_color(slot->artist, lv_color_hex(0xB9C2D2), 0);
         lv_label_set_long_mode(slot->artist, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(slot->artist, 46, 34);
-        lv_obj_set_size(slot->artist, LIST_W - 46 - 12, 18);
+        lv_obj_set_size(slot->artist, LIST_W - 46 - 58, 18);
+
+        slot->time = lv_label_create(slot->row);
+        set_font(slot->time, g_font_12);
+        lv_obj_set_style_text_color(slot->time, lv_color_hex(0x9AA6B8), 0);
+        lv_obj_set_style_text_align(slot->time, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(slot->time, LIST_W - 52, 34);
+        lv_obj_set_size(slot->time, 40, 18);
 
         g_row_track[i] = -1;
         lv_obj_add_flag(slot->row, LV_OBJ_FLAG_HIDDEN);

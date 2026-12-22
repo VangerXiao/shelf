@@ -350,6 +350,162 @@ static bool id3_parse_v1(FILE * f, shelf_tags_t * out)
     return true;
 }
 
+/* --------------------------------------------------------- MP3 duration */
+
+typedef struct {
+    int bitrate_kbps;
+    int rate;
+    int channels;
+    int samples;
+    int side_info;
+    size_t frame_len;
+} mp3_frame_t;
+
+static bool mp3_frame_info(const uint8_t * p, size_t avail, mp3_frame_t * out)
+{
+    if (!p || !out || avail < 4) return false;
+    if (p[0] != 0xff || (p[1] & 0xe0) != 0xe0) return false;
+    int version_bits = (p[1] >> 3) & 3;
+    int layer_bits = (p[1] >> 1) & 3;
+    if (version_bits == 1 || layer_bits != 1) return false; /* MPEG1/2/2.5 Layer III */
+    int bitrate_index = (p[2] >> 4) & 0x0f;
+    int rate_index = (p[2] >> 2) & 3;
+    if (bitrate_index == 0 || bitrate_index == 15 || rate_index == 3) return false;
+
+    static const int br_mpeg1[16] = {
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+    };
+    static const int br_mpeg2[16] = {
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
+    };
+    static const int sr_mpeg1[3] = { 44100, 48000, 32000 };
+    static const int sr_mpeg2[3] = { 22050, 24000, 16000 };
+    static const int sr_mpeg25[3] = { 11025, 12000, 8000 };
+
+    int rate;
+    if (version_bits == 3) rate = sr_mpeg1[rate_index];
+    else if (version_bits == 2) rate = sr_mpeg2[rate_index];
+    else rate = sr_mpeg25[rate_index];
+    int bitrate = version_bits == 3 ? br_mpeg1[bitrate_index] : br_mpeg2[bitrate_index];
+    if (rate <= 0 || bitrate <= 0) return false;
+    int channels = ((p[3] >> 6) == 3) ? 1 : 2;
+    int padding = (p[2] >> 1) & 1;
+    size_t frame_len;
+    int samples;
+    int side_info;
+    if (version_bits == 3) {
+        frame_len = (size_t) (144 * bitrate * 1000 / rate + padding);
+        samples = 1152;
+        side_info = channels == 1 ? 17 : 32;
+    } else {
+        frame_len = (size_t) (72 * bitrate * 1000 / rate + padding);
+        samples = 576;
+        side_info = channels == 1 ? 9 : 17;
+    }
+    if (frame_len < 4 || frame_len > 4096) return false;
+    out->bitrate_kbps = bitrate;
+    out->rate = rate;
+    out->channels = channels;
+    out->samples = samples;
+    out->side_info = side_info;
+    out->frame_len = frame_len;
+    return true;
+}
+
+static uint64_t id3v2_skip_size(FILE * f)
+{
+    if (fseeko(f, 0, SEEK_SET) != 0) return 0;
+    uint8_t h[10];
+    if (fread(h, 1, sizeof(h), f) != sizeof(h)) return 0;
+    if (memcmp(h, "ID3", 3) != 0) return 0;
+    unsigned version = h[3];
+    if (version < 2 || version > 4) return 0;
+    uint32_t size = synchsafe32(h + 6);
+    bool footer = version == 4 && (h[5] & 0x10) != 0;
+    return 10ull + size + (footer ? 10ull : 0ull);
+}
+
+static void mp3_parse_duration(FILE * f, shelf_tags_t * out)
+{
+    if (!f || !out) return;
+    if (fseeko(f, 0, SEEK_END) != 0) return;
+    off_t end_off = ftello(f);
+    if (end_off <= 0) return;
+    uint64_t file_end = (uint64_t) end_off;
+    uint64_t audio_start = id3v2_skip_size(f);
+    if (audio_start >= file_end) return;
+
+    bool has_v1 = false;
+    if (file_end >= 128) {
+        if (fseeko(f, -(off_t) 128, SEEK_END) == 0) {
+            uint8_t tag[3];
+            if (fread(tag, 1, 3, f) == 3 && memcmp(tag, "TAG", 3) == 0)
+                has_v1 = true;
+        }
+    }
+
+    uint64_t remain = file_end - audio_start;
+    size_t want = remain > 65536 ? 65536 : (size_t) remain;
+    uint8_t * buf = (uint8_t *) malloc(want);
+    if (!buf) return;
+    if (fseeko(f, (off_t) audio_start, SEEK_SET) != 0 ||
+        fread(buf, 1, want, f) != want) {
+        free(buf);
+        return;
+    }
+
+    size_t found = 0;
+    bool have_frame = false;
+    mp3_frame_t frame;
+    memset(&frame, 0, sizeof(frame));
+    for (size_t i = 0; i + 4 <= want; i++) {
+        if (!mp3_frame_info(buf + i, want - i, &frame)) continue;
+        if (i + frame.frame_len + 4 <= want) {
+            mp3_frame_t next;
+            if (!mp3_frame_info(buf + i + frame.frame_len,
+                                want - i - frame.frame_len, &next))
+                continue;
+        }
+        found = i;
+        have_frame = true;
+        break;
+    }
+    if (!have_frame) {
+        free(buf);
+        return;
+    }
+
+    out->sample_rate = (uint32_t) frame.rate;
+    out->channels = (uint32_t) frame.channels;
+
+    uint64_t duration_ms = 0;
+    bool have_duration = false;
+    size_t xing = found + 4 + (size_t) frame.side_info;
+    if (xing + 12 <= want &&
+        (memcmp(buf + xing, "Xing", 4) == 0 || memcmp(buf + xing, "Info", 4) == 0)) {
+        uint32_t flags = be32(buf + xing + 4);
+        if ((flags & 1u) != 0) {
+            uint32_t frames = be32(buf + xing + 8);
+            if (frames > 0 && frames < 100000000u) {
+                duration_ms = (uint64_t) frames * (uint64_t) frame.samples * 1000ull /
+                              (uint64_t) frame.rate;
+                have_duration = true;
+            }
+        }
+    }
+    if (!have_duration) {
+        uint64_t audio_bytes = file_end - audio_start;
+        if (found < audio_bytes) audio_bytes -= found;
+        else audio_bytes = 0;
+        if (has_v1 && audio_bytes >= 128) audio_bytes -= 128;
+        else if (has_v1) audio_bytes = 0;
+        if (audio_bytes > 0)
+            duration_ms = audio_bytes * 8ull / (uint64_t) frame.bitrate_kbps;
+    }
+    out->duration_ms = duration_ms;
+    free(buf);
+}
+
 /* ------------------------------------------------------------- FLAC tags */
 
 static void parse_vorbis_comments(const uint8_t * data, size_t len, size_t off,
@@ -807,7 +963,14 @@ void shelf_tags_read(const char * path, shelf_tags_t * tags)
         if (!f) return;
         flac_parse(f, tags);
         fclose(f);
-    } else if (strcasecmp(dot, ".mp3") == 0 || strcasecmp(dot, ".aac") == 0) {
+    } else if (strcasecmp(dot, ".mp3") == 0) {
+        FILE * f = fopen(path, "rb");
+        if (!f) return;
+        id3_parse_v2(f, tags);
+        id3_parse_v1(f, tags);
+        mp3_parse_duration(f, tags);
+        fclose(f);
+    } else if (strcasecmp(dot, ".aac") == 0) {
         FILE * f = fopen(path, "rb");
         if (!f) return;
         id3_parse_v2(f, tags);
