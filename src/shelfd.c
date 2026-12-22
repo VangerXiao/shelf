@@ -9,6 +9,7 @@
 #include "shelf.h"
 #include "shelf_audio.h"
 #include "shelf_aout.h"
+#include "shelf_library.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -36,16 +37,16 @@
 #define DR_MP3_IMPLEMENTATION
 #include "dr_mp3.h"
 
+#include "vorbis_decoder.h"
+#ifdef SHELF_TARGET_AUDIO_DECODERS
+#include "aac_decoder.h"
+#include "opus_decoder.h"
+#endif
+
 #define PERIOD_SIZE 1024
-#define MAX_SCAN_TRACKS 4000
 #define SW_GAIN_PERCENT 50
 #define DEFAULT_VOLUME 60
 #define HW_VOLUME_MAX_RAW 230
-
-typedef struct {
-    char path[PATH_MAX];
-    char title[256];
-} track_t;
 
 typedef struct {
     pthread_mutex_t lock;
@@ -57,19 +58,24 @@ typedef struct {
     int quit;
     int volume;
     int use_sw_gain;
+    int scanning;
     uint64_t position_ms;
     uint64_t duration_ms;
     char title[256];
     char error[256];
-    track_t * tracks;
-    int capacity;
+    shelf_track_t * tracks;
 } daemon_t;
 
 typedef struct {
-    int type; /* 1 wav, 2 flac, 3 mp3 */
+    int type; /* 1 wav, 2 flac, 3 mp3, 4 aac, 5 m4a, 6 opus, 7 vorbis */
     drwav wav;
     drflac * flac;
     drmp3 mp3;
+    vorbis_decoder_wrap_t * vorbis;
+#ifdef SHELF_TARGET_AUDIO_DECODERS
+    aac_decoder_t * aac;
+    opus_decoder_wrap_t * opus;
+#endif
     uint32_t channels;
     uint32_t rate;
     uint64_t total_frames;
@@ -109,85 +115,10 @@ static int volume_percent_to_raw(int percent)
 
 /* -------------------------------------------------------------- playlist */
 
-static bool is_audio_name(const char * name)
-{
-    const char * dot = strrchr(name, '.');
-    if (!dot) return false;
-    return strcasecmp(dot, ".wav") == 0 || strcasecmp(dot, ".flac") == 0 ||
-           strcasecmp(dot, ".mp3") == 0;
-}
-
-static void track_list_add(track_t ** array, int * count, int * cap, const char * path)
-{
-    if (*count >= MAX_SCAN_TRACKS) return;
-    if (*count == *cap) {
-        int ncap = *cap ? *cap * 2 : 32;
-        track_t * grown = (track_t *) realloc(*array, (size_t) ncap * sizeof(**array));
-        if (!grown) return;
-        *array = grown;
-        *cap = ncap;
-    }
-    track_t * t = &(*array)[(*count)++];
-    snprintf(t->path, sizeof(t->path), "%s", path);
-    shelf_audio_track_title(path, t->title, sizeof(t->title));
-}
-
-static void scan_directory(const char * dir, int depth, track_t ** array, int * count, int * cap)
-{
-    if (depth > 8) return;
-    DIR * d = opendir(dir);
-    if (!d) return;
-    struct dirent * ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-        char full[PATH_MAX];
-        if (snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name) >= (int) sizeof(full)) continue;
-        struct stat st;
-        if (lstat(full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
-            scan_directory(full, depth + 1, array, count, cap);
-        } else if (S_ISREG(st.st_mode) && is_audio_name(ent->d_name)) {
-            track_list_add(array, count, cap, full);
-        }
-    }
-    closedir(d);
-}
-
-static int track_cmp(const void * a, const void * b)
-{
-    const track_t * x = (const track_t *) a;
-    const track_t * y = (const track_t *) b;
-    return strcmp(x->path, y->path);
-}
-
-static void scan_music(daemon_t * d)
-{
-    char root[PATH_MAX];
-    shelf_path(root, sizeof(root), "/music");
-    track_t * tracks = NULL;
-    int count = 0;
-    int cap = 0;
-    scan_directory(root, 0, &tracks, &count, &cap);
-    if (count > 0) qsort(tracks, (size_t) count, sizeof(tracks[0]), track_cmp);
-
-    pthread_mutex_lock(&d->lock);
-    d->tracks = tracks;
-    d->total = count;
-    d->capacity = cap;
-    if (d->total > 0) {
-        if (d->track >= d->total) d->track = 0;
-    } else {
-        d->track = 0;
-        d->state = SHELF_AUDIO_STOPPED;
-    }
-    pthread_mutex_unlock(&d->lock);
-    shelf_log("scanned %d tracks from %s", count, root);
-}
-
 static void write_list(daemon_t * d)
 {
     pthread_mutex_lock(&d->lock);
-    track_t * tracks = d->tracks;
+    shelf_track_t * tracks = d->tracks;
     int total = d->total;
     pthread_mutex_unlock(&d->lock);
 
@@ -196,14 +127,28 @@ static void write_list(daemon_t * d)
         shelf_log("cannot write list: %s", strerror(errno));
         return;
     }
-    for (int i = 0; i < total; i++) fprintf(f, "%s\n", tracks[i].path);
+    for (int i = 0; i < total; i++) {
+        const shelf_track_t * t = &tracks[i];
+        char path[SHELF_PATH_LEN], title[256], artist[192], album[192];
+        snprintf(path, sizeof(path), "%s", t->path);
+        snprintf(title, sizeof(title), "%s", t->tags.title);
+        snprintf(artist, sizeof(artist), "%s", t->tags.artist);
+        snprintf(album, sizeof(album), "%s", t->tags.album);
+        single_line(path);
+        single_line(title);
+        single_line(artist);
+        single_line(album);
+        fprintf(f, "%s\t%s\t%s\t%s\t%llu\t%s\t%d\n",
+                path, title, artist, album,
+                (unsigned long long) t->tags.duration_ms, t->format, t->tags.track);
+    }
     fclose(f);
     rename(SHELFD_LIST ".tmp", SHELFD_LIST);
 }
 
 static void write_state(daemon_t * d)
 {
-    int state, track, total, volume;
+    int state, track, total, volume, scanning;
     uint64_t pos, duration;
     char title[256], error[256];
     char * title_copy = title;
@@ -214,6 +159,7 @@ static void write_state(daemon_t * d)
     track = d->track;
     total = d->total;
     volume = d->volume;
+    scanning = d->scanning;
     pos = d->position_ms;
     duration = d->duration_ms;
     snprintf(title_copy, sizeof(title), "%s", d->title);
@@ -231,6 +177,7 @@ static void write_state(daemon_t * d)
     fprintf(f, "track=%d\n", track);
     fprintf(f, "total=%d\n", total);
     fprintf(f, "volume=%d\n", volume);
+    fprintf(f, "scanning=%d\n", scanning);
     fprintf(f, "position_ms=%llu\n", (unsigned long long) pos);
     fprintf(f, "duration_ms=%llu\n", (unsigned long long) duration);
     fprintf(f, "title=%s\n", title);
@@ -247,6 +194,11 @@ static void decoder_close(decoder_t * dec)
     if (dec->type == 1) drwav_uninit(&dec->wav);
     else if (dec->type == 2 && dec->flac) drflac_close(dec->flac);
     else if (dec->type == 3) drmp3_uninit(&dec->mp3);
+    else if (dec->type == 7 && dec->vorbis) vorbis_close(dec->vorbis);
+#ifdef SHELF_TARGET_AUDIO_DECODERS
+    else if ((dec->type == 4 || dec->type == 5) && dec->aac) aac_close(dec->aac);
+    else if (dec->type == 6 && dec->opus) opus_close(dec->opus);
+#endif
     free(dec->tmp);
     memset(dec, 0, sizeof(*dec));
 }
@@ -287,6 +239,53 @@ static bool decoder_open(decoder_t * dec, const char * path)
         dec->channels = dec->mp3.channels;
         dec->rate = dec->mp3.sampleRate;
         dec->total_frames = drmp3_get_pcm_frame_count(&dec->mp3);
+    } else if (strcasecmp(dot, ".ogg") == 0 || strcasecmp(dot, ".oga") == 0) {
+        dec->vorbis = vorbis_open_file(path);
+        if (!dec->vorbis) {
+            shelf_log("decode: cannot open Vorbis %s", path);
+            return false;
+        }
+        dec->type = 7;
+        dec->channels = vorbis_get_channels(dec->vorbis);
+        dec->rate = vorbis_get_sample_rate(dec->vorbis);
+        dec->total_frames = vorbis_get_total_pcm_frame_count(dec->vorbis);
+#ifdef SHELF_TARGET_AUDIO_DECODERS
+    } else if (strcasecmp(dot, ".aac") == 0) {
+        dec->aac = aac_open_file(path);
+        if (!dec->aac) {
+            shelf_log("decode: cannot open AAC %s", path);
+            return false;
+        }
+        dec->type = 4;
+        dec->channels = aac_get_channels(dec->aac);
+        dec->rate = aac_get_sample_rate(dec->aac);
+        dec->total_frames = aac_get_total_pcm_frame_count(dec->aac);
+    } else if (strcasecmp(dot, ".m4a") == 0) {
+        dec->aac = aac_open_file_mp4(path);
+        if (!dec->aac) {
+            shelf_log("decode: cannot open M4A AAC %s", path);
+            return false;
+        }
+        dec->type = 5;
+        dec->channels = aac_get_channels(dec->aac);
+        dec->rate = aac_get_sample_rate(dec->aac);
+        dec->total_frames = aac_get_total_pcm_frame_count(dec->aac);
+    } else if (strcasecmp(dot, ".opus") == 0) {
+        dec->opus = opus_open_file(path);
+        if (!dec->opus) {
+            shelf_log("decode: cannot open Opus %s", path);
+            return false;
+        }
+        dec->type = 6;
+        dec->channels = opus_get_channels(dec->opus);
+        dec->rate = opus_get_sample_rate(dec->opus);
+        dec->total_frames = opus_get_total_pcm_frame_count(dec->opus);
+#else
+    } else if (strcasecmp(dot, ".aac") == 0 || strcasecmp(dot, ".m4a") == 0 ||
+               strcasecmp(dot, ".opus") == 0) {
+        shelf_log("decode: %s: AAC/Opus is only available in the target build", path);
+        return false;
+#endif
     } else {
         return false;
     }
@@ -306,13 +305,26 @@ static bool decoder_open(decoder_t * dec, const char * path)
 
 static uint32_t decoder_read_stereo(decoder_t * dec, int16_t * out, uint32_t frames)
 {
-    drwav_uint64 got = 0;
+    uint64_t got = 0;
     if (dec->type == 1)
         got = drwav_read_pcm_frames_s16(&dec->wav, frames, dec->tmp);
     else if (dec->type == 2)
         got = drflac_read_pcm_frames_s16(dec->flac, frames, dec->tmp);
     else if (dec->type == 3)
         got = drmp3_read_pcm_frames_s16(&dec->mp3, frames, dec->tmp);
+    else if (dec->type == 7) {
+        decoder_read_result_t r = vorbis_read_pcm_frames_s16(dec->vorbis, frames, dec->tmp);
+        got = r.frames;
+    }
+#ifdef SHELF_TARGET_AUDIO_DECODERS
+    else if (dec->type == 4 || dec->type == 5) {
+        decoder_read_result_t r = aac_read_pcm_frames_s16(dec->aac, frames, dec->tmp);
+        got = r.frames;
+    } else if (dec->type == 6) {
+        decoder_read_result_t r = opus_read_pcm_frames_s16(dec->opus, frames, dec->tmp);
+        got = r.frames;
+    }
+#endif
     if (got == 0) return 0;
 
     if (dec->channels == 1) {
@@ -340,7 +352,7 @@ static int play_track(daemon_t * d, int index, int generation)
     decoder_t dec;
     if (!decoder_open(&dec, d->tracks[index].path)) {
         pthread_mutex_lock(&d->lock);
-        snprintf(d->error, sizeof(d->error), "cannot open %s", d->tracks[index].title);
+        snprintf(d->error, sizeof(d->error), "cannot open %s", d->tracks[index].tags.title);
         pthread_mutex_unlock(&d->lock);
         return TRACK_FAILED;
     }
@@ -364,12 +376,12 @@ static int play_track(daemon_t * d, int index, int generation)
     }
     d->position_ms = 0;
     d->duration_ms = duration_ms;
-    snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].title);
+    snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
     d->error[0] = '\0';
     pthread_mutex_unlock(&d->lock);
 
     shelf_log("play [%d/%d] %s (%uHz, %u ch, %llu ms)",
-              index + 1, d->total, d->tracks[index].title, dec.rate, dec.channels,
+              index + 1, d->total, d->tracks[index].tags.title, dec.rate, dec.channels,
               (unsigned long long) duration_ms);
 
     int16_t * out = (int16_t *) malloc((size_t) PERIOD_SIZE * 2 * sizeof(int16_t));
@@ -585,10 +597,7 @@ int main(void)
     shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%s",
               d.volume, raw, hw_volume ? "yes" : "no", d.use_sw_gain ? "yes" : "no");
 
-    scan_music(&d);
-    write_list(&d);
-    write_state(&d);
-
+    unlink(SHELFD_LIST);
     unlink(SHELFD_FIFO);
     if (mkfifo(SHELFD_FIFO, 0666) != 0) {
         shelf_log("mkfifo %s failed: %s", SHELFD_FIFO, strerror(errno));
@@ -600,12 +609,30 @@ int main(void)
         return 1;
     }
 
+    d.scanning = 1;
+    write_state(&d);
+
     pthread_t worker;
     if (pthread_create(&worker, NULL, play_thread, &d) != 0) {
         shelf_log("pthread_create failed");
         close(fifo);
         return 1;
     }
+
+    shelf_library_t library;
+    memset(&library, 0, sizeof(library));
+    if (!shelf_library_scan(&library))
+        shelf_log("library scan incomplete (out of memory)");
+
+    pthread_mutex_lock(&d.lock);
+    d.tracks = library.tracks;
+    d.total = library.count;
+    d.track = 0;
+    d.scanning = 0;
+    d.state = SHELF_AUDIO_STOPPED;
+    pthread_mutex_unlock(&d.lock);
+    write_list(&d);
+    write_state(&d);
 
     char pending[1024];
     size_t pending_len = 0;
@@ -651,6 +678,7 @@ int main(void)
     pthread_join(worker, NULL);
     close(fifo);
     unlink(SHELFD_FIFO);
+    shelf_library_free(&library);
     shelf_log("shelfd exited");
     return 0;
 }

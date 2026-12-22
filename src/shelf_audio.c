@@ -69,6 +69,7 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         } else if (strcmp(key, "track") == 0) out->track = atoi(val);
         else if (strcmp(key, "total") == 0) out->total = atoi(val);
         else if (strcmp(key, "volume") == 0) out->volume = atoi(val);
+        else if (strcmp(key, "scanning") == 0) out->scanning = atoi(val) != 0;
         else if (strcmp(key, "position_ms") == 0) out->position_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "duration_ms") == 0) out->duration_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "title") == 0) copy_line(out->title, sizeof(out->title), val);
@@ -78,47 +79,68 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
     return have_state;
 }
 
-int shelf_audio_read_list(char *** paths, int * count)
+int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
 {
-    if (paths) *paths = NULL;
+    if (tracks) *tracks = NULL;
     if (count) *count = 0;
 
     FILE * f = fopen(SHELFD_LIST, "r");
     if (!f) return 0;
 
-    char ** list = NULL;
+    shelf_audio_track_t * list = NULL;
     int n = 0;
     int cap = 0;
-    char line[1024];
+    char line[4096];
     while (fgets(line, sizeof(line), f)) {
         char * nl = strpbrk(line, "\r\n");
         if (nl) *nl = '\0';
         if (line[0] == '\0') continue;
+
+        char * field[7];
+        char * p = line;
+        bool bad = false;
+        for (int i = 0; i < 7; i++) {
+            field[i] = p;
+            if (i < 6) {
+                char * tab = strchr(p, '\t');
+                if (!tab) { bad = true; break; }
+                *tab = '\0';
+                p = tab + 1;
+            }
+        }
+        if (bad) continue;
+
         if (n == cap) {
-            int ncap = cap ? cap * 2 : 32;
-            char ** grown = (char **) realloc(list, (size_t) ncap * sizeof(*list));
+            int ncap = cap ? cap * 2 : 64;
+            shelf_audio_track_t * grown =
+                (shelf_audio_track_t *) realloc(list, (size_t) ncap * sizeof(*grown));
             if (!grown) break;
             list = grown;
             cap = ncap;
         }
-        list[n] = strdup(line);
-        if (!list[n]) break;
+        shelf_audio_track_t * t = &list[n];
+        memset(t, 0, sizeof(*t));
+        if (snprintf(t->path, sizeof(t->path), "%s", field[0]) >= (int) sizeof(t->path))
+            continue;
+        snprintf(t->title, sizeof(t->title), "%s", field[1]);
+        snprintf(t->artist, sizeof(t->artist), "%s", field[2]);
+        snprintf(t->album, sizeof(t->album), "%s", field[3]);
+        t->duration_ms = strtoull(field[4], NULL, 10);
+        snprintf(t->format, sizeof(t->format), "%s", field[5]);
+        t->track = atoi(field[6]);
         n++;
     }
     fclose(f);
-    if (paths) *paths = list;
-    else {
-        for (int i = 0; i < n; i++) free(list[i]);
-        free(list);
-    }
+    if (tracks) *tracks = list;
+    else free(list);
     if (count) *count = n;
     return n;
 }
 
-void shelf_audio_free_list(char ** paths, int count)
+void shelf_audio_free_list(shelf_audio_track_t * tracks, int count)
 {
-    for (int i = 0; i < count; i++) free(paths[i]);
-    free(paths);
+    (void) count;
+    free(tracks);
 }
 
 void shelf_audio_track_title(const char * path, char * out, size_t size)
