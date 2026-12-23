@@ -25,6 +25,28 @@ void shelf_settings_preview_scroll(int y);
 
 static uint16_t frame[W * H];
 static uint32_t fake_tick;
+static int g_fake_ptr_x;
+static int g_fake_ptr_y;
+static int g_fake_ptr_stop_y;
+static int g_fake_ptr_auto_dy;
+static bool g_fake_ptr_down;
+static lv_indev_t * g_fake_ptr;
+
+static void fake_ptr_read(lv_indev_t * indev, lv_indev_data_t * data)
+{
+    (void) indev;
+    if (g_fake_ptr_down && g_fake_ptr_auto_dy) {
+        g_fake_ptr_y += g_fake_ptr_auto_dy;
+        if ((g_fake_ptr_auto_dy < 0 && g_fake_ptr_y <= g_fake_ptr_stop_y) ||
+            (g_fake_ptr_auto_dy > 0 && g_fake_ptr_y >= g_fake_ptr_stop_y)) {
+            g_fake_ptr_y = g_fake_ptr_stop_y;
+            g_fake_ptr_auto_dy = 0;
+        }
+    }
+    data->point.x = g_fake_ptr_x;
+    data->point.y = g_fake_ptr_y;
+    data->state = g_fake_ptr_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
 
 static uint32_t tick_cb(void)
 {
@@ -45,6 +67,25 @@ static void advance(int ms)
         lv_timer_handler();
     }
     lv_refr_now(NULL);
+}
+
+static void fake_swipe_up(int x, int from_y, int to_y)
+{
+    if (!g_fake_ptr) {
+        g_fake_ptr = lv_indev_create();
+        lv_indev_set_type(g_fake_ptr, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
+        lv_indev_set_display(g_fake_ptr, lv_display_get_default());
+    }
+    g_fake_ptr_x = x;
+    g_fake_ptr_y = from_y;
+    g_fake_ptr_stop_y = to_y;
+    g_fake_ptr_auto_dy = from_y > to_y ? -8 : 8;
+    g_fake_ptr_down = true;
+    advance(400);
+    g_fake_ptr_auto_dy = 0;
+    g_fake_ptr_down = false;
+    advance(50);
 }
 
 static lv_obj_t * find_label(lv_obj_t * obj, const char * text)
@@ -171,6 +212,30 @@ int main(int argc, char ** argv)
         shelf_log("preview: home control-center hit=%d open=%d", hit ? 1 : 0,
                   shelf_drawer_is_open() ? 1 : 0);
         save(dir, "home_control_center.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "app-swipe") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(1600);
+        fake_swipe_up(240, 790, 650);
+        advance(1000);
+        lv_obj_t * still = find_label(lv_screen_active(), "音乐与界面");
+        shelf_log("preview: swipe settings still_open=%d", still ? 1 : 0);
+        save(dir, "app_swipe.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "app-swipe-nav") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(2000);
+        fake_swipe_up(240, 720, 580);
+        advance(1000);
+        save(dir, "app_swipe_nav.raw");
         return 0;
     }
 

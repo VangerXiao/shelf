@@ -2332,7 +2332,9 @@ static void home_light_build_nav(lv_obj_t * parent)
     for (int i = 0; i < NAV_COUNT; i++) {
         lv_obj_t * item = ui_obj(bar, 8 + i * 112, 0, 112, 80);
         lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        /* Keep vertical swipes available to the app view's gesture handler;
+         * a tab still responds to a normal short click. */
+        lv_obj_add_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(item, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_style_bg_opa(item, 0, 0);
         lv_obj_set_style_bg_opa(item, 12, LV_PART_MAIN | LV_STATE_PRESSED);

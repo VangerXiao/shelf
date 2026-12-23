@@ -731,6 +731,10 @@ static void show_app_view(int app_index)
 
     g_app_view = new_obj(g_scr, 0, 0, SHELF_W, SHELF_H);
     lv_obj_add_flag(g_app_view, LV_OBJ_FLAG_CLICKABLE);
+    /* This view is the gesture sink for app content and the bottom home
+     * indicator. Without clearing the default bubble flag the gesture is
+     * forwarded past it to the screen, so swipe-up never reaches its handler. */
+    lv_obj_clear_flag(g_app_view, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_app_view, lv_color_hex(shade(app->color, 36)), 0);
     lv_obj_set_style_bg_grad_color(g_app_view, lv_color_hex(0x070A10), 0);
     lv_obj_set_style_bg_grad_dir(g_app_view, LV_GRAD_DIR_VER, 0);
