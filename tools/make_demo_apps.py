@@ -2,9 +2,9 @@
 """Build the demo app folders for the Shelf spike.
 
 Each app is a directory with app.json + icon.png, which is exactly what the
-launcher scans on the card. The icons are drawn here from the Material Icons
-font (white glyph on a coloured rounded tile) so the grid looks finished without
-shipping any proprietary artwork.
+launcher scans on the card. The icons are drawn here from the Material Symbols
+font (white filled glyph on a coloured rounded tile) so the grid is consistent
+with the system icon set without shipping proprietary artwork.
 """
 import colorsys
 import json
@@ -14,29 +14,31 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(HERE, "..", "assets", "icons-src", "MaterialIcons-Regular.ttf")
+FONT = os.path.join(HERE, "..", "assets", "icons-src", "MaterialSymbolsOutlined.ttf")
+CP = os.path.join(HERE, "..", "assets", "icons-src", "MaterialSymbolsOutlined.codepoints")
 
 APPS = [
     ("music", "音乐", "music_note", "#4A7BF7", 1),
-    ("photos", "相册", "photo_library", "#E86A5A", 2),
-    ("clock", "时钟", "access_time", "#2FA37E", 3),
-    ("settings", "设置", "settings", "#6B7385", 4),
-    ("files", "文件", "folder", "#E0A23C", 5),
-    ("calculator", "计算器", "calculate", "#9B6BE8", 6),
-    ("notes", "记事", "edit_note", "#D9A441", 7),
-    ("weather", "天气", "wb_sunny", "#39A0C8", 8),
-    ("calendar", "日历", "calendar_today", "#D95F8A", 9),
-    ("recorder", "录音机", "mic", "#C0564F", 10),
-    ("books", "电子书", "menu_book", "#6BA84C", 11),
-    ("games", "游戏", "sports_esports", "#7D5BE0", 12),
-    ("radio", "收音机", "radio", "#E0783C", 13),
-    ("podcast", "播客", "podcasts", "#A35BD6", 14),
-    ("store", "应用商店", "storefront", "#4E9A6A", 15),
-    ("browser", "浏览器", "public", "#3C86C9", 16),
-    ("maps", "地图", "map", "#2E9E8F", 17),
-    ("health", "健康", "favorite", "#E05A7A", 18),
-    ("downloads", "下载", "download", "#5C7C99", 19),
-    ("timer", "计时器", "timer", "#B85C3C", 20),
+    ("photos", "图库", "photo_library", "#E86A5A", 2),
+    ("video", "视频", "video_library", "#E0663C", 3),
+    ("clock", "时钟", "schedule", "#2FA37E", 4),
+    ("settings", "设置", "settings", "#6B7385", 5),
+    ("files", "文件", "folder", "#E0A23C", 6),
+    ("calculator", "计算器", "calculate", "#9B6BE8", 7),
+    ("notes", "记事", "edit_note", "#D9A441", 8),
+    ("weather", "天气", "wb_sunny", "#39A0C8", 9),
+    ("calendar", "日历", "calendar_today", "#D95F8A", 10),
+    ("recorder", "录音机", "mic", "#C0564F", 11),
+    ("books", "电子书", "menu_book", "#6BA84C", 12),
+    ("games", "游戏", "sports_esports", "#7D5BE0", 13),
+    ("radio", "收音机", "radio", "#E0783C", 14),
+    ("podcast", "播客", "podcasts", "#A35BD6", 15),
+    ("store", "应用商店", "storefront", "#4E9A6A", 16),
+    ("browser", "浏览器", "public", "#3C86C9", 17),
+    ("maps", "地图", "map", "#2E9E8F", 18),
+    ("health", "健康", "favorite", "#E05A7A", 19),
+    ("downloads", "下载", "download", "#5C7C99", 20),
+    ("timer", "计时器", "timer", "#B85C3C", 21),
 ]
 
 ICON = 84
@@ -83,6 +85,9 @@ def make_icon(base_hex, glyph_codepoint):
     img.paste(grad, (0, 0), mask)
 
     glyph = ImageFont.truetype(FONT, int(size * 0.56))
+    # Material Symbols axes: FILL, GRAD, opsz, wght.  Launcher icons use the
+    # filled app-identity style, while system action icons stay outlined.
+    glyph.set_variation_by_axes([1.0, 0.0, 48.0, 500.0])
     d2 = ImageDraw.Draw(img)
     left, top_, right, bottom_ = d2.textbbox((0, 0), glyph_codepoint, font=glyph)
     w, h = right - left, bottom_ - top_
@@ -95,7 +100,7 @@ def make_icon(base_hex, glyph_codepoint):
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "apps"
     only = sys.argv[2] if len(sys.argv) > 2 else None
-    with open(os.path.join(HERE, "..", "assets", "icons-src", "codepoints"), encoding="utf-8") as f:
+    with open(CP, encoding="utf-8") as f:
         points = {}
         for line in f:
             parts = line.split()

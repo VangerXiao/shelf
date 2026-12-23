@@ -302,6 +302,17 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "music-home-list") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        click_label("曲库");
+        advance(700);
+        save(dir, "music_home_list.raw");
+        return 0;
+    }
+
     if (strcmp(only, "music-list") == 0 || strcmp(only, "music-wps") == 0 ||
         strcmp(only, "music-wps-lyrics") == 0 ||
         strcmp(only, "music-wps-compas") == 0 ||

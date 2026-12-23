@@ -13,8 +13,8 @@ Both files come from the `google/material-design-icons` repository, from the
 
 The UI only ships the generated PNGs in `assets/icons/`; the 10.7 MB variable font
 is kept here so the generated set can be reproduced and reviewed.  The Material
-Icons font (`MaterialIcons-Regular.ttf`) is still used by the older app/status
-icon generators.
+Icons font (`MaterialIcons-Regular.ttf`) remains only for older status/demo
+utility scripts.
 
 `tools/make_ui_icons.py` renders the current UI icon set from the variable font:
 
@@ -27,5 +27,8 @@ The default is the outlined style (`FILL=0`, `wght=400`), 24 dp optical size,
 rendered white at 48 px so LVGL can scale it to the requested display size.
 `*_fill` variants are used for selected/toggled states where Material Symbols
 provides a separate filled glyph.
+
+`tools/make_demo_apps.py` uses the same variable font for the launcher app
+icons, with `FILL=1`, `opsz=48` and `wght=500` for a filled app-identity style.
 
 The fonts are licensed under the Apache License, Version 2.0; see `LICENSE`.

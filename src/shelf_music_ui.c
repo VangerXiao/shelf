@@ -206,6 +206,7 @@ static void home_update_mini(const shelf_audio_state_t * st, bool have_track);
 static void open_wps_cb(lv_event_t * e);
 static void queue_open_cb(lv_event_t * e);
 static void list_home_cb(lv_event_t * e);
+static void home_library_cb(lv_event_t * e);
 static void queue_refresh_cb(lv_event_t * e);
 static void queue_row_play_cb(lv_event_t * e);
 static void queue_row_remove_cb(lv_event_t * e);
@@ -1565,6 +1566,22 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_text_color(sub, lv_color_hex(0x98989F), 0);
     lv_obj_set_pos(sub, 26, 106);
 
+    lv_obj_t * library_btn = ui_obj(g_home_page, 364, 54, 100, 48);
+    lv_obj_add_flag(library_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(library_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(library_btn, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(library_btn, 12, 0);
+    lv_obj_set_style_bg_opa(library_btn, 26, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(library_btn, 24, 0);
+    lv_obj_add_event_cb(library_btn, home_library_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(library_btn, "library_music", 18, 12, 24);
+    lv_obj_t * library_label = lv_label_create(library_btn);
+    lv_label_set_text(library_label, "曲库");
+    set_font(library_label, g_font_14);
+    lv_obj_set_style_text_color(library_label, lv_color_white(), 0);
+    lv_obj_set_pos(library_label, 48, 14);
+    lv_obj_clear_flag(library_label, LV_OBJ_FLAG_CLICKABLE);
+
     g_home_scroll = lv_obj_create(g_home_page);
     lv_obj_remove_style_all(g_home_scroll);
     lv_obj_set_pos(g_home_scroll, 0, 146);
@@ -1703,6 +1720,12 @@ static void list_home_cb(lv_event_t * e)
 {
     (void) e;
     show_home_page();
+}
+
+static void home_library_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    show_list_page();
 }
 
 static void open_wps_cb(lv_event_t * e)
