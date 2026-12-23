@@ -325,6 +325,19 @@ static void create_bell(void)
     lv_obj_add_event_cb(g_hotzone, hotzone_gesture_cb, LV_EVENT_GESTURE, NULL);
 }
 
+void shelf_notify_ui_set_chrome_visible(bool visible)
+{
+    if (g_bell) {
+        if (visible) lv_obj_remove_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_hotzone) {
+        if (visible) lv_obj_remove_flag(g_hotzone, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_hotzone, LV_OBJ_FLAG_HIDDEN);
+    }
+    shelf_log("notify: system chrome %s", visible ? "shown" : "hidden");
+}
+
 static void create_banner(void)
 {
     g_banner = ui_obj(lv_layer_top(), 16, 8, SHELF_W - 32, 96);

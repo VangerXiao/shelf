@@ -11,6 +11,9 @@ typedef void (*shelf_notify_ui_close_cb)(void);
  * row is tapped. */
 void shelf_notify_ui_init(shelf_notify_open_app_cb open_app);
 void shelf_notify_ui_update(void);
+/* The bell/badge and top-edge gesture are home-screen chrome. Hide them while
+ * an app view is open so app headers and top-right actions stay touchable. */
+void shelf_notify_ui_set_chrome_visible(bool visible);
 
 /* Host the notification rows inside another surface (the system centre).
  * bind() marks notifications read and rebuilds the list immediately; the

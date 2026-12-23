@@ -322,6 +322,7 @@ static void trans_complete_cb(lv_anim_t * a)
         g_open_app = -1;
         g_open_cell = NULL;
         g_busy = false;
+        shelf_notify_ui_set_chrome_visible(true);
     }
 }
 
@@ -407,6 +408,7 @@ static void start_open(shelf_cell_t * cell, int app_index)
 {
     if (g_busy || app_index < 0 || app_index >= g_app_count) return;
     shelf_log("open app %s (index %d)", g_apps[app_index].id, app_index);
+    shelf_notify_ui_set_chrome_visible(false);
     int x0, y0;
     compute_icon_rect(cell, &x0, &y0);
     g_open_app = app_index;
@@ -431,7 +433,9 @@ static void app_view_gesture_cb(lv_event_t * e)
 {
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) start_close();
+    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (dir == LV_DIR_BOTTOM) shelf_drawer_open();
+    else if (dir == LV_DIR_TOP) start_close();
 }
 
 static void home_bar_clicked_cb(lv_event_t * e)
