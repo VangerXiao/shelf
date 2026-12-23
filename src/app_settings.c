@@ -693,7 +693,7 @@ static void build_root_page(void)
 
     g_search_ta = lv_textarea_create(g_set_scroll);
     lv_obj_set_pos(g_search_ta, 16, 8);
-    lv_obj_set_size(g_search_ta, 448, 44);
+    lv_obj_set_size(g_search_ta, 448, 48);
     lv_textarea_set_one_line(g_search_ta, true);
     lv_textarea_set_placeholder_text(g_search_ta, "搜索设置项");
     lv_textarea_set_max_length(g_search_ta, 32);
@@ -715,12 +715,12 @@ static void build_root_page(void)
     lv_obj_set_style_radius(g_search_ta, 22, 0);
     lv_obj_set_style_pad_left(g_search_ta, 54, 0);
     lv_obj_set_style_pad_right(g_search_ta, 18, 0);
-    lv_obj_set_style_pad_top(g_search_ta, 10, 0);
-    lv_obj_set_style_pad_bottom(g_search_ta, 10, 0);
+    lv_obj_set_style_pad_top(g_search_ta, 12, 0);
+    lv_obj_set_style_pad_bottom(g_search_ta, 12, 0);
     lv_obj_clear_flag(g_search_ta, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_search_ta, search_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
     shelf_ime_attach(g_search_ta);
-    lv_obj_t * search_icon = shelf_icon_create(g_set_scroll, "search", 30, 18, 24);
+    lv_obj_t * search_icon = shelf_icon_create(g_set_scroll, "search", 30, 20, 24);
     lv_obj_set_style_opa(search_icon, 180, 0);
 
     g_search_results = ui_obj(g_set_scroll, 16, 64, 448, 70);

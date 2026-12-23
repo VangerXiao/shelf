@@ -2535,31 +2535,30 @@ static void queue_build(void)
     lv_obj_set_style_text_color(g_queue_count_label, lv_color_hex(0x9AA6B8), 0);
     lv_obj_set_pos(g_queue_count_label, 24, 46);
 
-    lv_obj_t * close = ui_obj(card, 278, 22, 68, 36);
+    lv_obj_t * close = ui_obj(card, 284, 14, 48, 48);
     lv_obj_add_flag(close, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(close, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(close, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(close, 12, 0);
-    lv_obj_set_style_radius(close, 14, 0);
+    lv_obj_set_style_bg_opa(close, 28, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(close, 24, 0);
     lv_obj_add_event_cb(close, queue_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * cl = lv_label_create(close);
-    lv_label_set_text(cl, "收起");
-    set_font(cl, g_font_12);
-    lv_obj_set_style_text_color(cl, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(cl);
+    shelf_icon_create(close, "expand_more", 12, 12, 24);
 
-    lv_obj_t * clear = ui_obj(card, 356, 22, 96, 36);
+    lv_obj_t * clear = ui_obj(card, 340, 14, 112, 48);
     lv_obj_add_flag(clear, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(clear, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(clear, lv_color_hex(0xE5484D), 0);
     lv_obj_set_style_bg_opa(clear, 200, 0);
-    lv_obj_set_style_radius(clear, 14, 0);
+    lv_obj_set_style_bg_opa(clear, 255, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(clear, 24, 0);
     lv_obj_add_event_cb(clear, queue_clear_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(clear, "delete_sweep", 28, 12, 24);
     lv_obj_t * rl = lv_label_create(clear);
     lv_label_set_text(rl, "清空");
-    set_font(rl, g_font_12);
+    set_font(rl, g_font_14);
     lv_obj_set_style_text_color(rl, lv_color_white(), 0);
-    lv_obj_center(rl);
+    lv_obj_set_pos(rl, 56, 14);
 
     g_queue_list = lv_obj_create(card);
     lv_obj_remove_style_all(g_queue_list);
@@ -2721,9 +2720,9 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_clear_flag(g_cover_img, LV_OBJ_FLAG_CLICKABLE);
 
     int lbtn_x = qq ? 358 : apple ? 292 : 376;
-    int lbtn_y = qq ? 54 : apple ? 56 : 52;
+    int lbtn_y = qq ? 50 : apple ? 52 : 48;
     int lbtn_w = qq ? 84 : apple ? 76 : 84;
-    int lbtn_h = qq ? 36 : apple ? 34 : 40;
+    int lbtn_h = 48;
     g_lyrics_btn = ui_obj(parent, lbtn_x, lbtn_y, lbtn_w, lbtn_h);
     lv_obj_add_flag(g_lyrics_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_lyrics_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
