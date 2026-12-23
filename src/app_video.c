@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "shelf_ime.h"
 #include "shelf_video.h"
@@ -127,8 +128,8 @@ static void rebuild_list(void)
         lv_obj_t * row = v_obj(g_list, 0, y, 448, 70);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(row, 10, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 18, 0);
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
@@ -143,7 +144,7 @@ static void rebuild_list(void)
         lv_obj_t * name = lv_label_create(row);
         lv_label_set_text(name, it->name);
         set_font(name, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(name, lv_color_white(), 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(name, 68, 10);
         lv_obj_set_size(name, 356, 24);
@@ -153,7 +154,7 @@ static void rebuild_list(void)
         lv_obj_t * sl = lv_label_create(row);
         lv_label_set_text(sl, sub);
         set_font(sl, g_font_12);
-        lv_obj_set_style_text_color(sl, lv_color_hex(0xAAB4C5), 0);
+        lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(sl, 68, 38);
     }
     if (g_count == 0 && g_empty) {
@@ -180,22 +181,13 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_status = NULL;
     g_empty = NULL;
 
-    lv_obj_t * title = lv_label_create(parent);
-    lv_label_set_text(title, "视频");
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 26, 48);
-
-    lv_obj_t * sub = lv_label_create(parent);
-    lv_label_set_text(sub, "存储卡 Videos · MPEG-1 前景播放");
-    set_font(sub, g_font_14);
-    lv_obj_set_style_text_color(sub, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(sub, 28, 98);
+    light_page(parent);
+    light_title(parent, "视频", 52);
 
     g_status = lv_label_create(parent);
     lv_label_set_text(g_status, "");
     set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(g_status, 28, 130);
     lv_obj_set_size(g_status, 430, 20);
 
@@ -213,7 +205,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 
     g_empty = lv_label_create(parent);
     set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_empty, lv_color_hex(0xB9C2D2), 0);
+    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_empty, 16, 164 + 150);
     lv_obj_set_size(g_empty, 448, 140);

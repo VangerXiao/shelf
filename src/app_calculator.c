@@ -1,10 +1,10 @@
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "calculator_engine.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 enum {
     ACT_CLEAR = 0, ACT_DEL, ACT_OPEN, ACT_CLOSE, ACT_DIV,
@@ -162,7 +162,7 @@ static void render_edit(void)
         lv_label_set_text(g_expr_big, pretty);
         lv_obj_set_y(g_expr_big, 72);
         lv_obj_set_style_opa(g_expr_big, LV_OPA_COVER, 0);
-        lv_obj_set_style_text_color(g_expr_big, lv_color_white(), 0);
+        lv_obj_set_style_text_color(g_expr_big, lv_color_hex(LIGHT_INK), 0);
         lv_obj_remove_flag(g_expr_big, LV_OBJ_FLAG_HIDDEN);
     }
     if (g_expr_small) lv_obj_add_flag(g_expr_small, LV_OBJ_FLAG_HIDDEN);
@@ -179,7 +179,7 @@ static void render_result_animated(void)
     if (!res || !res[0]) res = calculator_display(&g_calc);
     if (g_expr_big) {
         lv_label_set_text(g_expr_big, pretty);
-        lv_obj_set_style_text_color(g_expr_big, lv_color_white(), 0);
+        lv_obj_set_style_text_color(g_expr_big, lv_color_hex(LIGHT_INK), 0);
         lv_obj_remove_flag(g_expr_big, LV_OBJ_FLAG_HIDDEN);
     }
     if (g_expr_small) {
@@ -191,7 +191,7 @@ static void render_result_animated(void)
         bool is_err = calculator_is_error(&g_calc);
         set_font(g_result, (strlen(res) > 12 || is_err) ? g_font_30 : g_font_40);
         lv_obj_set_style_text_color(g_result,
-                                    lv_color_hex(is_err ? 0xFF6B6B : 0xFFFFFF), 0);
+                                    lv_color_hex(is_err ? LIGHT_ERROR : LIGHT_INK), 0);
         lv_obj_remove_flag(g_result, LV_OBJ_FLAG_HIDDEN);
     }
     g_anim.result_y_start = 128;
@@ -271,21 +271,13 @@ static lv_obj_t * make_button(lv_obj_t * parent, const calc_btn_t * b)
     lv_obj_t * btn = ui_obj(parent, b->x, b->y, b->w, b->h);
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_radius(btn, 22, 0);
-    if (is_equals) {
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x7D5BE0), 0);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-    } else if (is_operator) {
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x33436E), 0);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-    } else if (b->action == ACT_CLEAR) {
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x4A2B33), 0);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-    } else {
-        lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(btn, is_number ? 14 : 10, 0);
-    }
-    lv_obj_set_style_bg_opa(btn, 80, LV_STATE_PRESSED);
+    uint32_t color = is_equals ? LIGHT_PRIMARY :
+                     b->action == ACT_CLEAR ? LIGHT_ROSE :
+                     is_operator ? LIGHT_SELECTED :
+                     is_number ? LIGHT_SURFACE : LIGHT_FIELD;
+    light_surface(btn, color, b->h / 2);
+    lv_obj_set_style_bg_color(btn, lv_color_mix(lv_color_black(), lv_color_hex(color), 32),
+                              LV_STATE_PRESSED);
     lv_obj_add_event_cb(btn, button_cb, LV_EVENT_SHORT_CLICKED,
                         (void *) (intptr_t) b->action);
 
@@ -294,47 +286,21 @@ static lv_obj_t * make_button(lv_obj_t * parent, const calc_btn_t * b)
     set_font(l, b->h < 70 ? (g_font_18 ? g_font_18 : g_font_14) : (g_font_30 ? g_font_30 : g_font_18));
     if (b->action == ACT_DEL || b->action == ACT_CLEAR || b->action == ACT_PERCENT)
         set_font(l, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+    lv_obj_set_style_text_color(l, is_equals ? lv_color_white() : lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(l);
     return btn;
 }
 
 static void build_view(lv_obj_t * parent, const shelf_app_t * app)
 {
-    if (app->icon[0]) {
-        char src[640];
-        snprintf(src, sizeof(src), "S:%s", app->icon);
-        if (access(app->icon, R_OK) == 0) {
-            lv_obj_t * icon = lv_image_create(parent);
-            lv_image_set_src(icon, src);
-            lv_obj_set_pos(icon, 20, 44);
-            lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
-        }
-    }
-
-    lv_obj_t * title = lv_label_create(parent);
-    lv_label_set_text(title, app->name);
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 116, 50);
-
-    lv_obj_t * subtitle = lv_label_create(parent);
-    lv_label_set_text(subtitle, "表达式运算");
-    set_font(subtitle, g_font_14);
-    lv_obj_set_style_text_color(subtitle, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(subtitle, 120, 102);
-
-    lv_obj_t * display = ui_obj(parent, 20, 128, 440, 194);
-    lv_obj_set_style_bg_color(display, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(display, 10, 0);
-    lv_obj_set_style_radius(display, 26, 0);
-    lv_obj_set_style_border_width(display, 1, 0);
-    lv_obj_set_style_border_color(display, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(display, 18, 0);
+    light_page(parent);
+    light_title(parent, app->name, 50);
+    lv_obj_t * display = ui_obj(parent, 20, 128, 440, 186);
+    light_surface(display, LIGHT_SURFACE, 28);
 
     g_expr_small = lv_label_create(display);
     set_font(g_expr_small, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_expr_small, lv_color_hex(0xC8D0DF), 0);
+    lv_obj_set_style_text_color(g_expr_small, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_expr_small, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(g_expr_small, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(g_expr_small, 20, 22);
@@ -344,7 +310,7 @@ static void build_view(lv_obj_t * parent, const shelf_app_t * app)
 
     g_expr_big = lv_label_create(display);
     set_font(g_expr_big, g_font_30);
-    lv_obj_set_style_text_color(g_expr_big, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_expr_big, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(g_expr_big, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(g_expr_big, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(g_expr_big, 20, 72);
@@ -353,7 +319,7 @@ static void build_view(lv_obj_t * parent, const shelf_app_t * app)
 
     g_result = lv_label_create(display);
     set_font(g_result, g_font_40 ? g_font_40 : g_font_30);
-    lv_obj_set_style_text_color(g_result, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_result, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(g_result, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(g_result, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(g_result, 16, 86);

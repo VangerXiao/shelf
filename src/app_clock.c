@@ -1,3 +1,4 @@
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "shelf_clock.h"
 #include "shelf_icon.h"
@@ -55,10 +56,10 @@ static void update_tab_styles(void)
         lv_obj_t * b = g_tab_btns[i];
         if (!b) continue;
         bool sel = i == g_tab;
-        lv_obj_set_style_bg_color(b, sel ? lv_color_hex(0x2F7CF6) : lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(b, sel ? 230 : 10, 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(sel ? LIGHT_SELECTED : LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
         lv_obj_t * l = lv_obj_get_child(b, 0);
-        if (l) lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        if (l) lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
     }
 }
 
@@ -134,7 +135,7 @@ static void sw_lap_cb(lv_event_t * e)
             snprintf(line, sizeof(line), "计次 %d    %s", i + 1, t);
             lv_label_set_text(lbl, line);
             set_font(lbl, g_font_14);
-            lv_obj_set_style_text_color(lbl, lv_color_hex(0xD8E0EE), 0);
+            lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
             lv_obj_set_pos(lbl, 0, row * 32);
             lv_obj_set_size(lbl, 400, 28);
         }
@@ -222,14 +223,14 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_t * card = c_obj(g_modal, 70, 190, 340, 350);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_add_event_cb(card, alarm_modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * title = lv_label_create(g_modal);
     lv_label_set_text(title, "添加闹钟");
     set_font(title, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(title, 96, 204);
     lv_obj_t * dummy = lv_label_create(g_modal);
     lv_label_set_text(dummy, "");
@@ -258,7 +259,7 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_add_event_cb(r2, alarm_modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * ok = c_obj(g_modal, 190, 456, 110, 48);
     lv_obj_add_flag(ok, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(ok, lv_color_hex(0x2F7CF6), 0);
+    lv_obj_set_style_bg_color(ok, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(ok, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(ok, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(ok, 16, 0);
@@ -270,15 +271,15 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_center(ol);
     lv_obj_t * cancel = c_obj(g_modal, 70, 456, 110, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(cancel, 14, 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 16, 0);
     lv_obj_add_event_cb(cancel, alarm_modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
     lv_label_set_text(cl, "取消");
     set_font(cl, g_font_14);
-    lv_obj_set_style_text_color(cl, lv_color_white(), 0);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
 }
 
@@ -287,7 +288,7 @@ static void build_clock_tab(void)
     g_time_label = lv_label_create(g_content);
     lv_label_set_text(g_time_label, "--:--:--");
     set_font(g_time_label, g_font_40 ? g_font_40 : g_font_30);
-    lv_obj_set_style_text_color(g_time_label, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_time_label, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(g_time_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_time_label, 0, 210);
     lv_obj_set_width(g_time_label, SHELF_W);
@@ -295,7 +296,7 @@ static void build_clock_tab(void)
     g_date_label = lv_label_create(g_content);
     lv_label_set_text(g_date_label, "");
     set_font(g_date_label, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_date_label, lv_color_hex(0xB8C0CF), 0);
+    lv_obj_set_style_text_color(g_date_label, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_date_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_date_label, 0, 300);
     lv_obj_set_width(g_date_label, SHELF_W);
@@ -303,7 +304,7 @@ static void build_clock_tab(void)
     g_rtc_note = lv_label_create(g_content);
     lv_label_set_text(g_rtc_note, "");
     set_font(g_rtc_note, g_font_12);
-    lv_obj_set_style_text_color(g_rtc_note, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(g_rtc_note, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_rtc_note, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_rtc_note, 0, 356);
     lv_obj_set_width(g_rtc_note, SHELF_W);
@@ -317,7 +318,7 @@ static void build_alarm_tab(void)
     lv_obj_t * add = c_obj(g_content, 280, 0, 172, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
+    lv_obj_set_style_bg_color(add, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(add, 24, 0);
@@ -334,7 +335,7 @@ static void build_alarm_tab(void)
         lv_obj_t * empty = lv_label_create(g_content);
         lv_label_set_text(empty, "还没有闹钟\n点右上角添加");
         set_font(empty, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(empty, lv_color_hex(0x9AA6B8), 0);
+        lv_obj_set_style_text_color(empty, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(empty, 0, 180);
         lv_obj_set_width(empty, SHELF_W);
@@ -344,40 +345,40 @@ static void build_alarm_tab(void)
         const shelf_alarm_t * a = shelf_clock_alarm_get(i);
         if (!a) continue;
         lv_obj_t * row = c_obj(g_content, 0, 62 + i * 88, 448, 78);
-        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(row, 10, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 20, 0);
         char buf[16];
         snprintf(buf, sizeof(buf), "%02d:%02d", a->hour, a->minute);
         lv_obj_t * tl = lv_label_create(row);
         lv_label_set_text(tl, buf);
         set_font(tl, g_font_30);
-        lv_obj_set_style_text_color(tl, lv_color_white(), 0);
+        lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_pos(tl, 18, 18);
 
         lv_obj_t * tg = c_obj(row, 270, 15, 92, 48);
         lv_obj_add_flag(tg, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(tg, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(tg, a->enabled ? lv_color_hex(0x2F7CF6) : lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(tg, a->enabled ? 220 : 12, 0);
+        lv_obj_set_style_bg_color(tg, lv_color_hex(a->enabled ? LIGHT_SELECTED : LIGHT_FIELD), 0);
+        lv_obj_set_style_bg_opa(tg, LV_OPA_COVER, 0);
         lv_obj_set_style_opa(tg, 205, LV_STATE_PRESSED);
         lv_obj_set_style_radius(tg, 16, 0);
         lv_obj_add_event_cb(tg, alarm_row_toggle_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * tgl = lv_label_create(tg);
         lv_label_set_text(tgl, a->enabled ? "已开" : "关闭");
         set_font(tgl, g_font_12);
-        lv_obj_set_style_text_color(tgl, lv_color_white(), 0);
+        lv_obj_set_style_text_color(tgl, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(tgl);
 
         lv_obj_t * del = c_obj(row, 384, 15, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(del, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(del, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(del, 160, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, alarm_row_del_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        lv_obj_t * dl = shelf_icon_create(del, "close", 12, 12, 24);
+        lv_obj_t * dl = light_icon(del, "close", 12, 12, 24);
         lv_obj_set_style_opa(dl, 220, 0);
     }
 }
@@ -390,7 +391,7 @@ static void build_stopwatch_tab(void)
     g_sw_time = lv_label_create(g_content);
     lv_label_set_text(g_sw_time, "00:00.00");
     set_font(g_sw_time, g_font_40 ? g_font_40 : g_font_30);
-    lv_obj_set_style_text_color(g_sw_time, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_sw_time, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(g_sw_time, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_sw_time, 0, 34);
     lv_obj_set_width(g_sw_time, SHELF_W);
@@ -398,7 +399,7 @@ static void build_stopwatch_tab(void)
     lv_obj_t * start = c_obj(g_content, 40, 128, 120, 52);
     lv_obj_add_flag(start, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(start, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(start, lv_color_hex(0x2F7CF6), 0);
+    lv_obj_set_style_bg_color(start, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(start, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(start, 20, 0);
     lv_obj_add_event_cb(start, sw_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -411,27 +412,27 @@ static void build_stopwatch_tab(void)
     lv_obj_t * lap = c_obj(g_content, 180, 128, 120, 52);
     lv_obj_add_flag(lap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(lap, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(lap, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(lap, 14, 0);
+    lv_obj_set_style_bg_color(lap, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(lap, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(lap, 20, 0);
     lv_obj_add_event_cb(lap, sw_lap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * ll = lv_label_create(lap);
     lv_label_set_text(ll, "计次");
     set_font(ll, g_font_14);
-    lv_obj_set_style_text_color(ll, lv_color_white(), 0);
+    lv_obj_set_style_text_color(ll, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(ll);
 
     lv_obj_t * reset = c_obj(g_content, 320, 128, 120, 52);
     lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(reset, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(reset, 14, 0);
+    lv_obj_set_style_bg_color(reset, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(reset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(reset, 20, 0);
     lv_obj_add_event_cb(reset, sw_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(reset);
     lv_label_set_text(rl, "清零");
     set_font(rl, g_font_14);
-    lv_obj_set_style_text_color(rl, lv_color_white(), 0);
+    lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(rl);
 
     g_sw_laps = lv_obj_create(g_content);
@@ -507,16 +508,8 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_sw_laps = NULL;
     shelf_clock_init();
 
-    lv_obj_t * title = lv_label_create(parent);
-    lv_label_set_text(title, "时钟");
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 26, 48);
-    lv_obj_t * sub = lv_label_create(parent);
-    lv_label_set_text(sub, "时间 · 闹钟 · 秒表");
-    set_font(sub, g_font_14);
-    lv_obj_set_style_text_color(sub, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(sub, 28, 98);
+    light_page(parent);
+    light_title(parent, "时钟", 52);
 
     static const char * const names[3] = {"时钟", "闹钟", "秒表"};
     for (int i = 0; i < 3; i++) {
@@ -528,7 +521,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_t * l = lv_label_create(b);
         lv_label_set_text(l, names[i]);
         set_font(l, g_font_14);
-        lv_obj_set_style_text_color(l, lv_color_white(), 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(l);
         g_tab_btns[i] = b;
     }
