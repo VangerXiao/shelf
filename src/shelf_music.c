@@ -78,6 +78,9 @@ typedef struct {
     uint64_t seek_ms;
     int * shuffle_order;
     int shuffle_pos;
+    int * queue;
+    int queue_count;
+    int qpos;
     uint64_t position_ms;
     uint64_t duration_ms;
     int resume_pending;
@@ -88,6 +91,7 @@ typedef struct {
     char title[256];
     char error[256];
     shelf_track_t * tracks;
+    int capacity;
 } daemon_t;
 
 typedef struct {
@@ -200,11 +204,31 @@ static void write_list(daemon_t * d)
     rename(SHELFD_LIST ".tmp", SHELFD_LIST);
 }
 
+static void write_queue(daemon_t * d)
+{
+    int count, qpos;
+    int * queue;
+    pthread_mutex_lock(&d->lock);
+    count = d->queue_count;
+    qpos = d->qpos;
+    queue = d->queue;
+    pthread_mutex_unlock(&d->lock);
+    (void) qpos;
+    FILE * f = fopen(SHELFD_QUEUE ".tmp", "w");
+    if (!f) return;
+    for (int i = 0; i < count && queue; i++)
+        fprintf(f, "%d\n", queue[i]);
+    fclose(f);
+    rename(SHELFD_QUEUE ".tmp", SHELFD_QUEUE);
+}
+
 static void write_state(daemon_t * d)
 {
-    int state, track, total, scanning, mode, rgain;
+    int state, track, total, scanning, mode, rgain, queue, qpos;
     uint64_t pos, duration;
     char title[256], error[256];
+    char path[SHELF_PATH_LEN], artist[SHELF_ARTIST_LEN], album[SHELF_ALBUM_LEN];
+    int track_no = 0;
     char * title_copy = title;
     char * error_copy = error;
 
@@ -217,12 +241,27 @@ static void write_state(daemon_t * d)
     duration = d->duration_ms;
     mode = d->mode;
     rgain = d->rgain;
+    queue = d->queue_count;
+    qpos = d->qpos;
     snprintf(title_copy, sizeof(title), "%s", d->title);
     snprintf(error_copy, sizeof(error), "%s", d->error);
+    path[0] = '\0';
+    artist[0] = '\0';
+    album[0] = '\0';
+    if (d->tracks && track >= 0 && track < total) {
+        shelf_track_t * tr = &d->tracks[track];
+        snprintf(path, sizeof(path), "%s", tr->path);
+        snprintf(artist, sizeof(artist), "%s", tr->tags.artist);
+        snprintf(album, sizeof(album), "%s", tr->tags.album);
+        track_no = tr->tags.track;
+    }
     pthread_mutex_unlock(&d->lock);
 
     single_line(title);
     single_line(error);
+    single_line(path);
+    single_line(artist);
+    single_line(album);
     const char * st = state == SHELF_AUDIO_PLAYING ? "playing" :
                       state == SHELF_AUDIO_PAUSED ? "paused" : "stopped";
 
@@ -235,9 +274,15 @@ static void write_state(daemon_t * d)
     fprintf(f, "position_ms=%llu\n", (unsigned long long) pos);
     fprintf(f, "duration_ms=%llu\n", (unsigned long long) duration);
     fprintf(f, "title=%s\n", title);
+    fprintf(f, "path=%s\n", path);
+    fprintf(f, "artist=%s\n", artist);
+    fprintf(f, "album=%s\n", album);
+    fprintf(f, "track_no=%d\n", track_no);
     fprintf(f, "error=%s\n", error);
     fprintf(f, "mode=%s\n", mode_name(mode));
     fprintf(f, "rgain=%s\n", rgain_name(rgain));
+    fprintf(f, "queue=%d\n", queue);
+    fprintf(f, "qpos=%d\n", qpos);
     fclose(f);
     rename(SHELFD_STATE ".tmp", SHELFD_STATE);
 }
@@ -355,6 +400,26 @@ static void shuffle_sync(daemon_t * d)
  * Caller holds d->lock. */
 static int natural_next(daemon_t * d, int index)
 {
+    if (d->queue_count > 0 && d->queue) {
+        if (d->mode == MODE_REPEAT_ONE) return index;
+        int pos = d->qpos;
+        if (pos < 0 || pos >= d->queue_count) pos = 0;
+        if (d->mode == MODE_SHUFFLE) {
+            int np = pos;
+            if (d->queue_count > 1) {
+                do { np = rand() % d->queue_count; } while (np == pos);
+            }
+            d->qpos = np;
+            return d->queue[np];
+        }
+        int np = pos + 1;
+        if (np >= d->queue_count) {
+            if (d->mode == MODE_SEQUENTIAL) return -1;
+            np = 0;
+        }
+        d->qpos = np;
+        return d->queue[np];
+    }
     if (d->total <= 0) return -1;
     if (d->mode == MODE_REPEAT_ONE) return index;
     if (d->mode == MODE_SHUFFLE) {
@@ -373,6 +438,14 @@ static int natural_next(daemon_t * d, int index)
  * Caller holds d->lock. */
 static int manual_step(daemon_t * d, int delta)
 {
+    if (d->queue_count > 0 && d->queue) {
+        int pos = d->qpos;
+        if (pos < 0 || pos >= d->queue_count) pos = 0;
+        int np = (pos + delta) % d->queue_count;
+        if (np < 0) np += d->queue_count;
+        d->qpos = np;
+        return d->queue[np];
+    }
     if (d->total <= 0) return 0;
     if (d->mode == MODE_SHUFFLE) {
         if (!d->shuffle_order && !shuffle_build(d))
@@ -1136,6 +1209,76 @@ static void * play_thread(void * arg)
 
 /* -------------------------------------------------------------- commands */
 
+/* Caller holds d->lock. */
+static int queue_find_locked(const daemon_t * d, int global_index)
+{
+    for (int i = 0; i < d->queue_count; i++)
+        if (d->queue && d->queue[i] == global_index) return i;
+    return -1;
+}
+
+/* Caller holds d->lock. */
+static void queue_drop_locked(daemon_t * d)
+{
+    free(d->queue);
+    d->queue = NULL;
+    d->queue_count = 0;
+    d->qpos = 0;
+}
+
+/* Caller holds d->lock. */
+static bool queue_load_file_locked(daemon_t * d)
+{
+    FILE * f = fopen(SHELFD_QUEUE_REQ, "r");
+    if (!f) return false;
+    int cap = 64, n = 0;
+    int * list = (int *) malloc((size_t) cap * sizeof(int));
+    if (!list) { fclose(f); return false; }
+    char line[64];
+    while (fgets(line, sizeof(line), f)) {
+        int idx = atoi(line);
+        if (idx < 0 || idx >= d->total) continue;
+        if (n == cap) {
+            int ncap = cap * 2;
+            int * grown = (int *) realloc(list, (size_t) ncap * sizeof(int));
+            if (!grown) break;
+            list = grown;
+            cap = ncap;
+        }
+        list[n++] = idx;
+    }
+    fclose(f);
+    unlink(SHELFD_QUEUE_REQ);
+    free(d->queue);
+    d->queue = list;
+    d->queue_count = n;
+    d->qpos = 0;
+    if (n <= 0) {
+        free(d->queue);
+        d->queue = NULL;
+        d->queue_count = 0;
+        return false;
+    }
+    int pos = queue_find_locked(d, d->track);
+    d->qpos = pos >= 0 ? pos : 0;
+    return true;
+}
+
+static void path_format_name(const char * path, char out[8])
+{
+    const char * dot = path ? strrchr(path, '.') : NULL;
+    if (!dot) { snprintf(out, 8, "%s", "pcm"); return; }
+    if (strcasecmp(dot, ".flac") == 0) snprintf(out, 8, "flac");
+    else if (strcasecmp(dot, ".mp3") == 0) snprintf(out, 8, "mp3");
+    else if (strcasecmp(dot, ".wav") == 0) snprintf(out, 8, "wav");
+    else if (strcasecmp(dot, ".aif") == 0 || strcasecmp(dot, ".aiff") == 0) snprintf(out, 8, "aiff");
+    else if (strcasecmp(dot, ".aac") == 0) snprintf(out, 8, "aac");
+    else if (strcasecmp(dot, ".m4a") == 0) snprintf(out, 8, "m4a");
+    else if (strcasecmp(dot, ".opus") == 0) snprintf(out, 8, "opus");
+    else if (strcasecmp(dot, ".ogg") == 0 || strcasecmp(dot, ".oga") == 0) snprintf(out, 8, "ogg");
+    else snprintf(out, 8, "pcm");
+}
+
 static void handle_command(daemon_t * d, char * line)
 {
     char * nl = strpbrk(line, "\r\n");
@@ -1144,9 +1287,15 @@ static void handle_command(daemon_t * d, char * line)
     shelf_log("command: %s", line);
 
     bool save = false;
+    bool save_queue = false;
+    bool save_list = false;
     pthread_mutex_lock(&d->lock);
     if (strcmp(line, "play") == 0) {
         if (d->total > 0) {
+            if (d->queue_count > 0) {
+                int pos = queue_find_locked(d, d->track);
+                if (pos >= 0) d->qpos = pos;
+            }
             d->state = SHELF_AUDIO_PLAYING;
             d->generation++;
             d->seek_req = 0;
@@ -1157,6 +1306,15 @@ static void handle_command(daemon_t * d, char * line)
     } else if (strncmp(line, "play ", 5) == 0) {
         int index = atoi(line + 5);
         if (index >= 0 && index < d->total) {
+            if (d->queue_count > 0) {
+                int pos = queue_find_locked(d, index);
+                if (pos >= 0) {
+                    d->qpos = pos;
+                } else {
+                    queue_drop_locked(d);
+                    save_queue = true;
+                }
+            }
             d->track = index;
             d->state = SHELF_AUDIO_PLAYING;
             d->generation++;
@@ -1171,6 +1329,124 @@ static void handle_command(daemon_t * d, char * line)
         } else {
             snprintf(d->error, sizeof(d->error), "bad track index");
         }
+    } else if (strncmp(line, "play_path ", 10) == 0) {
+        const char * path = line + 10;
+        struct stat pst;
+        if (path[0] && stat(path, &pst) == 0 && S_ISREG(pst.st_mode)) {
+            int index = -1;
+            for (int i = 0; i < d->total; i++) {
+                if (strcmp(d->tracks[i].path, path) == 0) { index = i; break; }
+            }
+            if (index < 0 && d->total < d->capacity) {
+                index = d->total;
+                shelf_track_t * tr = &d->tracks[index];
+                memset(tr, 0, sizeof(*tr));
+                if (snprintf(tr->path, sizeof(tr->path), "%s", path) < (int) sizeof(tr->path)) {
+                    tr->size = (uint64_t) pst.st_size;
+                    tr->mtime = (int64_t) pst.st_mtime;
+                    path_format_name(path, tr->format);
+                    shelf_tags_read(path, &tr->tags);
+                    if (!tr->tags.title[0]) {
+                        const char * base = strrchr(path, '/');
+                        base = base ? base + 1 : path;
+                        snprintf(tr->tags.title, sizeof(tr->tags.title), "%s", base);
+                        char * dot = strrchr(tr->tags.title, '.');
+                        if (dot && dot != tr->tags.title) *dot = '\0';
+                    }
+                    d->total++;
+                    save_list = true;
+                } else {
+                    index = -1;
+                }
+            }
+            if (index >= 0) {
+                queue_drop_locked(d);
+                save_queue = true;
+                d->track = index;
+                d->state = SHELF_AUDIO_PLAYING;
+                d->generation++;
+                d->seek_req = 0;
+                d->resume_pending = 0;
+                d->resume_ms = 0;
+                d->position_ms = 0;
+                d->duration_ms = d->tracks[index].tags.duration_ms;
+                snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
+                save = true;
+            } else {
+                snprintf(d->error, sizeof(d->error), "path queue full");
+            }
+        } else {
+            snprintf(d->error, sizeof(d->error), "file not found");
+        }
+    } else if (strcmp(line, "queue_load") == 0) {
+        if (queue_load_file_locked(d)) {
+            save = true;
+            save_queue = true;
+        }
+    } else if (strncmp(line, "queue_play ", 11) == 0) {
+        int pos = atoi(line + 11);
+        if (d->queue_count > 0 && pos >= 0 && pos < d->queue_count) {
+            int index = d->queue[pos];
+            if (index >= 0 && index < d->total) {
+                d->qpos = pos;
+                d->track = index;
+                d->state = SHELF_AUDIO_PLAYING;
+                d->generation++;
+                d->seek_req = 0;
+                d->resume_pending = 0;
+                d->resume_ms = 0;
+                d->position_ms = 0;
+                d->duration_ms = d->tracks[index].tags.duration_ms;
+                snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
+                if (d->mode == MODE_SHUFFLE) shuffle_sync(d);
+                save = true;
+            }
+        } else {
+            snprintf(d->error, sizeof(d->error), "bad queue index");
+        }
+    } else if (strncmp(line, "queue_remove ", 13) == 0) {
+        int pos = atoi(line + 13);
+        if (d->queue_count > 0 && pos >= 0 && pos < d->queue_count) {
+            for (int i = pos; i + 1 < d->queue_count; i++)
+                d->queue[i] = d->queue[i + 1];
+            d->queue_count--;
+            if (d->queue_count == 0) {
+                queue_drop_locked(d);
+                d->state = SHELF_AUDIO_STOPPED;
+                d->generation++;
+                d->seek_req = 0;
+                d->position_ms = 0;
+                d->resume_pending = 0;
+                d->resume_ms = 0;
+            } else if (pos < d->qpos) {
+                d->qpos--;
+            } else if (pos == d->qpos) {
+                if (d->qpos >= d->queue_count) d->qpos = d->queue_count - 1;
+                int index = d->queue[d->qpos];
+                if (index >= 0 && index < d->total) {
+                    d->track = index;
+                    d->generation++;
+                    d->seek_req = 0;
+                    d->resume_pending = 0;
+                    d->resume_ms = 0;
+                    d->position_ms = 0;
+                    d->duration_ms = d->tracks[index].tags.duration_ms;
+                    snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
+                }
+            }
+            save = true;
+            save_queue = true;
+        }
+    } else if (strcmp(line, "queue_clear") == 0) {
+        queue_drop_locked(d);
+        d->state = SHELF_AUDIO_STOPPED;
+        d->generation++;
+        d->seek_req = 0;
+        d->position_ms = 0;
+        d->resume_pending = 0;
+        d->resume_ms = 0;
+        save = true;
+        save_queue = true;
     } else if (strcmp(line, "toggle") == 0) {
         if (d->state == SHELF_AUDIO_STOPPED) {
             if (d->total > 0) {
@@ -1218,10 +1494,12 @@ static void handle_command(daemon_t * d, char * line)
             if (d->state == SHELF_AUDIO_STOPPED) d->state = SHELF_AUDIO_PLAYING;
             save = true;
         }
-    } else if (strncmp(line, "seek ", 5) == 0) {
-        long long ms = atoll(line + 5);
-        if (ms < 0) ms = 0;
+    } else if (strncmp(line, "seek ", 5) == 0 || strncmp(line, "seek_rel ", 9) == 0) {
+        long long ms = atoll(line + (line[4] == '_' ? 9 : 5));
         if (d->state != SHELF_AUDIO_STOPPED) {
+            long long cur = (long long) d->position_ms;
+            if (line[4] == '_') ms = cur + ms;
+            if (ms < 0) ms = 0;
             uint64_t target = (uint64_t) ms;
             if (d->duration_ms && target > d->duration_ms) target = d->duration_ms;
             if (d->resume_pending && d->state == SHELF_AUDIO_PAUSED) {
@@ -1274,6 +1552,8 @@ static void handle_command(daemon_t * d, char * line)
     }
     pthread_cond_broadcast(&d->cond);
     pthread_mutex_unlock(&d->lock);
+    if (save_queue) write_queue(d);
+    if (save_list) write_list(d);
     if (save) save_config(d);
     write_state(d);
 }
@@ -1295,6 +1575,8 @@ int main(void)
     load_config(&d);
 
     unlink(SHELFD_LIST);
+    unlink(SHELFD_QUEUE);
+    unlink(SHELFD_QUEUE_REQ);
     unlink(SHELFD_FIFO);
     if (mkfifo(SHELFD_FIFO, 0666) != 0) {
         shelf_log("mkfifo %s failed: %s", SHELFD_FIFO, strerror(errno));
@@ -1324,6 +1606,18 @@ int main(void)
     pthread_mutex_lock(&d.lock);
     d.tracks = library.tracks;
     d.total = library.count;
+    d.capacity = library.count;
+    {
+        int ncap = library.count + 64;
+        shelf_track_t * grown = (shelf_track_t *) realloc(library.tracks,
+                                                          (size_t) ncap * sizeof(*grown));
+        if (grown) {
+            library.tracks = grown;
+            d.tracks = grown;
+            d.capacity = ncap;
+            memset(grown + library.count, 0, 64 * sizeof(*grown));
+        }
+    }
     d.track = 0;
     d.scanning = 0;
     d.state = SHELF_AUDIO_STOPPED;
@@ -1366,7 +1660,7 @@ int main(void)
     write_list(&d);
     write_state(&d);
 
-    char pending[1024];
+    char pending[2048];
     size_t pending_len = 0;
     uint64_t last_state = monotonic_ms();
     uint64_t last_session_save = last_state;
@@ -1420,6 +1714,7 @@ int main(void)
     close(fifo);
     unlink(SHELFD_FIFO);
     free(d.shuffle_order);
+    free(d.queue);
     shelf_library_free(&library);
     shelf_log("shelf-musicd exited");
     return 0;

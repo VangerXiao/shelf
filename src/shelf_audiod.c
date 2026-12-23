@@ -39,6 +39,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -71,6 +72,9 @@ typedef struct {
     unsigned int rate;
     unsigned int channels;
     shelf_aout_t * aout;
+    int bt_fd;
+    pid_t bt_pid;
+    bool bt_active;
     shelf_dsp_t dsp;
     int16_t * pcm;
     size_t pending_bytes;
@@ -113,13 +117,115 @@ static int volume_percent_to_sw_gain(int percent)
 static void apply_volume(void)
 {
     int raw = volume_percent_to_raw(g.volume);
-    /* The internal codec has hardware volume; USB DACs use software gain. */
-    int hw = strcmp(g.output, "usb_dac") == 0 ? 0 : shelf_aout_set_volume_raw(0, raw);
+    /* The internal codec has hardware volume; USB DACs and Bluetooth use
+     * software gain. */
+    int hw = strcmp(g.output, "internal") == 0 ? shelf_aout_set_volume_raw(0, raw) : 0;
     g.use_sw_gain = hw ? 0 : 1;
     g.sw_gain_percent = hw ? 100 : volume_percent_to_sw_gain(g.volume);
     shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%d%%%s",
               g.volume, raw, hw ? "yes" : "no", g.sw_gain_percent,
               g.muted ? " (muted)" : "");
+}
+
+/* ---- Bluetooth output via BlueALSA's ALSA plugin (aplay child) ---- */
+
+static bool bt_output_open(unsigned int rate)
+{
+    if (rate == 0) return false;
+    if (g.bt_active) {
+        close(g.bt_fd);
+        g.bt_fd = -1;
+        if (g.bt_pid > 0) {
+            kill(g.bt_pid, SIGTERM);
+            waitpid(g.bt_pid, NULL, WNOHANG);
+        }
+        g.bt_active = false;
+    }
+    int p[2];
+    if (pipe(p) != 0) return false;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(p[0]);
+        close(p[1]);
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        dup2(p[0], STDIN_FILENO);
+        int log = open("/tmp/shelf-audiod-bt.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (log >= 0) {
+            dup2(log, STDOUT_FILENO);
+            dup2(log, STDERR_FILENO);
+            if (log > 2) close(log);
+        }
+        close(p[0]);
+        close(p[1]);
+        char rbuf[16];
+        snprintf(rbuf, sizeof(rbuf), "%u", rate);
+        char * argv[] = {
+            (char *) "/usr/bin/aplay", (char *) "-q", (char *) "-D", (char *) "bluealsa",
+            (char *) "-t", (char *) "raw", (char *) "-f", (char *) "S16_LE",
+            (char *) "-r", rbuf, (char *) "-c", (char *) "2",
+            (char *) "--period-time=100000", NULL
+        };
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(p[0]);
+    int flags = fcntl(p[1], F_GETFL, 0);
+    if (flags >= 0) fcntl(p[1], F_SETFL, flags | O_NONBLOCK);
+    g.bt_fd = p[1];
+    g.bt_pid = pid;
+    g.bt_active = true;
+    shelf_log("output: Bluetooth aplay opened at %uHz (pid %d)", rate, (int) pid);
+    return true;
+}
+
+static void bt_output_close(void)
+{
+    if (!g.bt_active) return;
+    g.bt_active = false;
+    if (g.bt_fd >= 0) {
+        close(g.bt_fd);
+        g.bt_fd = -1;
+    }
+    if (g.bt_pid > 0) {
+        for (int i = 0; i < 30; i++) {
+            pid_t w = waitpid(g.bt_pid, NULL, WNOHANG);
+            if (w == g.bt_pid || (w < 0 && errno == ECHILD)) { g.bt_pid = -1; break; }
+            usleep(10000);
+        }
+        if (g.bt_pid > 0) {
+            kill(g.bt_pid, SIGTERM);
+            waitpid(g.bt_pid, NULL, 0);
+            g.bt_pid = -1;
+        }
+    }
+}
+
+static int bt_output_write(const int16_t * pcm, uint32_t frames)
+{
+    if (!g.bt_active || g.bt_fd < 0) return -1;
+    const char * p = (const char *) pcm;
+    size_t left = (size_t) frames * 2 * sizeof(int16_t);
+    uint64_t deadline = monotonic_ms() + 500;
+    while (left > 0) {
+        ssize_t n = write(g.bt_fd, p, left);
+        if (n > 0) {
+            p += n;
+            left -= (size_t) n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (monotonic_ms() >= deadline) return -1;
+            struct pollfd pf = { .fd = g.bt_fd, .events = POLLOUT };
+            poll(&pf, 1, 20);
+            continue;
+        }
+        return -1;
+    }
+    return 0;
 }
 
 static void write_state(void)
@@ -192,6 +298,7 @@ static void stream_reset(const char * reason)
         shelf_aout_close(g.aout);
         g.aout = NULL;
     }
+    bt_output_close();
     free(g.pcm);
     g.pcm = NULL;
     g.pending_bytes = 0;
@@ -215,6 +322,7 @@ static void stream_finish_drain(void)
 
 static const char * effective_output(void)
 {
+    if (strcmp(g.output_pref, "bluetooth") == 0) return "bluetooth";
     if (strcmp(g.output_pref, "usb_dac") == 0 && g.usb_present) return "usb_dac";
     return "internal";
 }
@@ -230,12 +338,18 @@ static int output_card_for(const char * name)
 static int retarget_output(const char * target)
 {
     if (strcmp(g.output, target) == 0) return 0;
-    if (g.client_fd >= 0 && g.aout) {
-        shelf_aout_t * na = shelf_aout_open(output_card_for(target), 0,
-                                            g.rate, g.channels);
-        if (!na) return -1;
-        shelf_aout_close(g.aout);
-        g.aout = na;
+    if (g.client_fd >= 0) {
+        if (strcmp(target, "bluetooth") == 0) {
+            if (!bt_output_open(g.rate)) return -1;
+            if (g.aout) { shelf_aout_close(g.aout); g.aout = NULL; }
+        } else {
+            shelf_aout_t * na = shelf_aout_open(output_card_for(target), 0,
+                                                g.rate, g.channels);
+            if (!na) return -1;
+            bt_output_close();
+            if (g.aout) shelf_aout_close(g.aout);
+            g.aout = na;
+        }
     }
     snprintf(g.output, sizeof(g.output), "%s", target);
     shelf_log("output: route %s", g.output);
@@ -245,6 +359,8 @@ static int retarget_output(const char * target)
 static void update_output_presence(void)
 {
     shelf_aout_prepare_host_mode();
+    if (strcmp(g.output_pref, "bluetooth") == 0 && g.client_fd < 0)
+        snprintf(g.output, sizeof(g.output), "bluetooth");
     shelf_aout_device_t devs[SHELF_AOUT_MAX_DEVICES];
     int n = shelf_aout_list_devices(devs, SHELF_AOUT_MAX_DEVICES);
     bool usb = false;
@@ -279,6 +395,11 @@ static void update_output_presence(void)
         if (g.client_fd >= 0) stream_reset("output removed");
         snprintf(g.output, sizeof(g.output), "internal");
         apply_volume();
+    } else if (strcmp(target, "bluetooth") == 0) {
+        if (retarget_output("bluetooth") != 0)
+            shelf_log("output: cannot open Bluetooth output");
+        else
+            apply_volume();
     } else if (retarget_output("usb_dac") != 0) {
         shelf_log("output: cannot open USB DAC %s", g.usb_label);
     } else {
@@ -301,6 +422,8 @@ static void load_output_cfg(void)
         const char * v = line + 7;
         if (strcmp(v, "usb_dac") == 0)
             snprintf(g.output_pref, sizeof(g.output_pref), "usb_dac");
+        else if (strcmp(v, "bluetooth") == 0)
+            snprintf(g.output_pref, sizeof(g.output_pref), "bluetooth");
         else if (strcmp(v, "internal") == 0)
             snprintf(g.output_pref, sizeof(g.output_pref), "internal");
     }
@@ -336,6 +459,8 @@ static int process_frames(int16_t * pcm, uint32_t frames)
         for (uint32_t i = 0; i < frames * 2; i++)
             pcm[i] = (int16_t) ((int32_t) pcm[i] * gain / 100);
     }
+    if (g.bt_active) return bt_output_write(pcm, frames);
+    if (!g.aout) return -1;
     return shelf_aout_write(g.aout, pcm, frames);
 }
 
@@ -470,7 +595,7 @@ static void eq_changed(void)
         shelf_log("cannot write %s: %s", SHELF_AUDIOD_EQ, strerror(errno));
     g.eq_dirty = true;
     g.eq_dirty_since = monotonic_ms();
-    if (g.client_fd >= 0 && g.aout)
+    if (g.client_fd >= 0 && (g.aout || g.bt_active))
         shelf_dsp_configure(&g.dsp, &g.eq);
     write_state();
 }
@@ -509,10 +634,14 @@ static void handle_ctl_line(int fd, char * line)
         reply_line(fd, "ok muted=%d", g.muted ? 1 : 0);
     } else if (strncmp(cmd, "set_output ", 11) == 0) {
         const char * name = cmd + 11;
-        if (strcmp(name, "internal") != 0 && strcmp(name, "usb_dac") != 0) {
+        if (strcmp(name, "internal") != 0 && strcmp(name, "usb_dac") != 0 &&
+            strcmp(name, "bluetooth") != 0) {
             reply_line(fd, "err unsupported_output");
         } else if (strcmp(name, "usb_dac") == 0 && !g.usb_present) {
             reply_line(fd, "err no_usb_dac");
+        } else if (strcmp(name, "bluetooth") == 0 &&
+                   access("/sys/class/bluetooth/hci0", F_OK) != 0) {
+            reply_line(fd, "err no_bluetooth");
         } else if (retarget_output(name) != 0) {
             reply_line(fd, "err output_unavailable");
         } else {
@@ -825,17 +954,28 @@ static void handle_pcm_accept(int pcm_fd)
 
     const char * target = effective_output();
     int card = output_card_for(target);
-    shelf_aout_t * aout = shelf_aout_open(card, 0, (unsigned int) rate,
-                                          (unsigned int) channels);
-    if (!aout) {
-        reply_line(fd, "err output_unavailable");
-        close(fd);
-        return;
+    shelf_aout_t * aout = NULL;
+    bool is_bt = strcmp(target, "bluetooth") == 0;
+    if (is_bt) {
+        if (!bt_output_open((unsigned int) rate)) {
+            reply_line(fd, "err output_unavailable");
+            close(fd);
+            return;
+        }
+    } else {
+        aout = shelf_aout_open(card, 0, (unsigned int) rate,
+                               (unsigned int) channels);
+        if (!aout) {
+            reply_line(fd, "err output_unavailable");
+            close(fd);
+            return;
+        }
     }
     size_t frame_bytes = (size_t) channels * sizeof(int16_t);
     int16_t * pcm = (int16_t *) malloc((size_t) MAX_PENDING_FRAMES * frame_bytes);
     if (!pcm) {
-        shelf_aout_close(aout);
+        if (aout) shelf_aout_close(aout);
+        else bt_output_close();
         reply_line(fd, "err out_of_memory");
         close(fd);
         return;

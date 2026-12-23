@@ -205,6 +205,12 @@
  * 2 full re-renders" into "2 renders + N cheap bitmap blits". */
 #define LV_USE_SNAPSHOT 1
 
+/* Shared Chinese pinyin input method for Shelf's reusable keyboard. */
+#define LV_USE_IME_PINYIN 1
+#define LV_IME_PINYIN_USE_DEFAULT_DICT 1
+#define LV_IME_PINYIN_CAND_TEXT_NUM 6
+#define LV_IME_PINYIN_USE_K9_MODE 0
+
 /* Player layouts: named widgets (lv_obj_set_name / lv_obj_find_by_name) let
  * the C binder wire up a layout by role, and LV_USE_XML enables the XML
  * engine vendored under third_party/lv_xml (LVGL 9.5 dropped it; see

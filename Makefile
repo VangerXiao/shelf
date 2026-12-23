@@ -17,6 +17,10 @@ OPUS_DIR := third_party/opus
 OPUSFILE_DIR := third_party/opusfile
 OGG_DIR := third_party/libogg
 OGG_CONFIG_DIR := third_party/libogg_vendor_config
+DBUS_DIR := third_party/dbus
+DBUS_CONFIG_DIR := third_party/dbus_vendor_config
+JPEG_DIR := third_party/jpeg
+JPEG_CONFIG_DIR := third_party/jpeg_vendor_config
 FAAD2_INC := -I$(FAAD2_DIR)/include -I$(FAAD2_DIR)/libfaad
 OPUS_INC := -I$(OPUS_DIR)/include -I$(OPUS_DIR)/celt -I$(OPUS_DIR)/silk -I$(OPUS_DIR)/silk/fixed
 OPUSFILE_INC := -I$(OPUSFILE_DIR)/include -I$(OPUS_DIR)/include -I$(OGG_DIR)/include -I$(OGG_CONFIG_DIR)
@@ -42,6 +46,7 @@ TARGET_ARCH_CFLAGS := -O2 -g -Wall -march=mips32r2 -mabi=32 -mfp32 -mno-odd-spre
 TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_AUDIO_DECODERS \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
 	-Ithird_party/alac -Ithird_party/tinyalsa/include -Ithird_party/tinyalsa/src \
+	-I$(DBUS_CONFIG_DIR) -I$(DBUS_DIR) -I$(JPEG_CONFIG_DIR) -I$(JPEG_DIR) \
 	$(FAAD2_INC) $(OPUS_INC) $(OPUSFILE_INC)
 
 HOST_LDFLAGS := -lpthread -lm
@@ -79,6 +84,10 @@ VIDEO_HOST_OBJS := $(BUILD_HOST)/video/shelf_mpegps.o $(BUILD_HOST)/video/shelf_
 	$(BUILD_HOST)/tools/test_video_mpeg1.o
 VIDEO_TARGET_OBJS := $(BUILD_TARGET)/video/shelf_mpegps.o $(BUILD_TARGET)/video/shelf_mpeg2_alloc.o \
 	$(BUILD_TARGET)/tools/test_video_mpeg1.o
+VIDEO_PLAYER_SRCS := src/video/shelf_mpegps.c src/video/shelf_mpeg2_alloc.c \
+	src/video/shelf_video_main.c src/shelf_audioc.c src/shelf_log.c
+HOST_VIDEO_PLAYER_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(VIDEO_PLAYER_SRCS))
+TARGET_VIDEO_PLAYER_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(VIDEO_PLAYER_SRCS))
 
 HOST_CJSON := $(BUILD_HOST)/cjson/cJSON.o
 TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
@@ -87,9 +96,15 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_storage.c src/shelf_audio.c src/shelf_audioc.c src/shelf_eq.c \
 	src/shelf_artist.c src/shelf_embedded.c src/shelf_lyrics.c \
 	src/shelf_music_style.c src/shelf_blur.c src/shelf_drawer.c src/shelf_fx_ui.c \
+	src/shelf_power.c src/shelf_battery.c src/shelf_keys.c src/shelf_ime.c \
+	src/shelf_notes.c src/shelf_clock.c src/shelf_video_launcher.c src/shelf_wps.c \
+	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c \
+	src/shelf_lockscreen.c \
+	src/shelf_net.c src/shelf_wifi.c src/shelf_bt.c src/shelf_otg.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
-	src/app_calculator.c src/app_notes.c src/app_settings.c
+	src/app_calculator.c src/app_notes.c src/app_settings.c \
+	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
@@ -120,6 +135,24 @@ OGG_OBJS := $(patsubst $(OGG_DIR)/src/%.c,$(BUILD_TARGET_THIRD)/libogg/%.o,$(OGG
 OPUSFILE_OBJS := $(patsubst $(OPUSFILE_DIR)/src/%.c,$(BUILD_TARGET_THIRD)/opusfile/%.o,$(OPUSFILE_SRCS))
 TARGET_DECODER_LIBS := $(FAAD2_OBJS) $(OPUS_OBJS) $(OGG_OBJS) $(OPUSFILE_OBJS)
 
+DBUS_SRCS := $(filter-out %-win.c %-win32.c %wince-glue.c $(DBUS_DIR)/dbus/dbus-server%.c \
+	$(DBUS_DIR)/dbus/dbus-spawn-unix.c $(DBUS_DIR)/dbus/dbus-test%.c \
+	$(DBUS_DIR)/dbus/dbus-uuidgen.c $(DBUS_DIR)/dbus/dbus-pollable-set-epoll.c \
+	$(DBUS_DIR)/dbus/dbus-message-util.c, \
+	$(sort $(shell find $(DBUS_DIR)/dbus -maxdepth 1 -name '*.c')))
+DBUS_CFLAGS := $(TARGET_ARCH_CFLAGS) -O2 -w -D_GNU_SOURCE -DDBUS_COMPILATION \
+	-DDBUS_STATIC_BUILD -I$(DBUS_CONFIG_DIR) -I$(DBUS_DIR)
+TARGET_DBUS_OBJS := $(patsubst $(DBUS_DIR)/dbus/%.c,$(BUILD_TARGET)/third_party/dbus/%.o,$(DBUS_SRCS))
+
+JPEG_SRCS := $(addprefix $(JPEG_DIR)/, jcapimin.c jcapistd.c jcarith.c jccoefct.c jccolor.c \
+	jcdctmgr.c jchuff.c jcinit.c jcmainct.c jcmarker.c jcmaster.c jcparam.c \
+	jcprepct.c jcsample.c jdapimin.c jdapistd.c jdatasrc.c jdcoefct.c jdcolor.c \
+	jddctmgr.c jdhuff.c jdinput.c jdmainct.c jdmarker.c jdmaster.c jdmerge.c \
+	jdpostct.c jdsample.c jdtrans.c jdarith.c jaricom.c jcomapi.c jerror.c jmemmgr.c jmemnobs.c \
+	jutils.c jidctint.c jidctfst.c jidctflt.c jfdctint.c jfdctfst.c jfdctflt.c jquant1.c jquant2.c)
+JPEG_CFLAGS := $(TARGET_ARCH_CFLAGS) -O2 -w -I$(JPEG_CONFIG_DIR) -I$(JPEG_DIR)
+TARGET_JPEG_OBJS := $(patsubst $(JPEG_DIR)/%.c,$(BUILD_TARGET)/third_party/jpeg/%.o,$(JPEG_SRCS))
+
 HOST_UI_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_UI_SRCS))
 TARGET_UI_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(TARGET_UI_SRCS))
 HOST_AUDIOD_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(HOST_AUDIOD_SRCS))
@@ -139,8 +172,8 @@ TARGET_SRC_DEPS := $(patsubst src/%.c,$(BUILD_TARGET)/%.d,$(sort $(TARGET_UI_SRC
 
 all: host target
 
-host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd
-target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd
+host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd $(BUILD_HOST)/shelf-video
+target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd $(BUILD_TARGET)/shelf-video
 test-daemon: $(BUILD_TARGET)/shelf-audiod_test $(BUILD_TARGET)/shelf-musicd_test
 video-test: $(BUILD_HOST)/video_test $(BUILD_TARGET)/video_test
 
@@ -192,9 +225,17 @@ $(BUILD_TARGET_THIRD)/libogg/%.o: $(OGG_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(OGG_CFLAGS) -c $< -o $@
 
-$(BUILD_TARGET_THIRD)/opusfile/%.o: $(OPUSFILE_DIR)/src/%.c
+$(BUILD_TARGET)/third_party/opusfile/%.o: $(OPUSFILE_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(OPUSFILE_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/third_party/dbus/%.o: $(DBUS_DIR)/dbus/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(DBUS_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/third_party/jpeg/%.o: $(JPEG_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(JPEG_CFLAGS) -c $< -o $@
 
 $(BUILD_HOST)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p $(dir $@)
@@ -229,7 +270,7 @@ $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
 $(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST) $(HOST_ALAC_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
-$(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON)
+$(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON) $(TARGET_DBUS_OBJS) $(TARGET_JPEG_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)
@@ -248,6 +289,12 @@ $(BUILD_HOST)/video_test: $(VIDEO_HOST_OBJS) $(MPEG2_HOST_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_TARGET)/video_test: $(VIDEO_TARGET_OBJS) $(MPEG2_TARGET_OBJS)
+	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_HOST)/shelf-video: $(HOST_VIDEO_PLAYER_OBJS) $(MPEG2_HOST_OBJS)
+	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-video: $(TARGET_VIDEO_PLAYER_OBJS) $(MPEG2_TARGET_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 clean:

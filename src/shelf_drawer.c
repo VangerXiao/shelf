@@ -10,9 +10,9 @@
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
 #include "shelf_eq.h"
+#include "shelf_power.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,11 +75,6 @@ static uint16_t * g_blur_pixels;
 static bool g_syncing;
 static uint32_t g_last_refresh;
 
-static char g_backlight_path[320];
-static int g_backlight_max;
-static bool g_have_backlight;
-static int g_brightness = 62;
-
 static const char * const tile_titles[TILE_COUNT] = {
     "音效", "淡入淡出", "低音增强", "哈斯环绕",
     "交叉馈送", "抗疲劳", "立体声", "输出",
@@ -105,54 +100,6 @@ static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
 static void set_font(lv_obj_t * label, lv_font_t * font)
 {
     if (font) lv_obj_set_style_text_font(label, font, 0);
-}
-
-static int read_int_file(const char * path)
-{
-    FILE * f = fopen(path, "r");
-    if (!f) return -1;
-    int v = -1;
-    if (fscanf(f, "%d", &v) != 1) v = -1;
-    fclose(f);
-    return v;
-}
-
-static void brightness_probe(void)
-{
-    DIR * d = opendir("/sys/class/backlight");
-    if (!d) return;
-    struct dirent * ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-        char maxp[320], cursp[320];
-        snprintf(maxp, sizeof(maxp), "/sys/class/backlight/%s/max_brightness", ent->d_name);
-        snprintf(cursp, sizeof(cursp), "/sys/class/backlight/%s/brightness", ent->d_name);
-        int maxv = read_int_file(maxp);
-        if (maxv <= 0) continue;
-        snprintf(g_backlight_path, sizeof(g_backlight_path), "%s", cursp);
-        g_backlight_max = maxv;
-        g_have_backlight = true;
-        int curv = read_int_file(cursp);
-        if (curv >= 0) g_brightness = (curv * 100 + maxv / 2) / maxv;
-        if (g_brightness < 5) g_brightness = 5;
-        if (g_brightness > 100) g_brightness = 100;
-        break;
-    }
-    closedir(d);
-}
-
-static void brightness_set(int pct)
-{
-    if (pct < 5) pct = 5;
-    if (pct > 100) pct = 100;
-    g_brightness = pct;
-    if (!g_have_backlight) return;
-    int val = (g_backlight_max * pct + 50) / 100;
-    if (val < 1) val = 1;
-    FILE * f = fopen(g_backlight_path, "w");
-    if (!f) return;
-    fprintf(f, "%d\n", val);
-    fclose(f);
 }
 
 static void anim_y_cb(void * var, int32_t v)
@@ -249,10 +196,11 @@ static void refresh_states(void)
         if (g_sliders[0].value) lv_label_set_text(g_sliders[0].value, buf);
     }
     if (g_sliders[1].slider) {
+        int bright = shelf_power_brightness_get();
         if (!lv_obj_has_state(g_sliders[1].slider, LV_STATE_PRESSED))
-            lv_slider_set_value(g_sliders[1].slider, g_brightness, LV_ANIM_OFF);
+            lv_slider_set_value(g_sliders[1].slider, bright, LV_ANIM_OFF);
         char buf[16];
-        snprintf(buf, sizeof(buf), "%d%%", g_brightness);
+        snprintf(buf, sizeof(buf), "%d%%", bright);
         if (g_sliders[1].value) lv_label_set_text(g_sliders[1].value, buf);
     }
     g_syncing = false;
@@ -331,7 +279,7 @@ static void slider_changed_cb(lv_event_t * e)
     if (s->kind == 0)
         shelf_audioc_command("set_volume %d", v);
     else
-        brightness_set(v);
+        shelf_power_brightness_set(v);
 }
 
 static lv_obj_t * make_slider_row(lv_obj_t * parent, int y, const char * glyph,
@@ -624,9 +572,9 @@ static void drawer_build(void)
     lv_obj_set_style_text_align(g_hint, LV_TEXT_ALIGN_CENTER, 0);
 
     build_tiles(g_panel);
-    brightness_probe();
     make_slider_row(g_panel, 302, "音", "系统音量", 0x3B82F6, 0, 60, true);
-    make_slider_row(g_panel, 374, "亮", "屏幕亮度", 0xF59E0B, 1, g_brightness, true);
+    make_slider_row(g_panel, 374, "亮", "屏幕亮度", 0xF59E0B, 1,
+                    shelf_power_brightness_get(), true);
     build_music_card(g_panel);
 
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_HIDDEN);
@@ -648,7 +596,6 @@ void shelf_drawer_init(shelf_drawer_open_app_cb open_app)
     memset(g_tiles, 0, sizeof(g_tiles));
     memset(&g_blur_dsc, 0, sizeof(g_blur_dsc));
     g_blur_pixels = NULL;
-    brightness_probe();
     drawer_build();
 }
 

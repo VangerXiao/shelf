@@ -11,6 +11,8 @@
 #define SHELFD_FIFO  "/tmp/shelfd.fifo"
 #define SHELFD_STATE "/tmp/shelfd.state"
 #define SHELFD_LIST  "/tmp/shelfd.list"
+#define SHELFD_QUEUE "/tmp/shelfd.queue"
+#define SHELFD_QUEUE_REQ "/tmp/shelfd.queue.req"
 
 #define SHELF_AUDIO_PATH_LEN 768
 
@@ -28,9 +30,15 @@ typedef struct {
     uint64_t position_ms;
     uint64_t duration_ms;
     char title[256];
+    char path[SHELF_AUDIO_PATH_LEN];
+    char artist[SHELF_ARTIST_LEN];
+    char album[SHELF_ALBUM_LEN];
+    int track_no;
     char error[256];
     char mode[16];     /* sequential, repeat_all, repeat_one, shuffle */
     char rgain[8];     /* off, track, album */
+    int queue;         /* active playback queue length, 0 = use whole library */
+    int qpos;          /* current position inside the queue */
 } shelf_audio_state_t;
 
 /* One row of /tmp/shelfd.list. */
@@ -51,6 +59,10 @@ int shelf_audio_command(const char * fmt, ...);
 bool shelf_audio_read_state(shelf_audio_state_t * out);
 int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count);
 void shelf_audio_free_list(shelf_audio_track_t * tracks, int count);
+
+/* Independent playback queue: global track indices in play order. */
+int shelf_audio_write_queue(const int * indices, int count);
+int shelf_audio_read_queue(int * indices, int max, int * count);
 
 void shelf_audio_track_title(const char * path, char * out, size_t size);
 void shelf_audio_format_time(uint64_t ms, char * out, size_t size);

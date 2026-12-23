@@ -6,6 +6,12 @@
 #include "shelf_notify.h"
 #include "shelf_notify_ui.h"
 #include "shelf_drawer.h"
+#include "shelf_ime.h"
+#include "shelf_wifi.h"
+#include "shelf_bt.h"
+#include "shelf_otg.h"
+#include "shelf_gallery.h"
+#include "shelf_lockscreen.h"
 
 void shelf_settings_preview_scroll(int y);
 
@@ -53,6 +59,43 @@ static lv_obj_t * find_label(lv_obj_t * obj, const char * text)
         if (found) return found;
     }
     return NULL;
+}
+
+static lv_obj_t * find_textarea(lv_obj_t * obj)
+{
+    uint32_t n = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t * child = lv_obj_get_child(obj, (int32_t) i);
+        if (lv_obj_check_type(child, &lv_textarea_class)) return child;
+        lv_obj_t * found = find_textarea(child);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static bool click_label(const char * text)
+{
+    lv_obj_t * l = find_label(lv_screen_active(), text);
+    if (!l && lv_layer_top()) l = find_label(lv_layer_top(), text);
+    if (!l) return false;
+    lv_obj_t * p = lv_obj_get_parent(l);
+    lv_obj_send_event(p ? p : l, LV_EVENT_SHORT_CLICKED, NULL);
+    return true;
+}
+
+static void write_fake_playing_state(void)
+{
+    FILE * f = fopen("/tmp/shelfd.state", "w");
+    if (!f) return;
+    fprintf(f, "state=playing\ntrack=1\ntotal=8\nscanning=0\n"
+               "position_ms=72000\nduration_ms=245000\n"
+               "title=test-heaac\nerror=\nmode=repeat_all\nrgain=off\n"
+               "queue=4\nqpos=1\n");
+    fclose(f);
+    f = fopen("/tmp/shelfd.queue", "w");
+    if (!f) return;
+    fprintf(f, "1\n2\n3\n0\n");
+    fclose(f);
 }
 
 static void save(const char * dir, const char * name)
@@ -257,6 +300,248 @@ int main(int argc, char ** argv)
             advance(500);
             save(dir, "music_lyrics.raw");
         }
+        return 0;
+    }
+
+    if (strcmp(only, "music-list") == 0 || strcmp(only, "music-wps") == 0 ||
+        strcmp(only, "music-wps-lyrics") == 0 ||
+        strcmp(only, "music-wps-compas") == 0 ||
+        strcmp(only, "music-wps-minimal") == 0 ||
+        strcmp(only, "music-queue") == 0) {
+        write_fake_playing_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        if (strcmp(only, "music-wps") == 0 || strcmp(only, "music-wps-lyrics") == 0 ||
+            strcmp(only, "music-wps-compas") == 0 ||
+            strcmp(only, "music-wps-minimal") == 0) {
+            shelf_music_ui_preview_wps();
+            if (strcmp(only, "music-wps-compas") == 0)
+                shelf_music_ui_preview_wps_layout(1);
+            else if (strcmp(only, "music-wps-minimal") == 0)
+                shelf_music_ui_preview_wps_layout(2);
+            if (strcmp(only, "music-wps-lyrics") == 0)
+                shelf_music_ui_preview_wps_lyrics();
+            advance(500);
+        } else if (strcmp(only, "music-queue") == 0) {
+            shelf_music_ui_preview_list();
+            advance(400);
+            shelf_music_ui_preview_queue();
+            advance(500);
+        } else {
+            shelf_music_ui_preview_list();
+            advance(500);
+        }
+        save(dir, only);
+        return 0;
+    }
+
+    if (strcmp(only, "calc-result") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("calculator");
+        advance(800);
+        static const char * const seq[] = {"1", "2", "×", "3", "+", "4"};
+        for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
+            click_label(seq[i]);
+            advance(80);
+        }
+        click_label("=");
+        advance(500);
+        save(dir, "calc_result.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "ime-notes") == 0 || strcmp(only, "ime-cn") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("notes");
+        advance(900);
+        click_label("＋ 新建");
+        advance(600);
+        lv_obj_t * ta = find_textarea(lv_screen_active());
+        if (ta) lv_obj_send_event(ta, LV_EVENT_CLICKED, NULL);
+        advance(600);
+        if (strcmp(only, "ime-cn") == 0) {
+            shelf_ime_preview_set_cn(true);
+            advance(200);
+            shelf_ime_preview_type("ni");
+            advance(400);
+        }
+        save(dir, strcmp(only, "ime-cn") == 0 ? "ime_cn.raw" : "ime_notes.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-wifi") == 0 || strcmp(only, "settings-bt") == 0 ||
+        strcmp(only, "settings-bt-dac") == 0 || strcmp(only, "settings-otg") == 0) {
+        if (strcmp(only, "settings-wifi") == 0) {
+            shelf_wifi_state_t ws;
+            memset(&ws, 0, sizeof(ws));
+            ws.enabled = true;
+            ws.associated = true;
+            snprintf(ws.ssid, sizeof(ws.ssid), "HomeWiFi");
+            snprintf(ws.ip, sizeof(ws.ip), "192.168.1.23");
+            ws.signal = 3;
+            ws.ap_count = 3;
+            snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "HomeWiFi");
+            ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true;
+            snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "ChinaNet-5G");
+            ws.aps[1].signal = 3; ws.aps[1].secured = true;
+            snprintf(ws.aps[2].ssid, sizeof(ws.aps[2].ssid), "Guest");
+            ws.aps[2].signal = 1; ws.aps[2].secured = false;
+            ws.saved_count = 1;
+            snprintf(ws.saved[0].ssid, sizeof(ws.saved[0].ssid), "HomeWiFi");
+            ws.saved[0].id = 0; ws.saved[0].current = true;
+            shelf_wifi_preview_set(&ws);
+        } else if (strcmp(only, "settings-bt") == 0) {
+            shelf_bt_state_t bs;
+            memset(&bs, 0, sizeof(bs));
+            bs.enabled = true;
+            bs.adapter_present = true;
+            bs.connected = true;
+            bs.audio_connected = true;
+            snprintf(bs.conn_mac, sizeof(bs.conn_mac), "30:21:40:AA:BB:CC");
+            snprintf(bs.conn_name, sizeof(bs.conn_name), "WH-1000XM5");
+            bs.dev_count = 3;
+            bs.transmit_enabled = true;
+            bs.transmit_active = true;
+            snprintf(bs.message, sizeof(bs.message), "蓝牙发射已开启");
+            snprintf(bs.devs[0].mac, sizeof(bs.devs[0].mac), "30:21:40:AA:BB:CC");
+            snprintf(bs.devs[0].name, sizeof(bs.devs[0].name), "WH-1000XM5");
+            bs.devs[0].paired = true; bs.devs[0].connected = true; bs.devs[0].rssi = -45;
+            snprintf(bs.devs[1].mac, sizeof(bs.devs[1].mac), "40:11:22:33:44:55");
+            snprintf(bs.devs[1].name, sizeof(bs.devs[1].name), "Redmi Buds 5");
+            bs.devs[1].rssi = -62;
+            snprintf(bs.devs[2].mac, sizeof(bs.devs[2].mac), "50:66:77:88:99:AA");
+            snprintf(bs.devs[2].name, sizeof(bs.devs[2].name), "JBL Flip 6");
+            bs.devs[2].paired = true; bs.devs[2].rssi = -70;
+            shelf_bt_preview_set(&bs);
+        } else if (strcmp(only, "settings-bt-dac") == 0) {
+            shelf_bt_state_t bs;
+            memset(&bs, 0, sizeof(bs));
+            bs.enabled = true;
+            bs.adapter_present = true;
+            bs.dac_mode = true;
+            bs.dac_receiving = true;
+            bs.connected = true;
+            bs.dac_phone_control = true;
+            snprintf(bs.conn_mac, sizeof(bs.conn_mac), "7C:11:22:33:44:55");
+            snprintf(bs.conn_name, sizeof(bs.conn_name), "Xiaomi 14");
+            snprintf(bs.dac_mac, sizeof(bs.dac_mac), "7C:11:22:33:44:55");
+            snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+            snprintf(bs.dac_title, sizeof(bs.dac_title), "夜曲");
+            snprintf(bs.dac_artist, sizeof(bs.dac_artist), "周杰伦");
+            snprintf(bs.dac_album, sizeof(bs.dac_album), "十一月的萧邦");
+            bs.dac_duration_ms = 225000;
+            bs.dac_position_ms = 47000;
+            if (access("/r1fw/work/shelf_preview/bt_cover.jpg", R_OK) == 0)
+                snprintf(bs.dac_art_path, sizeof(bs.dac_art_path),
+                         "/r1fw/work/shelf_preview/bt_cover.jpg");
+            snprintf(bs.message, sizeof(bs.message), "蓝牙 DAC 正在接收：Xiaomi 14");
+            shelf_bt_preview_set(&bs);
+        } else {
+            shelf_otg_state_t os;
+            memset(&os, 0, sizeof(os));
+            os.enabled = true;
+            os.count = 1;
+            snprintf(os.drives[0].device, sizeof(os.drives[0].device), "sda1");
+            snprintf(os.drives[0].mount, sizeof(os.drives[0].mount), "/card/USB1");
+            snprintf(os.drives[0].label, sizeof(os.drives[0].label), "SANDISK");
+            snprintf(os.drives[0].fstype, sizeof(os.drives[0].fstype), "exfat");
+            shelf_otg_preview_set(&os);
+        }
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label(strcmp(only, "settings-wifi") == 0 ? "无线网络" :
+                    (strcmp(only, "settings-bt") == 0 || strcmp(only, "settings-bt-dac") == 0) ? "蓝牙" :
+                    "USB OTG");
+        advance(600);
+        const char * name = strcmp(only, "settings-wifi") == 0 ? "settings_wifi.raw" :
+                            strcmp(only, "settings-bt") == 0 ? "settings_bt.raw" :
+                            strcmp(only, "settings-bt-dac") == 0 ? "settings_bt_dac.raw" :
+                                                              "settings_otg.raw";
+        save(dir, name);
+        return 0;
+    }
+
+    if (strcmp(only, "settings-wps") == 0 || strcmp(only, "settings-keys") == 0 ||
+        strcmp(only, "settings-search") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        if (strcmp(only, "settings-wps") == 0) {
+            click_label("播放界面");
+            advance(600);
+            save(dir, "settings_wps.raw");
+        } else if (strcmp(only, "settings-keys") == 0) {
+            click_label("按键设置");
+            advance(600);
+            save(dir, "settings_keys.raw");
+        } else {
+            lv_obj_t * ta = find_textarea(lv_screen_active());
+            if (ta) lv_textarea_set_text(ta, "按键");
+            advance(400);
+            save(dir, "settings_search.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "gallery-view") == 0 || strcmp(only, "gallery-info") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("photos");
+        advance(1600);
+        const char * env = getenv("SHELF_ROOT");
+        if (!env || !env[0]) env = "/r1fw/work/shelf_card";
+        char p1[640], p2[640], p3[640];
+        snprintf(p1, sizeof(p1), "%s/Pictures/sample-sunset.jpg", env);
+        snprintf(p2, sizeof(p2), "%s/Pictures/sample-ocean.jpg", env);
+        snprintf(p3, sizeof(p3), "%s/Pictures/sample-portrait.png", env);
+        const char * paths[3] = { p1, p2, p3 };
+        shelf_gallery_open_viewer(paths, 3, 0);
+        advance(500);
+        if (strcmp(only, "gallery-info") == 0) {
+            click_label("信息");
+            advance(400);
+            save(dir, "gallery_info.raw");
+        } else {
+            save(dir, "gallery_view.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "lock") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        shelf_lockscreen_lock_now();
+        advance(500);
+        save(dir, "lock.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "lock-unlock") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        shelf_lockscreen_lock_now();
+        advance(300);
+        click_label("上滑解锁");
+        advance(500);
+        save(dir, "lock_unlock.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-lock") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label("锁屏");
+        advance(600);
+        save(dir, "settings_lock.raw");
         return 0;
     }
 

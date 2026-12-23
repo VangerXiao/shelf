@@ -1,0 +1,35 @@
+#ifndef SHELF_OTG_H
+#define SHELF_OTG_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define SHELF_OTG_MAX_DRIVES 4
+
+typedef struct {
+    char device[16];
+    char mount[128];
+    char label[64];
+    char fstype[16];
+} shelf_otg_drive_t;
+
+typedef struct {
+    bool enabled;
+    bool busy;
+    char message[96];
+    int count;
+    shelf_otg_drive_t drives[SHELF_OTG_MAX_DRIVES];
+    uint32_t seq;
+} shelf_otg_state_t;
+
+void shelf_otg_init(void);
+void shelf_otg_poll(void);
+void shelf_otg_get_state(shelf_otg_state_t * out);
+void shelf_otg_set_enabled(bool enabled);
+void shelf_otg_rescan(void);
+
+#ifdef HOST_PREVIEW
+void shelf_otg_preview_set(const shelf_otg_state_t * st);
+#endif
+
+#endif

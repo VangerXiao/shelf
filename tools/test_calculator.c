@@ -14,8 +14,10 @@ static void press(calculator_t * c, const char * keys)
         else if (*p == '-') calculator_operator(c, '-');
         else if (*p == '*') calculator_operator(c, '*');
         else if (*p == '/') calculator_operator(c, '/');
+        else if (*p == '(') calculator_open_paren(c);
+        else if (*p == ')') calculator_close_paren(c);
+        else if (*p == '%') calculator_percent(c);
         else if (*p == '=') calculator_equals(c);
-        else if (*p == '!') calculator_toggle_sign(c);
         else if (*p == '<') calculator_backspace(c);
         else if (*p == 'C') calculator_clear(c);
     }
@@ -39,24 +41,27 @@ int main(void)
     calculator_init(&c);
     expect(&c, "12+3=", "15");
     calculator_clear(&c);
-    expect(&c, "5*6=", "30");
+    expect(&c, "7+8*2=", "23");
     calculator_clear(&c);
-    expect(&c, "8/2=", "4");
+    expect(&c, "(1+2)*3=", "9");
     calculator_clear(&c);
     expect(&c, "2.5+1.25=", "3.75");
+    calculator_clear(&c);
+    expect(&c, "50%=", "0.5");
+    calculator_clear(&c);
+    expect(&c, "20+10%=", "20.1");
     calculator_clear(&c);
     expect(&c, "1/0=", "Error");
     expect(&c, "7", "7");
     calculator_clear(&c);
-    expect(&c, "7+8*2=", "30");
-    calculator_clear(&c);
     expect(&c, "123<", "12");
-    calculator_clear(&c);
-    expect(&c, "5!", "-5");
-    calculator_clear(&c);
-    expect(&c, "9-5!", "-5");
     calculator_clear(&c);
     expect(&c, "8/2=", "4");
     expect(&c, "+3=", "7");
+    expect(&c, "5", "5");
+    calculator_clear(&c);
+    expect(&c, "2+3*4=(2+3)*4=", "20");
+    calculator_clear(&c);
+    expect(&c, "10/4=", "2.5");
     return failures ? 1 : 0;
 }

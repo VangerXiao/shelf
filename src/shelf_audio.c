@@ -10,7 +10,7 @@
 
 int shelf_audio_command(const char * fmt, ...)
 {
-    char line[256];
+    char line[1024];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(line, sizeof(line) - 2, fmt, ap);
@@ -51,7 +51,7 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
     FILE * f = fopen(SHELFD_STATE, "r");
     if (!f) return false;
 
-    char line[512];
+    char line[SHELF_AUDIO_PATH_LEN + 64];
     bool have_state = false;
     while (fgets(line, sizeof(line), f)) {
         char * nl = strpbrk(line, "\r\n");
@@ -72,9 +72,15 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         else if (strcmp(key, "position_ms") == 0) out->position_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "duration_ms") == 0) out->duration_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "title") == 0) copy_line(out->title, sizeof(out->title), val);
+        else if (strcmp(key, "path") == 0) copy_line(out->path, sizeof(out->path), val);
+        else if (strcmp(key, "artist") == 0) copy_line(out->artist, sizeof(out->artist), val);
+        else if (strcmp(key, "album") == 0) copy_line(out->album, sizeof(out->album), val);
+        else if (strcmp(key, "track_no") == 0) out->track_no = atoi(val);
         else if (strcmp(key, "error") == 0) copy_line(out->error, sizeof(out->error), val);
         else if (strcmp(key, "mode") == 0) copy_line(out->mode, sizeof(out->mode), val);
         else if (strcmp(key, "rgain") == 0) copy_line(out->rgain, sizeof(out->rgain), val);
+        else if (strcmp(key, "queue") == 0) out->queue = atoi(val);
+        else if (strcmp(key, "qpos") == 0) out->qpos = atoi(val);
     }
     fclose(f);
     if (!out->mode[0]) snprintf(out->mode, sizeof(out->mode), "repeat_all");
@@ -144,6 +150,39 @@ void shelf_audio_free_list(shelf_audio_track_t * tracks, int count)
 {
     (void) count;
     free(tracks);
+}
+
+int shelf_audio_write_queue(const int * indices, int count)
+{
+    if (count < 0) count = 0;
+    FILE * f = fopen(SHELFD_QUEUE_REQ ".tmp", "w");
+    if (!f) return -1;
+    for (int i = 0; i < count; i++)
+        fprintf(f, "%d\n", indices ? indices[i] : 0);
+    fclose(f);
+    if (rename(SHELFD_QUEUE_REQ ".tmp", SHELFD_QUEUE_REQ) != 0) {
+        unlink(SHELFD_QUEUE_REQ ".tmp");
+        return -1;
+    }
+    return 0;
+}
+
+int shelf_audio_read_queue(int * indices, int max, int * count)
+{
+    if (count) *count = 0;
+    FILE * f = fopen(SHELFD_QUEUE, "r");
+    if (!f) return 0;
+    int n = 0;
+    char line[64];
+    while (fgets(line, sizeof(line), f)) {
+        int v = atoi(line);
+        if (v < 0) continue;
+        if (indices && n < max) indices[n] = v;
+        n++;
+    }
+    fclose(f);
+    if (count) *count = n;
+    return n;
 }
 
 void shelf_audio_track_title(const char * path, char * out, size_t size)

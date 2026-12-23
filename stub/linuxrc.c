@@ -92,6 +92,7 @@ static void start_daemon(const char * name)
         chdir("/opt/shelf");
         setenv("SHELF_ROOT", "/opt/shelf", 1);
         setenv("HOME", "/opt/shelf", 1);
+        setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
         execl(run, name, (char *) NULL);
         _exit(127);
     }
@@ -104,6 +105,42 @@ int main(void)
     mkdir("/tmp", 0755);
     if (mount("tmpfs", "/tmp", "tmpfs", 0, "mode=1777") != 0)
         log_line("tmpfs mount failed: %d", errno);
+
+    /* Runtime state (dbus, wpa_supplicant, tmp mounts) must be writable even
+     * when the rootfs squashfs is read-only. */
+    mkdir("/run", 0755);
+    if (mount("tmpfs", "/run", "tmpfs", 0, "mode=0755") != 0)
+        log_line("run tmpfs mount failed: %d", errno);
+    mkdir("/run/dbus", 0755);
+    mkdir("/run/wpa_supplicant", 0777);
+    mkdir("/tmp/dbus", 0755);
+    mkdir("/tmp/mnt", 0755);
+    mkdir("/tmp/wpa_supplicant", 0777);
+
+    /* Stable machine-id for the system D-Bus (not security sensitive). */
+    const char * mid = "/tmp/dbus/machine-id";
+    if (access(mid, R_OK) != 0) {
+        int fd = open(mid, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            (void) write(fd, "0123456789abcdef0123456789abcdef\n", 33);
+            close(fd);
+        }
+    }
+
+    /* Keep WiFi/Bluetooth settings and BlueZ pairings on the card instead of
+     * writing the internal NAND. */
+    mkdir("/opt/shelf/data", 0755);
+    mkdir("/opt/shelf/data/bluetooth", 0755);
+    mkdir("/opt/shelf/data/dbus", 0755);
+    mkdir("/opt/shelf/data/wifi", 0755);
+    mkdir("/usr/data", 0755);
+    if (mount("/opt/shelf/data", "/usr/data", NULL, MS_BIND, NULL) == 0)
+        log_line("data bound to card");
+    else
+        log_line("data bind failed: %d", errno);
+    mkdir("/usr/data/bluetooth", 0755);
+    mkdir("/usr/data/dbus", 0755);
+    mkdir("/usr/data/wifi", 0755);
 
     /* Expose the whole card inside the chroot. The hook already mounts it on
      * the HiByOS side; this second mount (same device) gives Shelf a reliable
@@ -141,6 +178,7 @@ int main(void)
         chdir("/opt/shelf");
         setenv("SHELF_ROOT", "/opt/shelf", 1);
         setenv("HOME", "/opt/shelf", 1);
+        setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
         execl(APP_RUN, "shelf", (char *) NULL);
         fprintf(stderr, "exec %s failed: %s\n", APP_RUN, strerror(errno));
         _exit(127);
