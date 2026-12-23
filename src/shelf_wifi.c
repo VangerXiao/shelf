@@ -26,6 +26,8 @@ static shelf_wifi_state_t g_st;
 static shelf_wifi_state_t g_pub;
 static uint64_t g_scan_at;
 static uint64_t g_last_poll;
+static uint64_t g_connect_started;
+#define WIFI_CONNECT_TIMEOUT_MS 20000
 static bool g_inited;
 static bool g_poll_thread_started;
 static void * wifi_poll_thread(void * arg);
@@ -442,6 +444,7 @@ static void * wifi_disable_thread(void * arg)
     g_st.enabled = false;
     g_st.associated = false;
     g_st.connecting = false;
+    g_connect_started = 0;
     g_st.scanning = false;
     g_st.ssid[0] = '\0';
     g_st.ip[0] = '\0';
@@ -515,6 +518,7 @@ static void wifi_refresh_locked(void)
         g_st.enabled = false;
         g_st.associated = false;
         g_st.connecting = false;
+        g_connect_started = 0;
         g_st.ssid[0] = '\0';
         g_st.ip[0] = '\0';
         g_st.signal = 0;
@@ -527,6 +531,7 @@ static void wifi_refresh_locked(void)
     g_st.associated = assoc;
     if (assoc) {
         g_st.connecting = false;
+        g_connect_started = 0;
         const char * p = strstr(rep, "\nssid=");
         if (p) {
             p += 6;
@@ -590,6 +595,14 @@ static void wifi_poll_refresh(void)
         return;
     }
     wifi_refresh_locked();
+    if (g_st.connecting && !g_st.associated && g_connect_started &&
+        now - g_connect_started >= WIFI_CONNECT_TIMEOUT_MS) {
+        g_st.connecting = false;
+        g_connect_started = 0;
+        snprintf(g_st.message, sizeof(g_st.message), "连接超时，请检查密码或信号");
+        g_st.seq++;
+        shelf_log("wifi: connect timeout waiting for association");
+    }
     if (g_st.enabled && g_scan_at && now - g_scan_at > 1200) {
         char rep[4096];
         if (wpa_request("SCAN_RESULTS", rep, sizeof(rep))) {
@@ -746,6 +759,17 @@ static int wifi_find_saved_id_locked(const char * ssid)
     return -1;
 }
 
+static void wifi_connect_abort(const char * message)
+{
+    pthread_mutex_lock(&g_lock);
+    g_st.connecting = false;
+    g_connect_started = 0;
+    snprintf(g_st.message, sizeof(g_st.message), "%s", message);
+    g_st.seq++;
+    pthread_mutex_unlock(&g_lock);
+    wifi_publish();
+}
+
 static bool wifi_connect_sync(const char * ssid, const char * password)
 {
     if (!ssid || !ssid[0] || strlen(ssid) > 32) return false;
@@ -755,6 +779,7 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
         return false;
     }
     g_st.connecting = true;
+    g_connect_started = monotonic_ms();
     snprintf(g_st.message, sizeof(g_st.message), "正在连接 %s…", ssid);
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
@@ -774,14 +799,23 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
         }
     }
     char rep[64];
-    if (!wpa_request("ADD_NETWORK", rep, sizeof(rep))) return false;
+    if (!wpa_request("ADD_NETWORK", rep, sizeof(rep))) {
+        wifi_connect_abort("连接失败");
+        return false;
+    }
     int id = atoi(rep);
-    if (id < 0) return false;
+    if (id < 0) {
+        wifi_connect_abort("连接失败");
+        return false;
+    }
     char cmd[256];
     char ssid_hex[68];
     bytes_to_hex((const unsigned char *) ssid, strlen(ssid), ssid_hex);
     snprintf(cmd, sizeof(cmd), "SET_NETWORK %d ssid %s", id, ssid_hex);
-    if (!wpa_ok(cmd)) return false;
+    if (!wpa_ok(cmd)) {
+        wifi_connect_abort("连接失败");
+        return false;
+    }
     if (password && password[0]) {
         unsigned char psk[32];
         char psk_hex[65];
@@ -791,6 +825,7 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
         if (!wpa_ok(cmd)) {
             snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
             wpa_ok(cmd);
+            wifi_connect_abort("连接失败");
             return false;
         }
     } else {
@@ -804,9 +839,13 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
     snprintf(cmd, sizeof(cmd), "SAVE_CONFIG");
     wpa_ok(cmd);
     snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
-    if (!wpa_ok(cmd)) return false;
+    if (!wpa_ok(cmd)) {
+        wifi_connect_abort("连接失败");
+        return false;
+    }
     pthread_mutex_lock(&g_lock);
     g_st.connecting = true;
+    g_connect_started = monotonic_ms();
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
     return true;
@@ -818,10 +857,15 @@ static bool wifi_connect_saved_sync(int id)
     snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
     pthread_mutex_lock(&g_lock);
     g_st.connecting = true;
+    g_connect_started = monotonic_ms();
     snprintf(g_st.message, sizeof(g_st.message), "正在连接已保存网络…");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
-    return wpa_ok(cmd);
+    if (!wpa_ok(cmd)) {
+        wifi_connect_abort("连接失败");
+        return false;
+    }
+    return true;
 }
 
 static void wifi_disconnect_sync(void)
@@ -829,6 +873,7 @@ static void wifi_disconnect_sync(void)
     wpa_ok("DISCONNECT");
     pthread_mutex_lock(&g_lock);
     g_st.connecting = false;
+    g_connect_started = 0;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
 }
