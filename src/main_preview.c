@@ -83,6 +83,39 @@ static bool click_label(const char * text)
     return true;
 }
 
+static void find_clickable_at(lv_obj_t * obj, int x, int y, int depth,
+                              lv_obj_t ** best, int * best_depth)
+{
+    if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_CLICKABLE)) {
+        lv_area_t a;
+        lv_obj_get_coords(obj, &a);
+        if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2 &&
+            depth >= *best_depth) {
+            *best = obj;
+            *best_depth = depth;
+        }
+    }
+    uint32_t n = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < n; i++)
+        find_clickable_at(lv_obj_get_child(obj, (int32_t) i), x, y, depth + 1,
+                          best, best_depth);
+}
+
+static bool click_at(int x, int y)
+{
+    lv_obj_t * best = NULL;
+    int best_depth = -1;
+    if (lv_layer_top())
+        find_clickable_at(lv_layer_top(), x, y, 0, &best, &best_depth);
+    if (!best)
+        find_clickable_at(lv_screen_active(), x, y, 0, &best, &best_depth);
+    if (!best) return false;
+    lv_obj_send_event(best, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_send_event(best, LV_EVENT_CLICKED, NULL);
+    return true;
+}
+
 static bool open_settings_item(const char * group, const char * item)
 {
     if (!click_label(group)) return false;
@@ -135,6 +168,30 @@ int main(int argc, char ** argv)
     lv_display_set_flush_cb(disp, flush_noop);
 
     shelf_ui_init(disp);
+
+    if (strcmp(only, "home-cc") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        bool hit = click_at(248, 24);
+        advance(400);
+        shelf_log("preview: home control-center hit=%d open=%d", hit ? 1 : 0,
+                  shelf_drawer_is_open() ? 1 : 0);
+        save(dir, "home_control_center.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "app-chrome") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(900);
+        shelf_log("preview: app chrome before close");
+        bool hit = click_at(240, 780);
+        advance(900);
+        shelf_log("preview: app close hit=%d", hit ? 1 : 0);
+        save(dir, "app_chrome_closed.raw");
+        return 0;
+    }
 
     if (strcmp(only, "eq") == 0 || strcmp(only, "settings-eq") == 0) {
         shelf_preview_show_page(0);
