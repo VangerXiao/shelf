@@ -2339,8 +2339,12 @@ static void queue_refresh(void)
         lv_obj_add_event_cb(row, queue_row_play_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
         lv_obj_t * num = lv_label_create(row);
-        lv_label_set_text(num, cur ? "▶" : "");
-        if (!cur) {
+        if (cur) {
+            lv_obj_t * ic = shelf_icon_create(row, "play_arrow_fill", 14, 18, 20);
+            lv_obj_set_style_image_recolor(ic, lv_color_hex(0x7FB8FF), 0);
+            lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+            lv_obj_add_flag(num, LV_OBJ_FLAG_HIDDEN);
+        } else {
             char nb[16];
             snprintf(nb, sizeof(nb), "%d", i + 1);
             lv_label_set_text(num, nb);

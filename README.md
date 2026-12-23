@@ -67,9 +67,10 @@ the hook/menu do.
   system volume and screen brightness sliders and a compact now-playing card;
   the notifications tab embeds the notification list with per-row dismiss, clear
   all and tap-to-open. The header has WiFi, Bluetooth and close icon buttons.
-  Swipe up, tap outside or press close to dismiss. The status-bar bell and the
-  heads-up banner open the notifications tab directly; the top edge gesture
-  opens the control tab.
+  Swipe up, tap outside or press close to dismiss. The home status-bar bell and
+  the heads-up banner open the notifications tab directly; the home top-edge
+  gesture or an in-app downward swipe opens the control tab. The bell and top
+  edge gesture are hidden inside app views so app headers stay touchable.
 - System controls use Google's Material Symbols Outlined family at 24 dp in
   48×48 icon-button targets. The white PNG set under `assets/icons/` is generated
   from the variable font by `tools/make_ui_icons.py`; `src/shelf_icon.c` is the

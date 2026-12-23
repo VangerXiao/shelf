@@ -368,7 +368,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("notes");
         advance(900);
-        click_label("＋ 新建");
+        click_label("新建");
         advance(600);
         lv_obj_t * ta = find_textarea(lv_screen_active());
         if (ta) lv_obj_send_event(ta, LV_EVENT_CLICKED, NULL);

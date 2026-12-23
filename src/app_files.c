@@ -562,21 +562,23 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     set_font(g_path_label, g_font_14);
     lv_obj_set_style_text_color(g_path_label, lv_color_hex(0xB8C0CF), 0);
     lv_obj_set_pos(g_path_label, 88, 102);
-    lv_obj_set_size(g_path_label, 280, 20);
+    lv_obj_set_size(g_path_label, 228, 20);
     lv_label_set_long_mode(g_path_label, LV_LABEL_LONG_MODE_DOTS);
 
-    lv_obj_t * add = f_obj(parent, 334, 92, 126, 40);
+    lv_obj_t * add = f_obj(parent, 328, 84, 132, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(add, 14, 0);
+    lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(add, 24, 0);
     lv_obj_add_event_cb(add, new_folder_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(add, "create_new_folder", 22, 12, 24);
     lv_obj_t * al = lv_label_create(add);
     lv_label_set_text(al, "新建文件夹");
     set_font(al, g_font_12);
     lv_obj_set_style_text_color(al, lv_color_white(), 0);
-    lv_obj_center(al);
+    lv_obj_set_pos(al, 50, 15);
 
     g_status = lv_label_create(parent);
     set_font(g_status, g_font_12);

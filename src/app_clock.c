@@ -312,18 +312,20 @@ static void build_alarm_tab(void)
     g_time_label = NULL;
     g_date_label = NULL;
     g_rtc_note = NULL;
-    lv_obj_t * add = c_obj(g_content, 280, 0, 172, 44);
+    lv_obj_t * add = c_obj(g_content, 280, 0, 172, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(add, 14, 0);
+    lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(add, 24, 0);
     lv_obj_add_event_cb(add, alarm_add_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(add, "alarm_add", 44, 12, 24);
     lv_obj_t * al = lv_label_create(add);
-    lv_label_set_text(al, "＋ 添加闹钟");
+    lv_label_set_text(al, "添加闹钟");
     set_font(al, g_font_14);
     lv_obj_set_style_text_color(al, lv_color_white(), 0);
-    lv_obj_center(al);
+    lv_obj_set_pos(al, 72, 15);
 
     int count = shelf_clock_alarm_count();
     if (count == 0) {

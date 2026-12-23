@@ -340,7 +340,7 @@ static void show_list_page(void)
 
     g_search = lv_textarea_create(page);
     lv_obj_set_pos(g_search, 20, 130);
-    lv_obj_set_size(g_search, 300, 42);
+    lv_obj_set_size(g_search, 300, 48);
     lv_textarea_set_one_line(g_search, true);
     lv_textarea_set_placeholder_text(g_search, "搜索笔记…");
     lv_textarea_set_max_length(g_search, 64);
@@ -353,24 +353,28 @@ static void show_list_page(void)
     lv_obj_set_style_border_opa(g_search, 24, 0);
     lv_obj_set_style_radius(g_search, 16, 0);
     lv_obj_set_style_pad_all(g_search, 8, 0);
+    lv_obj_set_style_pad_top(g_search, 12, 0);
+    lv_obj_set_style_pad_bottom(g_search, 12, 0);
     lv_obj_clear_flag(g_search, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_search, search_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(g_search, search_focus_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(g_search, search_focus_cb, LV_EVENT_FOCUSED, NULL);
     shelf_ime_attach(g_search);
 
-    lv_obj_t * add = note_obj(page, 332, 130, 128, 42);
+    lv_obj_t * add = note_obj(page, 332, 130, 128, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(add, 16, 0);
+    lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(add, 24, 0);
     lv_obj_add_event_cb(add, new_note_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(add, "note_add", 36, 12, 24);
     lv_obj_t * al = lv_label_create(add);
-    lv_label_set_text(al, "＋ 新建");
+    lv_label_set_text(al, "新建");
     set_font(al, g_font_14);
     lv_obj_set_style_text_color(al, lv_color_white(), 0);
-    lv_obj_center(al);
+    lv_obj_set_pos(al, 64, 15);
 
     g_list = lv_obj_create(page);
     lv_obj_remove_style_all(g_list);

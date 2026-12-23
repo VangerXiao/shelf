@@ -71,6 +71,9 @@ ICONS = [
     "expand_less",
     "library_music",
     "album",
+    "note_add",
+    "alarm_add",
+    "create_new_folder",
     "more_vert",
 ]
 
