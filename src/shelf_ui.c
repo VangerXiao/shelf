@@ -783,12 +783,15 @@ static void show_app_view(int app_index)
         lv_obj_align(small, LV_ALIGN_CENTER, 0, 30);
     }
 
-    lv_obj_t * hit = new_obj(g_app_view, 0, 736, SHELF_W, 64);
+    /* Only the centered home indicator is a close target. The rest of the
+     * bottom 48px stays available to app lists/controls; a full-width hit
+     * strip used to swallow taps on bottom rows. */
+    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 160) / 2, 752, 160, 48);
     lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(hit, home_bar_clicked_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(hit, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    lv_obj_t * bar = new_obj(hit, (SHELF_W - 120) / 2, 22, 120, 5);
+    lv_obj_t * bar = new_obj(hit, (160 - 120) / 2, 32, 120, 5);
     lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(bar, 190, 0);
     lv_obj_set_style_radius(bar, 3, 0);
