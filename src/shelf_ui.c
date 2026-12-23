@@ -614,7 +614,9 @@ static void keys_timer_cb(lv_timer_t * timer)
 
 static void build_battery_widget(void)
 {
-    g_batt_group = new_obj(lv_layer_top(), 280, 8, 92, 26);
+    /* Home status bar only: app views cover g_scr, so system status does not
+     * float over app headers. */
+    g_batt_group = new_obj(g_scr, 280, 8, 92, 26);
     lv_obj_clear_flag(g_batt_group, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(g_batt_group, LV_OBJ_FLAG_HIDDEN);
 
@@ -1238,8 +1240,9 @@ static void build_home(void)
         lv_label_set_text(brand, "SHELF");
     }
 
-    g_wifi_status_icon = shelf_icon_create(g_scr, "wifi", 312, 12, 24);
-    g_bt_status_icon = shelf_icon_create(g_scr, "bluetooth", 340, 12, 24);
+    /* Left of the battery widget (x=280), clear of the layer-top bell/power. */
+    g_wifi_status_icon = shelf_icon_create(g_scr, "wifi", 220, 12, 24);
+    g_bt_status_icon = shelf_icon_create(g_scr, "bluetooth", 248, 12, 24);
     update_connectivity_icons();
 
     shelf_icon_create(g_scr, "power_settings_new", 440, 12, 24);
