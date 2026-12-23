@@ -295,6 +295,14 @@ static void close_btn_cb(lv_event_t * e)
     shelf_notify_ui_close_shade();
 }
 
+static void control_btn_cb(lv_event_t * e)
+{
+    (void) e;
+    lv_event_stop_bubbling(e);
+    shelf_notify_ui_close_shade();
+    shelf_drawer_open();
+}
+
 static void clear_btn_cb(lv_event_t * e)
 {
     (void) e;
@@ -435,6 +443,20 @@ static void create_shade(void)
     set_font(g_shade_count, g_font_12);
     lv_obj_set_style_text_color(g_shade_count, lv_color_hex(0x9AA6B8), 0);
     lv_obj_set_pos(g_shade_count, 112, 34);
+
+    lv_obj_t * control = ui_obj(panel, 204, 22, 84, 36);
+    lv_obj_add_flag(control, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(control, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(control, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(control, 10, 0);
+    lv_obj_set_style_bg_opa(control, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(control, 18, 0);
+    lv_obj_add_event_cb(control, control_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * control_label = lv_label_create(control);
+    lv_label_set_text(control_label, "控制");
+    set_font(control_label, g_font_14);
+    lv_obj_set_style_text_color(control_label, lv_color_hex(0xD8E0EE), 0);
+    lv_obj_center(control_label);
 
     lv_obj_t * clear = ui_obj(panel, 296, 22, 100, 36);
     lv_obj_add_flag(clear, LV_OBJ_FLAG_CLICKABLE);

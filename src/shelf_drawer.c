@@ -11,6 +11,7 @@
 #include "shelf_audioc.h"
 #include "shelf_eq.h"
 #include "shelf_power.h"
+#include "shelf_notify_ui.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <stdio.h>
@@ -510,6 +511,13 @@ static void close_anim_done(lv_anim_t * a)
     }
 }
 
+static void drawer_notifications_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_drawer_close();
+    shelf_notify_ui_open_shade();
+}
+
 static void drawer_build(void)
 {
     g_root = ui_obj(lv_layer_top(), 0, 0, SHELF_W, SHELF_H);
@@ -556,11 +564,26 @@ static void drawer_build(void)
     lv_obj_set_pos(title, 24, 24);
 
     lv_obj_t * sub = lv_label_create(g_panel);
-    lv_label_set_text(sub, "SHELF QUICK CONTROLS");
+    lv_label_set_text(sub, "音量 · 音效 · 播放");
     set_font(sub, g_font_12);
     lv_obj_set_style_text_color(sub, lv_color_white(), 0);
     lv_obj_set_style_text_opa(sub, 120, 0);
     lv_obj_set_pos(sub, 24, 60);
+
+    lv_obj_t * notif = ui_obj(g_panel, 352, 20, 72, 38);
+    lv_obj_add_flag(notif, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(notif, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(notif, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(notif, 10, 0);
+    lv_obj_set_style_bg_opa(notif, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(notif, 19, 0);
+    lv_obj_add_event_cb(notif, drawer_notifications_cb,
+                        LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * notif_label = lv_label_create(notif);
+    lv_label_set_text(notif_label, "通知");
+    set_font(notif_label, g_font_14);
+    lv_obj_set_style_text_color(notif_label, lv_color_white(), 0);
+    lv_obj_center(notif_label);
 
     g_hint = lv_label_create(g_panel);
     lv_label_set_text(g_hint, "下拉打开 · 上滑或点击空白收起");
