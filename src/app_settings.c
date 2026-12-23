@@ -466,6 +466,11 @@ static void build_header(const char * title_text, const char * subtitle_text,
     lv_obj_set_pos(subtitle, title_x + 4, 102);
 }
 
+#define SETTINGS_COLOR_AUDIO 0xB0781D
+#define SETTINGS_COLOR_MUSIC 0x3D69D6
+#define SETTINGS_COLOR_CONNECT 0x237E65
+#define SETTINGS_COLOR_SYSTEM 0x6B7385
+
 typedef struct {
     uint32_t color;
     const char * icon;
@@ -476,20 +481,20 @@ typedef struct {
 } setting_item_t;
 
 static const setting_item_t g_setting_items[] = {
-    {0xE0A23C, "graphic_eq", "音效", "", PAGE_EQ, "均衡器 equalizer audio"},
-    {0x7C5CFF, "tune", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
-    {0x2FA3B8, "waves", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
-    {0xE0603C, "surround_sound", "音质增强", "声场/低音", PAGE_FX, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
-    {0x3478F6, "speaker", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
-    {0x2FA37E, "balance", "播放", "ReplayGain", PAGE_PLAY, "音量平衡 replaygain"},
-    {0x2FA3B8, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
-    {0x4A7BF7, "palette", "音乐界面", "苹果风格", PAGE_MUSIC_UI, "欢迎页 风格 外观"},
-    {0xFF6B81, "queue_music", "播放界面", "经典封面", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
-    {0x8E8E93, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
-    {0x2F7CF6, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
-    {0x5B6CC9, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
-    {0x2FA37E, "usb", "USB OTG", "外接存储", PAGE_OTG, "otg usb u盘 移动硬盘 外接 存储"},
-    {0x5B7CF6, "lock", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
+    {SETTINGS_COLOR_AUDIO, "graphic_eq", "音效", "", PAGE_EQ, "均衡器 equalizer audio"},
+    {SETTINGS_COLOR_AUDIO, "tune", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
+    {SETTINGS_COLOR_AUDIO, "waves", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
+    {SETTINGS_COLOR_AUDIO, "surround_sound", "音质增强", "声场/低音", PAGE_FX, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
+    {SETTINGS_COLOR_AUDIO, "speaker", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
+    {SETTINGS_COLOR_MUSIC, "balance", "播放", "ReplayGain", PAGE_PLAY, "音量平衡 replaygain"},
+    {SETTINGS_COLOR_MUSIC, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
+    {SETTINGS_COLOR_MUSIC, "palette", "音乐界面", "苹果风格", PAGE_MUSIC_UI, "欢迎页 风格 外观"},
+    {SETTINGS_COLOR_MUSIC, "queue_music", "播放界面", "经典封面", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
+    {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
+    {SETTINGS_COLOR_CONNECT, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
+    {SETTINGS_COLOR_CONNECT, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB OTG", "外接存储", PAGE_OTG, "otg usb u盘 移动硬盘 外接 存储"},
+    {SETTINGS_COLOR_SYSTEM, "lock", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -611,10 +616,10 @@ typedef struct {
 } setting_group_t;
 
 static const setting_group_t g_setting_groups[] = {
-    {"音频", "音效、均衡与输出", "headphones", 0xE0A23C, g_group_audio, 5},
-    {"音乐与界面", "播放、歌手与界面外观", "music_note", 0x4A7BF7, g_group_music, 4},
-    {"连接", "无线网络、蓝牙与 USB OTG", "devices", 0x2F7CF6, g_group_connect, 3},
-    {"系统", "按键与锁屏", "settings", 0x6B7385, g_group_system, 2},
+    {"音频", "音效、均衡与输出", "headphones", SETTINGS_COLOR_AUDIO, g_group_audio, 5},
+    {"音乐与界面", "播放、歌手与界面外观", "music_note", SETTINGS_COLOR_MUSIC, g_group_music, 4},
+    {"连接", "无线网络、蓝牙与 USB OTG", "devices", SETTINGS_COLOR_CONNECT, g_group_connect, 3},
+    {"系统", "按键与锁屏", "settings", SETTINGS_COLOR_SYSTEM, g_group_system, 2},
 };
 
 #define SETTING_GROUP_COUNT ((int) (sizeof(g_setting_groups) / sizeof(g_setting_groups[0])))
