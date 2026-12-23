@@ -4,7 +4,7 @@ import struct
 import sys
 import wave
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else r"D:\r1fw\work\shelf_card\music"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "music"
 os.makedirs(OUT, exist_ok=True)
 
 

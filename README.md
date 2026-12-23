@@ -21,7 +21,7 @@ TF card (.Firmware/shelf/)                device
   output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
   artist.cfg        ── same bind ────────→ /opt/shelf/artist.cfg  (artist splitting settings)
   artist_exceptions.txt ── same bind ────→ /opt/shelf/artist_exceptions.txt (names never split)
-  music_ui.cfg      ── same bind ────────→ /opt/shelf/music_ui.cfg (music home UI style)
+  music_ui.cfg      ── same bind ────────→ /opt/shelf/music_ui.cfg (music library/player style)
   debug (optional)                        shows fps/RSS in the status bar
 ```
 
@@ -52,14 +52,13 @@ the hook/menu do.
   **设置 → 音频 → 音频输出** owns system volume and output routing (internal / USB
   DAC); **设置 → 音乐与界面 → 播放** selects the ReplayGain mode;
   **设置 → 音乐与界面 → 歌手** configures multi-singer splitting; and
-  **设置 → 音乐与界面 → 音乐界面** selects the music home style
-  (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
-  is a dark two-level layout: four category cards (音频 / 音乐与界面 / 连接 /
-  系统) lead to item pages, with a root search field that covers all 14 entries;
-  the old account card, collapsing title and light theme were removed. See
-  `D:\r1fw\docs\14-UI重构与Material3.md`. They talk to the
-  system audio/music services; see
-  `D:\r1fw\docs\12-音频服务与音乐架构.md`.
+  **设置 → 音乐与界面 → 音乐界面** selects the music library/player style
+  (`apple` / `qq` / `classic`, saved in `music_ui.cfg`); the light Music home
+  layout is shared by all three. The Settings home page is a dark two-level
+  layout: four category cards (音频 / 音乐与界面 / 连接 / 系统) lead to item
+  pages, with a root search field that covers all 14 entries; the old account
+  card, collapsing title and light theme were removed. The apps talk to the
+  system audio/music services.
 - Pulling down from the top opens a single system centre over a Gaussian-blurred
   snapshot of the current screen. Its top tabs switch between **控制** and
   **通知**: the control tab has eight quick tiles (tone engine, fade, perceptual
@@ -101,8 +100,7 @@ has a global bell with an unread badge, a 3-second heads-up banner
 (priority >= 1), and a notification tab inside the system centre with
 dismiss/clear and tap-to-open. No separate notification shade remains. No daemon
 is required, and future external apps can write the same spool or use the same
-API. The detailed app/external-runtime design is in
-`D:\r1fw\docs\11-Shelf应用平台与通知.md`.
+API; the public app interface is defined in `shelf_app_api.h`.
 
 ## Music
 
@@ -342,8 +340,8 @@ come from another project's build tree. The host preview reads `SHELF_ROOT` and
 writes `home.raw`, `page2.raw` and `app.raw` (480x800 RGB565) for inspection
 with a small converter.
 
-The card image is built by `D:\r1fw\build-scripts\build_shelf_image.sh`; the
-card is installed by `D:\r1fw\build-scripts\install_shelf.ps1`.
+The target image and card installation use the project's separate build pipeline;
+binary artifacts (`build_host/`, `build_target/`) are intentionally not tracked.
 
 ## Status
 
