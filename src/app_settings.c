@@ -155,6 +155,26 @@ static void set_font(lv_obj_t * label, lv_font_t * font)
     if (font) lv_obj_set_style_text_font(label, font, 0);
 }
 
+static void page_fade_exec(void * var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *) var, (lv_opa_t) value, 0);
+}
+
+/* Material-style fade-through for local Settings page changes. */
+static void page_fade_in(void)
+{
+    lv_anim_delete(g_root, page_fade_exec);
+    lv_obj_set_style_opa(g_root, LV_OPA_TRANSP, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_root);
+    lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&a, 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, page_fade_exec);
+    lv_anim_start(&a);
+}
+
 static void switch_page_async(void * user_data)
 {
     (void) user_data;
@@ -247,6 +267,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_OTG) build_otg_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
     else build_root_page();
+    page_fade_in();
 }
 
 static void request_page(int page)
@@ -882,6 +903,7 @@ static void app_settings_destroy(void)
         lv_async_call_cancel(switch_page_async, NULL);
         g_pending_page = -1;
     }
+    if (g_root) lv_anim_delete(g_root, page_fade_exec);
     shelf_eq_ui_reset();
     shelf_fx_ui_reset();
     g_root = NULL;
