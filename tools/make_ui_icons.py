@@ -73,13 +73,16 @@ ICONS = [
     "album",
     "explore",
     "shuffle",
+    "thumb_up",
+    "menu",
+    "list",
     "note_add",
     "alarm_add",
     "create_new_folder",
     "more_vert",
 ]
 
-FILLED = ["wifi", "bluetooth", "notifications", "play_arrow", "pause",
+FILLED = ["thumb_up", "wifi", "bluetooth", "notifications", "play_arrow", "pause",
           "skip_previous", "skip_next"]
 
 # Material Symbols variable axes: FILL, GRAD, opsz, wght.

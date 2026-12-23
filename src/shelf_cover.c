@@ -183,7 +183,7 @@ bool shelf_cover_decode_jpeg_mem(const uint8_t * data, size_t size, int side,
     }
     uint8_t scale = 0;
     unsigned limit = (unsigned) side * 2u;
-    while (scale < 3 && (jd.width > (limit << scale) || jd.height > (limit << scale)))
+    while (JD_USE_SCALE && scale < 3 && (jd.width > (limit << scale) || jd.height > (limit << scale)))
         scale++;
     unsigned factor = 1u << scale;
     int sw = (int) ((jd.width + factor - 1u) >> scale);

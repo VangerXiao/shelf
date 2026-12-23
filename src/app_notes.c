@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "shelf_ime.h"
 #include "shelf_notes.h"
@@ -12,7 +13,7 @@
 #include <unistd.h>
 
 #define NOTES_INITIAL_MAX 96
-#define NOTE_LIST_Y 184
+#define NOTE_LIST_Y 252
 #define NOTE_ROW_H 88
 #define NOTE_ROW_GAP 8
 
@@ -150,7 +151,7 @@ static void delete_btn_cb(lv_event_t * e)
     lv_obj_t * card = note_obj(g_modal, 50, 270, 380, 190);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_set_style_border_width(card, 1, 0);
@@ -160,27 +161,27 @@ static void delete_btn_cb(lv_event_t * e)
     lv_obj_t * t = lv_label_create(card);
     lv_label_set_text(t, "删除这篇笔记？");
     set_font(t, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(t, lv_color_white(), 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(t, 24, 26);
     lv_obj_t * s = lv_label_create(card);
     lv_label_set_text(s, "删除后无法恢复");
     set_font(s, g_font_12);
-    lv_obj_set_style_text_color(s, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(s, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(s, 24, 58);
     lv_obj_t * cancel = note_obj(card, 24, 112, 156, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(cancel, 14, 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(cancel, 18, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
     lv_label_set_text(cl, "取消");
     set_font(cl, g_font_14);
-    lv_obj_set_style_text_color(cl, lv_color_white(), 0);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
     lv_obj_t * del = note_obj(card, 200, 112, 156, 48);
     lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(del, lv_color_hex(0xE5484D), 0);
+    lv_obj_set_style_bg_color(del, lv_color_hex(LIGHT_ERROR), 0);
     lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(del, 18, 0);
     lv_obj_add_event_cb(del, modal_delete_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -231,18 +232,19 @@ static void rebuild_list(void)
         lv_obj_t * row = note_obj(g_list, 0, y, 448, NOTE_ROW_H);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(row, 10, 0);
-        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(row, 22, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED, n->file);
 
         lv_obj_t * title = lv_label_create(row);
         lv_label_set_text(title, n->title[0] ? n->title : "未命名笔记");
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(title, lv_color_white(), 0);
+        lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(title, 18, 12);
-        lv_obj_set_size(title, 330, 24);
+        lv_obj_set_size(title, 270, 24);
 
         char tbuf[32] = "";
         time_t t = (time_t) n->updated;
@@ -252,28 +254,28 @@ static void rebuild_list(void)
         lv_obj_t * time_l = lv_label_create(row);
         lv_label_set_text(time_l, tbuf);
         set_font(time_l, g_font_12);
-        lv_obj_set_style_text_color(time_l, lv_color_hex(0x8F9BB0), 0);
+        lv_obj_set_style_text_color(time_l, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_style_text_align(time_l, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_pos(time_l, 340, 15);
+        lv_obj_set_pos(time_l, 294, 15);
         lv_obj_set_size(time_l, 92, 18);
 
         lv_obj_t * prev = lv_label_create(row);
         lv_label_set_text(prev, n->preview[0] ? n->preview : "（空白笔记）");
-        set_font(prev, g_font_12);
-        lv_obj_set_style_text_color(prev, lv_color_hex(0xAAB4C5), 0);
+        set_font(prev, g_font_14);
+        lv_obj_set_style_text_color(prev, lv_color_hex(LIGHT_MUTED), 0);
         lv_label_set_long_mode(prev, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(prev, 18, 42);
-        lv_obj_set_size(prev, 370, 34);
+        lv_obj_set_size(prev, 364, 38);
 
         lv_obj_t * del = note_obj(row, 392, 20, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(del, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(del, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(del, 160, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, delete_btn_cb, LV_EVENT_SHORT_CLICKED, n->file);
-        lv_obj_t * dl = shelf_icon_create(del, "close", 12, 12, 24);
+        lv_obj_t * dl = light_icon(del, "delete", 12, 12, 24);
         lv_obj_set_style_opa(dl, 220, 0);
         shown++;
     }
@@ -301,12 +303,6 @@ static void search_changed_cb(lv_event_t * e)
     rebuild_list();
 }
 
-static void search_focus_cb(lv_event_t * e)
-{
-    (void) e;
-    shelf_ime_show(g_search);
-}
-
 static void show_list_page(void)
 {
     shelf_ime_hide();
@@ -327,44 +323,14 @@ static void show_list_page(void)
     lv_obj_clear_flag(page, LV_OBJ_FLAG_CLICKABLE);
     g_page_list = page;
 
-    lv_obj_t * title = lv_label_create(page);
-    lv_label_set_text(title, "记事");
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 26, 48);
-    lv_obj_t * sub = lv_label_create(page);
-    lv_label_set_text(sub, "多篇笔记 · 搜索与自动保存");
-    set_font(sub, g_font_14);
-    lv_obj_set_style_text_color(sub, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(sub, 28, 98);
+    light_title(page, "记事本", 77);
+    g_search = light_search(page, 166, "搜索笔记", 64, search_changed_cb);
+    light_icon(page, "description", 40, 187, 24);
 
-    g_search = lv_textarea_create(page);
-    lv_obj_set_pos(g_search, 20, 130);
-    lv_obj_set_size(g_search, 300, 48);
-    lv_textarea_set_one_line(g_search, true);
-    lv_textarea_set_placeholder_text(g_search, "搜索笔记…");
-    lv_textarea_set_max_length(g_search, 64);
-    set_font(g_search, g_font_14);
-    lv_obj_set_style_text_color(g_search, lv_color_white(), 0);
-    lv_obj_set_style_bg_color(g_search, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(g_search, 12, 0);
-    lv_obj_set_style_border_width(g_search, 1, 0);
-    lv_obj_set_style_border_color(g_search, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(g_search, 24, 0);
-    lv_obj_set_style_radius(g_search, 16, 0);
-    lv_obj_set_style_pad_all(g_search, 8, 0);
-    lv_obj_set_style_pad_top(g_search, 12, 0);
-    lv_obj_set_style_pad_bottom(g_search, 12, 0);
-    lv_obj_clear_flag(g_search, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(g_search, search_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(g_search, search_focus_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(g_search, search_focus_cb, LV_EVENT_FOCUSED, NULL);
-    shelf_ime_attach(g_search);
-
-    lv_obj_t * add = note_obj(page, 332, 130, 128, 48);
+    lv_obj_t * add = note_obj(page, 332, 80, 126, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
+    lv_obj_set_style_bg_color(add, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(add, 24, 0);
@@ -390,7 +356,7 @@ static void show_list_page(void)
 
     g_empty = lv_label_create(page);
     set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_empty, lv_color_hex(0xB9C2D2), 0);
+    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_empty, 16, NOTE_LIST_Y + 160);
     lv_obj_set_size(g_empty, 448, 100);
@@ -435,22 +401,22 @@ static void show_edit_page(const char * file)
     lv_obj_t * back = note_obj(page, 16, 40, 48, 48);
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(back, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(back, 10, 0);
-    lv_obj_set_style_bg_opa(back, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(back, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(back, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(back, 160, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(back, 24, 0);
     lv_obj_add_event_cb(back, back_to_list_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    shelf_icon_create(back, "arrow_back", 12, 12, 24);
+    light_icon(back, "arrow_back", 12, 12, 24);
 
     lv_obj_t * heading = lv_label_create(page);
     lv_label_set_text(heading, file ? "编辑笔记" : "新建笔记");
     set_font(heading, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(heading, lv_color_white(), 0);
+    lv_obj_set_style_text_color(heading, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(heading, 84, 53);
 
     g_status = lv_label_create(page);
     set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_status, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(g_status, 260, 56);
     lv_obj_set_size(g_status, 200, 18);
@@ -463,17 +429,9 @@ static void show_edit_page(const char * file)
     lv_textarea_set_placeholder_text(g_title, "标题");
     lv_textarea_set_max_length(g_title, SHELF_NOTE_TITLE_MAX - 1);
     set_font(g_title, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_title, lv_color_white(), 0);
-    lv_obj_set_style_bg_color(g_title, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(g_title, 12, 0);
-    lv_obj_set_style_border_width(g_title, 1, 0);
-    lv_obj_set_style_border_color(g_title, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(g_title, 22, 0);
-    lv_obj_set_style_radius(g_title, 16, 0);
-    lv_obj_set_style_pad_all(g_title, 10, 0);
-    lv_obj_clear_flag(g_title, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_input(g_title, 22);
+    lv_obj_set_style_pad_all(g_title, 16, 0);
     lv_obj_add_event_cb(g_title, edit_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    shelf_ime_attach(g_title);
 
     g_body = lv_textarea_create(page);
     lv_obj_set_pos(g_body, 20, 184);
@@ -482,19 +440,9 @@ static void show_edit_page(const char * file)
     lv_textarea_set_placeholder_text(g_body, "写点什么…");
     lv_textarea_set_max_length(g_body, SHELF_NOTE_BODY_MAX - 1);
     set_font(g_body, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_body, lv_color_white(), 0);
-    lv_obj_set_style_bg_color(g_body, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(g_body, 10, 0);
-    lv_obj_set_style_text_color(g_body, lv_color_hex(0x7F8A9D),
-                                LV_PART_TEXTAREA_PLACEHOLDER);
-    lv_obj_set_style_border_width(g_body, 1, 0);
-    lv_obj_set_style_border_color(g_body, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(g_body, 22, 0);
-    lv_obj_set_style_radius(g_body, 16, 0);
-    lv_obj_set_style_pad_all(g_body, 12, 0);
-    lv_obj_clear_flag(g_body, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_input(g_body, 22);
+    lv_obj_set_style_pad_all(g_body, 18, 0);
     lv_obj_add_event_cb(g_body, edit_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    shelf_ime_attach(g_body);
 
     lv_textarea_set_text(g_title, title_text);
     lv_textarea_set_text(g_body, body_text);
@@ -506,6 +454,7 @@ static void show_edit_page(const char * file)
 static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
+    light_page(parent);
     g_parent = parent;
     g_page_list = NULL;
     g_page_edit = NULL;

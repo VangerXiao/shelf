@@ -83,36 +83,15 @@ static bool click_label(const char * text)
     return true;
 }
 
-static void find_clickable_at(lv_obj_t * obj, int x, int y, int depth,
-                              lv_obj_t ** best, int * best_depth)
-{
-    if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
-    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_CLICKABLE)) {
-        lv_area_t a;
-        lv_obj_get_coords(obj, &a);
-        if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2 &&
-            depth >= *best_depth) {
-            *best = obj;
-            *best_depth = depth;
-        }
-    }
-    uint32_t n = lv_obj_get_child_count(obj);
-    for (uint32_t i = 0; i < n; i++)
-        find_clickable_at(lv_obj_get_child(obj, (int32_t) i), x, y, depth + 1,
-                          best, best_depth);
-}
-
 static bool click_at(int x, int y)
 {
-    lv_obj_t * best = NULL;
-    int best_depth = -1;
-    if (lv_layer_top())
-        find_clickable_at(lv_layer_top(), x, y, 0, &best, &best_depth);
-    if (!best)
-        find_clickable_at(lv_screen_active(), x, y, 0, &best, &best_depth);
+    /* Respect clipping and z-order, including the floating navigation bar. */
+    lv_point_t point = {x, y};
+    lv_obj_t * best = lv_indev_search_obj(lv_layer_top(), &point);
+    if (!best) best = lv_indev_search_obj(lv_screen_active(), &point);
     if (!best) return false;
     lv_obj_send_event(best, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_send_event(best, LV_EVENT_CLICKED, NULL);
+    if (lv_obj_is_valid(best)) lv_obj_send_event(best, LV_EVENT_CLICKED, NULL);
     return true;
 }
 
@@ -274,6 +253,20 @@ int main(int argc, char ** argv)
             save(dir, "settings_music_ui_qq.raw");
         } else {
             save(dir, "settings_music_ui.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "music-browse") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        const char * pages[] = {"artists.raw", "library.raw", "folders.raw", "music.raw"};
+        for (int i = 0; i < 4; i++) {
+            if (!click_at(72 + ((i + 1) % 4) * 112, 720)) return 1;
+            advance(300);
+            save(dir, pages[i]);
         }
         return 0;
     }

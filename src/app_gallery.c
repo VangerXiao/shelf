@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "shelf_gallery.h"
 #include "shelf_image.h"
@@ -186,8 +187,8 @@ static void gallery_rebuild(void)
         lv_obj_t * tile = g_obj(g_grid, x, y, GALLERY_TILE_W, GALLERY_TILE_H);
         lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(tile, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(tile, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(tile, 10, 0);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(tile, 16, 0);
         lv_obj_add_event_cb(tile, tile_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
@@ -213,7 +214,7 @@ static void gallery_rebuild(void)
         lv_label_set_text(name, it->name);
         set_font(name, g_font_12);
         lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(name, lv_color_hex(0xD6DEEA), 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_pos(name, 4, 148);
         lv_obj_set_size(name, GALLERY_TILE_W - 8, 18);
     }
@@ -313,26 +314,15 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_count = 0;
     memset(g_items, 0, sizeof(g_items));
 
-    lv_obj_t * title = lv_label_create(parent);
-    lv_label_set_text(title, "图库");
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 26, 48);
+    light_page(parent);
+    light_title(parent, "图库", 52);
 
-    lv_obj_t * sub = lv_label_create(parent);
-    lv_label_set_text(sub, "存储卡图片 · 自动解析 JPG / PNG / BMP");
-    set_font(sub, g_font_14);
-    lv_obj_set_style_text_color(sub, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(sub, 28, 98);
-    lv_obj_set_size(sub, 310, 20);
-    lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-
-    lv_obj_t * refresh = g_obj(parent, 350, 90, 110, 40);
+    lv_obj_t * refresh = g_obj(parent, 350, 58, 110, 48);
     lv_obj_add_flag(refresh, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(refresh, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(refresh, lv_color_hex(0xE86A5A), 0);
+    lv_obj_set_style_bg_color(refresh, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(refresh, 230, 0);
-    lv_obj_set_style_radius(refresh, 14, 0);
+    lv_obj_set_style_radius(refresh, 24, 0);
     lv_obj_add_event_cb(refresh, refresh_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(refresh);
     lv_label_set_text(rl, "刷新");
@@ -343,7 +333,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_status = lv_label_create(parent);
     lv_label_set_text(g_status, "");
     set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(g_status, 28, 128);
     lv_obj_set_size(g_status, 430, 18);
 
@@ -358,11 +348,11 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_grid, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_bg_color(g_grid, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(g_grid, lv_color_hex(LIGHT_PRIMARY), 0);
 
     g_empty = lv_label_create(parent);
     set_font(g_empty, g_font_14);
-    lv_obj_set_style_text_color(g_empty, lv_color_hex(0xB9C2D2), 0);
+    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(g_empty, 24, 320);
     lv_obj_set_size(g_empty, 432, 150);

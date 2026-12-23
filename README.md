@@ -54,11 +54,11 @@ the hook/menu do.
   **设置 → 音乐与界面 → 歌手** configures multi-singer splitting; and
   **设置 → 音乐与界面 → 音乐界面** selects the music library/player style
   (`apple` / `qq` / `classic`, saved in `music_ui.cfg`); the light Music home
-  layout is shared by all three. The Settings home page is a dark two-level
-  layout: four category cards (音频 / 音乐与界面 / 连接 / 系统) lead to item
-  pages, with a root search field that covers all 14 entries; the old account
-  card, collapsing title and light theme were removed. The apps talk to the
-  system audio/music services.
+  layout is shared by all three. Settings, Notes, Calculator, Clock,
+  Files, Gallery and Video share light surfaces, large titles and rounded
+  controls. Settings keeps its four categories (音频 / 音乐与界面 / 连接 / 系统)
+  and searches all 14 entries. Notes, Settings and Music use the same search
+  field and Chinese/English keyboard.
 - Pulling down from the top opens a single system centre over a Gaussian-blurred
   snapshot of the current screen. Its top tabs switch between **控制** and
   **通知**: the control tab has eight quick tiles (tone engine, fade, perceptual
@@ -132,14 +132,22 @@ repeat modes, gapless next-track advance and session restore work with CUE
 tracks. CUE metadata is kept out of `music.db` so changing a `.cue` file takes
 effect on the next scan.
 
-The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**) and a
-light Material 3 home page based on the Figma study: a large “音乐” heading, a
-current-track hero card, artist/album rows, and a bottom navigation bar
-(**发现 / 曲库 / 队列 / 播放**). A pill App Bar slides in after scrolling and
-retracts near the top. The list header keeps the “主页” button back to the home
-page. The home uses real current-playback and library data; the library does not
-store play history or favorites, so the artist and album rows are used for those
-cards instead of inventing history.
+Music opens on a light home page with four tabs (**音乐 / 艺人 / 曲库 / 文件夹**).
+Tap the playback card to open the player. Its controls toggle shuffle, favorite
+the first credited singer, skip, seek, play/pause and open the queue. The floating
+bar shows the current title and artist during playback. Tap its center to open
+the player, its arrow to scroll to the top or its right button to play/pause.
+
+The home page shows up to eight favorite artists and the last eight distinct
+tracks seen playing while Music was open. Names and paths are stored under
+`data/music/` in `artists.txt` and `recent.txt`. Empty sections fall back to
+library artists and albums. Thumbnails use local artwork or initials.
+
+The three browse tabs search singers, song metadata and indexed music folders.
+Tap an artist or folder to see its tracks. Selecting a song queues the filtered
+list. The menu beside search opens the existing detailed library (**歌曲 / 专辑 /
+艺术家 / 歌手**), with its three selectable styles and a 主页 button to return.
+
 - **苹果风格 (Apple Music, default)**: dark library/list theme with red accent
   pills/progress and a list mini-player.
 - **QQ 音乐风格**: teal-to-blue library/player palette with green capsule

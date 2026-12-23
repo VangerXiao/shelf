@@ -284,12 +284,12 @@ static bool decode_jpeg_rgb(const char * path, int box_w, int box_h,
     if (limit < 64) limit = 64;
     limit *= 2;
     uint8_t scale = 0;
-    while (scale < 3 && (jd.width > (unsigned) (limit << scale) ||
+    while (JD_USE_SCALE && scale < 3 && (jd.width > (unsigned) (limit << scale) ||
                          jd.height > (unsigned) (limit << scale)))
         scale++;
     int sw = (int) ((jd.width + (1u << scale) - 1u) >> scale);
     int sh = (int) ((jd.height + (1u << scale) - 1u) >> scale);
-    while (scale < 3 && (uint64_t) sw * (uint64_t) sh > IMG_MAX_JPEG_PIXELS) {
+    while (JD_USE_SCALE && scale < 3 && (uint64_t) sw * (uint64_t) sh > IMG_MAX_JPEG_PIXELS) {
         scale++;
         sw = (int) ((jd.width + (1u << scale) - 1u) >> scale);
         sh = (int) ((jd.height + (1u << scale) - 1u) >> scale);

@@ -1,3 +1,4 @@
+#include "shelf_light.h"
 #include "shelf_eq_ui.h"
 #include "shelf_audioc.h"
 #include "shelf_eq.h"
@@ -53,7 +54,7 @@ static void update_toggle_label(void)
     if (!g_toggle_label) return;
     lv_label_set_text(g_toggle_label, g_cfg.enabled ? "已开启" : "已关闭");
     lv_obj_set_style_text_color(g_toggle_label,
-                                lv_color_hex(g_cfg.enabled ? 0x7FB8FF : 0x9AA6B8), 0);
+                                lv_color_hex(g_cfg.enabled ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
 }
 
 static void apply_config_to_widgets(void)
@@ -142,13 +143,13 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
     lv_slider_set_orientation(s, LV_SLIDER_ORIENTATION_VERTICAL);
     lv_slider_set_range(s, SHELF_EQ_BAND_MIN_DB, SHELF_EQ_BAND_MAX_DB);
     lv_slider_set_value(s, g_cfg.gain_db[band], LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s, 24, LV_PART_MAIN);
     lv_obj_set_style_radius(s, 15, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s, lv_color_hex(0x7FB8FF), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s, 15, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_radius(s, 15, LV_PART_KNOB);
     lv_obj_clear_flag(s, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -157,7 +158,7 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
     lv_obj_t * freq = lv_label_create(col);
     lv_label_set_text(freq, short_frequency(shelf_eq_frequency_hz(band)));
     set_font(freq, g_font_12);
-    lv_obj_set_style_text_color(freq, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(freq, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(freq, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(freq, 0, 286);
     lv_obj_set_width(freq, 42);
@@ -165,7 +166,7 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
     lv_obj_t * value = lv_label_create(col);
     lv_label_set_text(value, "+0");
     set_font(value, g_font_12);
-    lv_obj_set_style_text_color(value, lv_color_hex(0xB9C2D2), 0);
+    lv_obj_set_style_text_color(value, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(value, 0, 308);
     lv_obj_set_width(value, 42);
@@ -179,15 +180,15 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_t * toggle = ui_obj(parent, 20, 140, 440, 64);
     lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(toggle, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(toggle, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(toggle, 10, 0);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(toggle, 20, 0);
     lv_obj_add_event_cb(toggle, toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * tlabel = lv_label_create(toggle);
     lv_label_set_text(tlabel, "均衡器");
     set_font(tlabel, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(tlabel, lv_color_white(), 0);
+    lv_obj_set_style_text_color(tlabel, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(tlabel, 16, 19);
 
     g_toggle_label = lv_label_create(toggle);
@@ -195,39 +196,39 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_align(g_toggle_label, LV_ALIGN_RIGHT_MID, -18, 0);
 
     lv_obj_t * preset = ui_obj(parent, 20, 212, 440, 64);
-    lv_obj_set_style_bg_color(preset, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(preset, 10, 0);
+    lv_obj_set_style_bg_color(preset, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(preset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(preset, 20, 0);
 
     lv_obj_t * left = ui_obj(preset, 8, 8, 48, 48);
     lv_obj_add_flag(left, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(left, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(left, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(left, 12, 0);
+    lv_obj_set_style_bg_color(left, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(left, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(left, 24, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(left, 24, 0);
     lv_obj_add_event_cb(left, preset_arrow_cb, LV_EVENT_SHORT_CLICKED, (void *) &g_arrow_prev);
-    shelf_icon_create(left, "chevron_left", 12, 12, 24);
+    light_icon(left, "chevron_left", 12, 12, 24);
 
     lv_obj_t * right = ui_obj(preset, 376, 8, 48, 48);
     lv_obj_add_flag(right, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(right, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(right, 12, 0);
+    lv_obj_set_style_bg_color(right, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(right, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(right, 24, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(right, 24, 0);
     lv_obj_add_event_cb(right, preset_arrow_cb, LV_EVENT_SHORT_CLICKED, (void *) &g_arrow_next);
-    shelf_icon_create(right, "chevron_right", 12, 12, 24);
+    light_icon(right, "chevron_right", 12, 12, 24);
 
     lv_obj_t * plabel = lv_label_create(preset);
     lv_label_set_text(plabel, "预设");
     set_font(plabel, g_font_12);
-    lv_obj_set_style_text_color(plabel, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(plabel, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(plabel, 84, 9);
 
     g_preset_label = lv_label_create(preset);
     set_font(g_preset_label, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_preset_label, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_preset_label, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(g_preset_label, 84, 27);
 
     for (int i = 0; i < EQ_BANDS; i++)
@@ -236,15 +237,15 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_t * reset = ui_obj(parent, 160, 652, 160, 44);
     lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(reset, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(reset, 14, 0);
+    lv_obj_set_style_bg_color(reset, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(reset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(reset, 22, 0);
     lv_obj_add_event_cb(reset, reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * rlabel = lv_label_create(reset);
     lv_label_set_text(rlabel, "恢复平直");
     set_font(rlabel, g_font_14);
-    lv_obj_set_style_text_color(rlabel, lv_color_hex(0xD8E0EE), 0);
+    lv_obj_set_style_text_color(rlabel, lv_color_hex(LIGHT_INK), 0);
     lv_obj_align(rlabel, LV_ALIGN_CENTER, 0, 0);
 }
 

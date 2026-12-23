@@ -794,8 +794,9 @@ static void show_app_view(int app_index)
     lv_obj_add_event_cb(hit, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
     lv_obj_t * bar = new_obj(hit, (160 - 120) / 2, 32, 120, 5);
-    lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(bar, 190, 0);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x817B86), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, lv_color_hex(0x8E8E93), 0);
     lv_obj_set_style_border_opa(bar, 80, 0);

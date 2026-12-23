@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "shelf_light.h"
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_gallery.h"
@@ -277,7 +278,7 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     lv_obj_t * card = f_obj(g_modal, 32, 170, 416, 180);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 22, 0);
     lv_obj_add_event_cb(card, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -285,7 +286,7 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     lv_obj_t * p = lv_label_create(card);
     lv_label_set_text(p, prompt);
     set_font(p, g_font_14);
-    lv_obj_set_style_text_color(p, lv_color_hex(0xB8C0CF), 0);
+    lv_obj_set_style_text_color(p, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(p, 18, 14);
 
     g_modal_input = lv_textarea_create(card);
@@ -294,9 +295,9 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     lv_textarea_set_one_line(g_modal_input, true);
     lv_textarea_set_max_length(g_modal_input, 120);
     set_font(g_modal_input, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_modal_input, lv_color_white(), 0);
-    lv_obj_set_style_bg_color(g_modal_input, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(g_modal_input, 12, 0);
+    lv_obj_set_style_text_color(g_modal_input, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_bg_color(g_modal_input, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(g_modal_input, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(g_modal_input, 1, 0);
     lv_obj_set_style_border_color(g_modal_input, lv_color_white(), 0);
     lv_obj_set_style_border_opa(g_modal_input, 24, 0);
@@ -308,20 +309,20 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
 
     lv_obj_t * cancel = f_obj(card, 160, 112, 112, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(cancel, 12, 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 16, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
     lv_label_set_text(cl, "取消");
     set_font(cl, g_font_14);
-    lv_obj_set_style_text_color(cl, lv_color_white(), 0);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
 
     lv_obj_t * ok = f_obj(card, 284, 112, 112, 48);
     lv_obj_add_flag(ok, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(ok, lv_color_hex(0x2F7CF6), 0);
+    lv_obj_set_style_bg_color(ok, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(ok, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(ok, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(ok, 16, 0);
@@ -348,37 +349,37 @@ static void open_delete_modal(const char * path, const char * name)
     lv_obj_t * card = f_obj(g_modal, 50, 270, 380, 190);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_add_event_cb(card, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * t = lv_label_create(card);
     lv_label_set_text(t, "确认删除？");
     set_font(t, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(t, lv_color_white(), 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(t, 24, 26);
     lv_obj_t * s = lv_label_create(card);
     lv_label_set_text(s, name ? name : "");
     set_font(s, g_font_12);
-    lv_obj_set_style_text_color(s, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(s, lv_color_hex(LIGHT_MUTED), 0);
     lv_label_set_long_mode(s, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(s, 24, 58);
     lv_obj_set_size(s, 330, 20);
     lv_obj_t * cancel = f_obj(card, 24, 112, 156, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(cancel, 14, 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 18, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
     lv_label_set_text(cl, "取消");
     set_font(cl, g_font_14);
-    lv_obj_set_style_text_color(cl, lv_color_white(), 0);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
     lv_obj_t * del = f_obj(card, 200, 112, 156, 48);
     lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(del, lv_color_hex(0xE5484D), 0);
+    lv_obj_set_style_bg_color(del, lv_color_hex(LIGHT_ERROR), 0);
     lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(del, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(del, 18, 0);
@@ -453,8 +454,8 @@ static void refresh_dir(void)
         lv_obj_t * row = f_obj(g_list, 0, y, 448, 66);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(row, 10, 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 18, 0);
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
 
@@ -477,7 +478,7 @@ static void refresh_dir(void)
         lv_obj_t * name = lv_label_create(row);
         lv_label_set_text(name, en->name);
         set_font(name, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(name, lv_color_white(), 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(name, 64, 10);
         lv_obj_set_size(name, 280, 24);
@@ -488,34 +489,34 @@ static void refresh_dir(void)
         lv_obj_t * sl = lv_label_create(row);
         lv_label_set_text(sl, sub);
         set_font(sl, g_font_12);
-        lv_obj_set_style_text_color(sl, lv_color_hex(0x9AA6B8), 0);
+        lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(sl, 64, 37);
 
         lv_obj_t * ren = f_obj(row, 352, 9, 48, 48);
         lv_obj_add_flag(ren, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(ren, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(ren, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(ren, 10, 0);
+        lv_obj_set_style_bg_color(ren, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(ren, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_opa(ren, 24, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(ren, 24, 0);
         lv_obj_add_event_cb(ren, rename_btn_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        shelf_icon_create(ren, "edit", 12, 12, 24);
+        light_icon(ren, "edit", 12, 12, 24);
 
         lv_obj_t * del = f_obj(row, 400, 9, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(del, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(del, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(del, 160, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, delete_btn_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        shelf_icon_create(del, "delete", 12, 12, 24);
+        light_icon(del, "delete", 12, 12, 24);
     }
     if (g_entry_count == 0) {
         lv_obj_t * empty = lv_label_create(g_list);
         lv_label_set_text(empty, "空文件夹");
         set_font(empty, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(empty, lv_color_hex(0x9AA6B8), 0);
+        lv_obj_set_style_text_color(empty, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(empty, 0, 140);
         lv_obj_set_width(empty, 448);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
@@ -533,6 +534,7 @@ static void back_clicked_cb(lv_event_t * e)
 static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
+    light_page(parent);
     g_parent = parent;
     g_modal = NULL;
     g_modal_input = NULL;
@@ -548,23 +550,23 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_t * back = f_obj(parent, 16, 40, 48, 48);
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(back, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(back, 10, 0);
-    lv_obj_set_style_bg_opa(back, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(back, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(back, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(back, 160, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(back, 24, 0);
     lv_obj_add_event_cb(back, back_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    shelf_icon_create(back, "arrow_back", 12, 12, 24);
+    light_icon(back, "arrow_back", 12, 12, 24);
 
     g_title = lv_label_create(parent);
     lv_label_set_text(g_title, "文件");
     set_font(g_title, g_font_30);
-    lv_obj_set_style_text_color(g_title, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(g_title, 84, 50);
 
     g_path_label = lv_label_create(parent);
     lv_label_set_text(g_path_label, "存储卡");
     set_font(g_path_label, g_font_14);
-    lv_obj_set_style_text_color(g_path_label, lv_color_hex(0xB8C0CF), 0);
+    lv_obj_set_style_text_color(g_path_label, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(g_path_label, 88, 102);
     lv_obj_set_size(g_path_label, 228, 20);
     lv_label_set_long_mode(g_path_label, LV_LABEL_LONG_MODE_DOTS);
@@ -572,7 +574,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_t * add = f_obj(parent, 328, 84, 132, 48);
     lv_obj_add_flag(add, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(add, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(add, lv_color_hex(0x5B6CC9), 0);
+    lv_obj_set_style_bg_color(add, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(add, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(add, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(add, 24, 0);
@@ -586,7 +588,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 
     g_status = lv_label_create(parent);
     set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(0x9AA6B8), 0);
+    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(g_status, 26, 136);
     lv_obj_set_size(g_status, 430, 18);
     lv_label_set_text(g_status, "点击音频/视频可直接播放");
