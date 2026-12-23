@@ -2,6 +2,7 @@
 #include "shelf_app_api.h"
 #include "shelf_ime.h"
 #include "shelf_video.h"
+#include "shelf_icon.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -137,11 +138,7 @@ static void rebuild_list(void)
         lv_obj_set_style_bg_color(icon, lv_color_hex(0xE0663C), 0);
         lv_obj_set_style_bg_opa(icon, 230, 0);
         lv_obj_set_style_radius(icon, 12, 0);
-        lv_obj_t * il = lv_label_create(icon);
-        lv_label_set_text(il, "视");
-        set_font(il, g_font_12);
-        lv_obj_set_style_text_color(il, lv_color_white(), 0);
-        lv_obj_center(il);
+        shelf_icon_create(icon, "video_library", 9, 9, 24);
 
         lv_obj_t * name = lv_label_create(row);
         lv_label_set_text(name, it->name);

@@ -14,6 +14,7 @@
 #include "shelf_otg.h"
 #include "shelf_wifi.h"
 #include "shelf_wps.h"
+#include "shelf_icon.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -432,21 +433,17 @@ static void build_header(const char * title_text, const char * subtitle_text,
 {
     int title_x = 116;
     if (back) {
-        lv_obj_t * b = ui_obj(g_root, 20, 44, 64, 40);
+        lv_obj_t * b = ui_obj(g_root, 16, 40, 48, 48);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(b, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(b, 10, 0);
         lv_obj_set_style_bg_opa(b, 24, LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_set_style_radius(b, 12, 0);
+        lv_obj_set_style_radius(b, 24, 0);
         lv_obj_set_style_border_width(b, 0, 0);
         lv_obj_add_event_cb(b, back_cb, LV_EVENT_SHORT_CLICKED, NULL);
-        lv_obj_t * arrow = lv_label_create(b);
-        lv_label_set_text(arrow, "<");
-        set_font(arrow, g_font_30);
-        lv_obj_set_style_text_color(arrow, lv_color_white(), 0);
-        lv_obj_center(arrow);
-        title_x = 98;
+        shelf_icon_create(b, "arrow_back", 12, 12, 24);
+        title_x = 84;
     } else if (g_app && g_app->icon[0] && access(g_app->icon, R_OK) == 0) {
         char src[640];
         snprintf(src, sizeof(src), "S:%s", g_app->icon);
@@ -471,7 +468,7 @@ static void build_header(const char * title_text, const char * subtitle_text,
 
 typedef struct {
     uint32_t color;
-    const char * glyph;
+    const char * icon;
     const char * title;
     const char * value;
     int page;
@@ -479,20 +476,20 @@ typedef struct {
 } setting_item_t;
 
 static const setting_item_t g_setting_items[] = {
-    {0xE0A23C, "EQ", "音效", "", PAGE_EQ, "均衡器 equalizer audio"},
-    {0x7C5CFF, "参", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
-    {0x2FA3B8, "M", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
-    {0xE0603C, "增", "音质增强", "声场/低音", PAGE_FX, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
-    {0x3478F6, "音", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
-    {0x2FA37E, "播", "播放", "ReplayGain", PAGE_PLAY, "音量平衡 replaygain"},
-    {0x2FA3B8, "歌", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
-    {0x4A7BF7, "UI", "音乐界面", "苹果风格", PAGE_MUSIC_UI, "欢迎页 风格 外观"},
-    {0xFF6B81, "W", "播放界面", "经典封面", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
-    {0x8E8E93, "键", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
-    {0x2F7CF6, "W", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
-    {0x5B6CC9, "B", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
-    {0x2FA37E, "U", "USB OTG", "外接存储", PAGE_OTG, "otg usb u盘 移动硬盘 外接 存储"},
-    {0x5B7CF6, "锁", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
+    {0xE0A23C, "graphic_eq", "音效", "", PAGE_EQ, "均衡器 equalizer audio"},
+    {0x7C5CFF, "tune", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
+    {0x2FA3B8, "waves", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
+    {0xE0603C, "surround_sound", "音质增强", "声场/低音", PAGE_FX, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
+    {0x3478F6, "speaker", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
+    {0x2FA37E, "balance", "播放", "ReplayGain", PAGE_PLAY, "音量平衡 replaygain"},
+    {0x2FA3B8, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
+    {0x4A7BF7, "palette", "音乐界面", "苹果风格", PAGE_MUSIC_UI, "欢迎页 风格 外观"},
+    {0xFF6B81, "queue_music", "播放界面", "经典封面", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
+    {0x8E8E93, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
+    {0x2F7CF6, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
+    {0x5B6CC9, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
+    {0x2FA37E, "usb", "USB OTG", "外接存储", PAGE_OTG, "otg usb u盘 移动硬盘 外接 存储"},
+    {0x5B7CF6, "lock", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -570,11 +567,7 @@ static void build_row(lv_obj_t * parent, int y, const setting_item_t * item, boo
     lv_obj_set_style_radius(icon, 20, 0);
     lv_obj_set_style_bg_color(icon, lv_color_hex(item->color), 0);
     lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
-    lv_obj_t * glyph = lv_label_create(icon);
-    lv_label_set_text(glyph, item->glyph);
-    set_font(glyph, g_font_12);
-    lv_obj_set_style_text_color(glyph, lv_color_white(), 0);
-    lv_obj_center(glyph);
+    shelf_icon_create(icon, item->icon, 8, 8, 24);
 
     lv_obj_t * title = lv_label_create(row);
     lv_label_set_text(title, item->title);
@@ -592,11 +585,8 @@ static void build_row(lv_obj_t * parent, int y, const setting_item_t * item, boo
         lv_obj_set_size(value, 160, 18);
     }
 
-    lv_obj_t * chevron = lv_label_create(row);
-    lv_label_set_text(chevron, ">");
-    set_font(chevron, g_font_30);
-    lv_obj_set_style_text_color(chevron, lv_color_hex(0x94A3B8), 0);
-    lv_obj_set_pos(chevron, 414, 17);
+    lv_obj_t * chevron = shelf_icon_create(row, "chevron_right", 412, 19, 24);
+    lv_obj_set_style_opa(chevron, 170, 0);
 
     if (!last) {
         lv_obj_t * line = ui_obj(row, 78, 61, 354, 1);
@@ -614,17 +604,17 @@ static const int g_group_system[] = {9, 13};
 typedef struct {
     const char * title;
     const char * subtitle;
-    const char * glyph;
+    const char * icon;
     uint32_t color;
     const int * items;
     int count;
 } setting_group_t;
 
 static const setting_group_t g_setting_groups[] = {
-    {"音频", "音效、均衡与输出", "音", 0xE0A23C, g_group_audio, 5},
-    {"音乐与界面", "播放、歌手与界面外观", "乐", 0x4A7BF7, g_group_music, 4},
-    {"连接", "无线网络、蓝牙与 USB OTG", "连", 0x2F7CF6, g_group_connect, 3},
-    {"系统", "按键与锁屏", "系", 0x6B7385, g_group_system, 2},
+    {"音频", "音效、均衡与输出", "headphones", 0xE0A23C, g_group_audio, 5},
+    {"音乐与界面", "播放、歌手与界面外观", "music_note", 0x4A7BF7, g_group_music, 4},
+    {"连接", "无线网络、蓝牙与 USB OTG", "devices", 0x2F7CF6, g_group_connect, 3},
+    {"系统", "按键与锁屏", "settings", 0x6B7385, g_group_system, 2},
 };
 
 #define SETTING_GROUP_COUNT ((int) (sizeof(g_setting_groups) / sizeof(g_setting_groups[0])))
@@ -665,11 +655,7 @@ static void build_group_card(lv_obj_t * parent, int y, int group_index)
     lv_obj_set_style_bg_color(icon, lv_color_hex(group->color), 0);
     lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(icon, 24, 0);
-    lv_obj_t * glyph = lv_label_create(icon);
-    lv_label_set_text(glyph, group->glyph);
-    set_font(glyph, g_font_18);
-    lv_obj_set_style_text_color(glyph, lv_color_white(), 0);
-    lv_obj_center(glyph);
+    shelf_icon_create(icon, group->icon, 12, 12, 24);
 
     lv_obj_t * title = lv_label_create(card);
     lv_label_set_text(title, group->title);
@@ -685,11 +671,8 @@ static void build_group_card(lv_obj_t * parent, int y, int group_index)
     lv_obj_set_pos(subtitle, 80, 49);
     lv_obj_set_size(subtitle, 310, 18);
 
-    lv_obj_t * chevron = lv_label_create(card);
-    lv_label_set_text(chevron, ">");
-    set_font(chevron, g_font_30);
-    lv_obj_set_style_text_color(chevron, lv_color_hex(0x94A3B8), 0);
-    lv_obj_set_pos(chevron, 412, 26);
+    lv_obj_t * chevron = shelf_icon_create(card, "chevron_right", 408, 30, 24);
+    lv_obj_set_style_opa(chevron, 170, 0);
 }
 
 static void build_root_page(void)
@@ -730,13 +713,15 @@ static void build_root_page(void)
     lv_obj_set_style_border_width(g_search_ta, 2,
                                   LV_PART_MAIN | LV_STATE_FOCUSED);
     lv_obj_set_style_radius(g_search_ta, 22, 0);
-    lv_obj_set_style_pad_left(g_search_ta, 18, 0);
+    lv_obj_set_style_pad_left(g_search_ta, 54, 0);
     lv_obj_set_style_pad_right(g_search_ta, 18, 0);
     lv_obj_set_style_pad_top(g_search_ta, 10, 0);
     lv_obj_set_style_pad_bottom(g_search_ta, 10, 0);
     lv_obj_clear_flag(g_search_ta, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_search_ta, search_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
     shelf_ime_attach(g_search_ta);
+    lv_obj_t * search_icon = shelf_icon_create(g_set_scroll, "search", 30, 18, 24);
+    lv_obj_set_style_opa(search_icon, 180, 0);
 
     g_search_results = ui_obj(g_set_scroll, 16, 64, 448, 70);
     lv_obj_set_style_bg_color(g_search_results, lv_color_hex(0x152033), 0);
@@ -2034,19 +2019,18 @@ static void bt_refresh_ui(bool force)
         lv_obj_set_pos(act, 336, 20);
         lv_obj_set_size(act, 56, 20);
         if (d->paired) {
-            lv_obj_t * rm = ui_obj(row, 400, 12, 36, 36);
+            lv_obj_t * rm = ui_obj(row, 392, 8, 48, 48);
             lv_obj_add_flag(rm, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(rm, LV_OBJ_FLAG_GESTURE_BUBBLE);
             lv_obj_set_style_bg_color(rm, lv_color_white(), 0);
             lv_obj_set_style_bg_opa(rm, 10, 0);
-            lv_obj_set_style_radius(rm, 18, 0);
+            lv_obj_set_style_bg_opa(rm, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+            lv_obj_set_style_radius(rm, 24, 0);
             lv_obj_add_event_cb(rm, bt_dev_remove_cb, LV_EVENT_SHORT_CLICKED,
                                 (void *) (intptr_t) i);
-            lv_obj_t * rl = lv_label_create(rm);
-            lv_label_set_text(rl, "删");
-            set_font(rl, g_font_12);
-            lv_obj_set_style_text_color(rl, lv_color_hex(0xFFB4B4), 0);
-            lv_obj_center(rl);
+            lv_obj_t * rl = shelf_icon_create(rm, "delete", 12, 12, 24);
+            lv_obj_set_style_image_recolor(rl, lv_color_hex(0xFFB4B4), 0);
+            lv_obj_set_style_image_recolor_opa(rl, LV_OPA_COVER, 0);
         }
         y += 70;
         shown++;
@@ -2168,11 +2152,8 @@ static void build_bt_page(void)
     lv_image_set_inner_align(g_bt_art_img, LV_IMAGE_ALIGN_COVER);
     lv_obj_clear_flag(g_bt_art_img, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(g_bt_art_img, LV_OBJ_FLAG_HIDDEN);
-    g_bt_art_ph = lv_label_create(cover);
-    lv_label_set_text(g_bt_art_ph, "♪");
-    set_font(g_bt_art_ph, g_font_30);
-    lv_obj_set_style_text_color(g_bt_art_ph, lv_color_hex(0xE8ECF5), 0);
-    lv_obj_set_style_text_opa(g_bt_art_ph, 120, 0);
+    g_bt_art_ph = shelf_icon_create(cover, "music_note", 30, 30, 32);
+    lv_obj_set_style_opa(g_bt_art_ph, 120, 0);
     lv_obj_center(g_bt_art_ph);
 
     g_bt_now_source = lv_label_create(g_bt_now_card);

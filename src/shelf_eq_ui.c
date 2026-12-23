@@ -1,6 +1,7 @@
 #include "shelf_eq_ui.h"
 #include "shelf_audioc.h"
 #include "shelf_eq.h"
+#include "shelf_icon.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -198,31 +199,25 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(preset, 10, 0);
     lv_obj_set_style_radius(preset, 20, 0);
 
-    lv_obj_t * left = ui_obj(preset, 12, 12, 56, 40);
+    lv_obj_t * left = ui_obj(preset, 8, 8, 48, 48);
     lv_obj_add_flag(left, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(left, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(left, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(left, 12, 0);
-    lv_obj_set_style_radius(left, 12, 0);
+    lv_obj_set_style_bg_opa(left, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(left, 24, 0);
     lv_obj_add_event_cb(left, preset_arrow_cb, LV_EVENT_SHORT_CLICKED, (void *) &g_arrow_prev);
-    lv_obj_t * ltext = lv_label_create(left);
-    lv_label_set_text(ltext, "<");
-    set_font(ltext, g_font_30);
-    lv_obj_set_style_text_color(ltext, lv_color_white(), 0);
-    lv_obj_align(ltext, LV_ALIGN_CENTER, 0, 0);
+    shelf_icon_create(left, "chevron_left", 12, 12, 24);
 
-    lv_obj_t * right = ui_obj(preset, 372, 12, 56, 40);
+    lv_obj_t * right = ui_obj(preset, 376, 8, 48, 48);
     lv_obj_add_flag(right, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(right, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(right, 12, 0);
-    lv_obj_set_style_radius(right, 12, 0);
+    lv_obj_set_style_bg_opa(right, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(right, 24, 0);
     lv_obj_add_event_cb(right, preset_arrow_cb, LV_EVENT_SHORT_CLICKED, (void *) &g_arrow_next);
-    lv_obj_t * rtext = lv_label_create(right);
-    lv_label_set_text(rtext, ">");
-    set_font(rtext, g_font_30);
-    lv_obj_set_style_text_color(rtext, lv_color_white(), 0);
-    lv_obj_align(rtext, LV_ALIGN_CENTER, 0, 0);
+    shelf_icon_create(right, "chevron_right", 12, 12, 24);
 
     lv_obj_t * plabel = lv_label_create(preset);
     lv_label_set_text(plabel, "预设");

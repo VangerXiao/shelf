@@ -3,6 +3,7 @@
 #include "shelf_gallery.h"
 #include "shelf_image.h"
 #include "shelf.h"
+#include "shelf_icon.h"
 
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -204,10 +205,8 @@ static void gallery_rebuild(void)
         lv_obj_clear_flag(it->img, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(it->img, LV_OBJ_FLAG_HIDDEN);
 
-        it->ph = lv_label_create(box);
-        lv_label_set_text(it->ph, "图");
-        set_font(it->ph, g_font_30);
-        lv_obj_set_style_text_color(it->ph, lv_color_hex(0x76839B), 0);
+        it->ph = shelf_icon_create(box, "image", 0, 0, 32);
+        lv_obj_set_style_opa(it->ph, 150, 0);
         lv_obj_center(it->ph);
 
         lv_obj_t * name = lv_label_create(tile);
@@ -249,8 +248,9 @@ static void gallery_step(void)
     if (!ok || !it->info.supported || !it->img) {
         it->thumb_failed = true;
         if (it->ph) {
-            lv_label_set_text(it->ph, ok ? "!" : "?");
-            lv_obj_set_style_text_color(it->ph, lv_color_hex(0xB07777), 0);
+            shelf_icon_set(it->ph, "broken_image");
+            lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
+            lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
         }
         return;
     }
@@ -260,8 +260,9 @@ static void gallery_step(void)
         !px) {
         it->thumb_failed = true;
         if (it->ph) {
-            lv_label_set_text(it->ph, "!");
-            lv_obj_set_style_text_color(it->ph, lv_color_hex(0xB07777), 0);
+            shelf_icon_set(it->ph, "broken_image");
+            lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
+            lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
         }
         return;
     }

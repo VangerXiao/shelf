@@ -13,6 +13,7 @@
 #include "shelf_bt.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
+#include "shelf_icon.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -1209,17 +1210,7 @@ static void build_home(void)
         lv_label_set_text(brand, "SHELF");
     }
 
-    char power_path[512];
-    shelf_path(power_path, sizeof(power_path), "/assets/power.png");
-
-    char power_src[600];
-    snprintf(power_src, sizeof(power_src), "S:%s", power_path);
-    if (access(power_path, R_OK) == 0) {
-        lv_obj_t * pimg = lv_image_create(g_scr);
-        lv_image_set_src(pimg, power_src);
-        lv_obj_set_pos(pimg, 436, 8);
-        lv_obj_clear_flag(pimg, LV_OBJ_FLAG_CLICKABLE);
-    }
+    shelf_icon_create(g_scr, "power_settings_new", 440, 12, 24);
     lv_obj_t * power_hit = new_obj(g_scr, 424, 0, 56, 48);
     lv_obj_add_flag(power_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(power_hit, power_action_cb, LV_EVENT_SHORT_CLICKED, NULL);

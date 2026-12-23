@@ -1,5 +1,6 @@
 #include "shelf_app_api.h"
 #include "shelf_clock.h"
+#include "shelf_icon.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -363,18 +364,16 @@ static void build_alarm_tab(void)
         lv_obj_set_style_text_color(tgl, lv_color_white(), 0);
         lv_obj_center(tgl);
 
-        lv_obj_t * del = c_obj(row, 392, 21, 36, 36);
+        lv_obj_t * del = c_obj(row, 384, 15, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(del, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_radius(del, 18, 0);
+        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, alarm_row_del_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        lv_obj_t * dl = lv_label_create(del);
-        lv_label_set_text(dl, "×");
-        set_font(dl, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(dl, lv_color_hex(0xD8E0EE), 0);
-        lv_obj_center(dl);
+        lv_obj_t * dl = shelf_icon_create(del, "close", 12, 12, 24);
+        lv_obj_set_style_opa(dl, 220, 0);
     }
 }
 

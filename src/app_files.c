@@ -6,6 +6,7 @@
 #include "shelf_ime.h"
 #include "shelf_otg.h"
 #include "shelf_video.h"
+#include "shelf_icon.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -463,13 +464,11 @@ static void refresh_dir(void)
         lv_obj_set_style_bg_color(icon, lv_color_hex(icon_col), 0);
         lv_obj_set_style_bg_opa(icon, 220, 0);
         lv_obj_set_style_radius(icon, 12, 0);
-        lv_obj_t * il = lv_label_create(icon);
-        lv_label_set_text(il, en->dir ? "夹" : (shelf_video_is_supported(en->name) ? "视" :
-                                               is_audio_ext(en->name) ? "音" :
-                                               is_img ? "图" : "文"));
-        set_font(il, g_font_12);
-        lv_obj_set_style_text_color(il, lv_color_white(), 0);
-        lv_obj_center(il);
+        const char * icon_name = en->dir ? "folder" :
+                                 shelf_video_is_supported(en->name) ? "video_library" :
+                                 is_audio_ext(en->name) ? "music_note" :
+                                 is_img ? "photo_library" : "description";
+        shelf_icon_create(icon, icon_name, 8, 8, 24);
 
         lv_obj_t * name = lv_label_create(row);
         lv_label_set_text(name, en->name);
@@ -477,7 +476,7 @@ static void refresh_dir(void)
         lv_obj_set_style_text_color(name, lv_color_white(), 0);
         lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(name, 64, 10);
-        lv_obj_set_size(name, 292, 24);
+        lv_obj_set_size(name, 280, 24);
 
         char sub[48];
         if (en->dir) snprintf(sub, sizeof(sub), "文件夹");
@@ -488,31 +487,25 @@ static void refresh_dir(void)
         lv_obj_set_style_text_color(sl, lv_color_hex(0x9AA6B8), 0);
         lv_obj_set_pos(sl, 64, 37);
 
-        lv_obj_t * ren = f_obj(row, 366, 15, 36, 36);
+        lv_obj_t * ren = f_obj(row, 352, 9, 48, 48);
         lv_obj_add_flag(ren, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(ren, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(ren, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(ren, 10, 0);
-        lv_obj_set_style_radius(ren, 18, 0);
+        lv_obj_set_style_bg_opa(ren, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_radius(ren, 24, 0);
         lv_obj_add_event_cb(ren, rename_btn_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        lv_obj_t * rl = lv_label_create(ren);
-        lv_label_set_text(rl, "改");
-        set_font(rl, g_font_12);
-        lv_obj_set_style_text_color(rl, lv_color_hex(0xCFE0FF), 0);
-        lv_obj_center(rl);
+        shelf_icon_create(ren, "edit", 12, 12, 24);
 
-        lv_obj_t * del = f_obj(row, 408, 15, 36, 36);
+        lv_obj_t * del = f_obj(row, 400, 9, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(del, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_radius(del, 18, 0);
+        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, delete_btn_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
-        lv_obj_t * dl = lv_label_create(del);
-        lv_label_set_text(dl, "删");
-        set_font(dl, g_font_12);
-        lv_obj_set_style_text_color(dl, lv_color_hex(0xFFB4B4), 0);
-        lv_obj_center(dl);
+        shelf_icon_create(del, "delete", 12, 12, 24);
     }
     if (g_entry_count == 0) {
         lv_obj_t * empty = lv_label_create(g_list);
@@ -548,30 +541,27 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     }
     snprintf(g_dir, sizeof(g_dir), "%s", g_root);
 
-    lv_obj_t * back = f_obj(parent, 20, 44, 64, 40);
+    lv_obj_t * back = f_obj(parent, 16, 40, 48, 48);
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(back, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(back, 10, 0);
-    lv_obj_set_style_radius(back, 12, 0);
+    lv_obj_set_style_bg_opa(back, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(back, 24, 0);
     lv_obj_add_event_cb(back, back_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * bl = lv_label_create(back);
-    lv_label_set_text(bl, "<");
-    set_font(bl, g_font_30);
-    lv_obj_set_style_text_color(bl, lv_color_white(), 0);
-    lv_obj_center(bl);
+    shelf_icon_create(back, "arrow_back", 12, 12, 24);
 
     g_title = lv_label_create(parent);
     lv_label_set_text(g_title, "文件");
     set_font(g_title, g_font_30);
     lv_obj_set_style_text_color(g_title, lv_color_white(), 0);
-    lv_obj_set_pos(g_title, 98, 50);
+    lv_obj_set_pos(g_title, 84, 50);
 
     g_path_label = lv_label_create(parent);
     lv_label_set_text(g_path_label, "存储卡");
     set_font(g_path_label, g_font_14);
     lv_obj_set_style_text_color(g_path_label, lv_color_hex(0xB8C0CF), 0);
-    lv_obj_set_pos(g_path_label, 102, 102);
+    lv_obj_set_pos(g_path_label, 88, 102);
     lv_obj_set_size(g_path_label, 280, 20);
     lv_label_set_long_mode(g_path_label, LV_LABEL_LONG_MODE_DOTS);
 

@@ -2,6 +2,7 @@
 #include "shelf_app_api.h"
 #include "shelf_ime.h"
 #include "shelf_notes.h"
+#include "shelf_icon.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -264,18 +265,16 @@ static void rebuild_list(void)
         lv_obj_set_pos(prev, 18, 42);
         lv_obj_set_size(prev, 370, 34);
 
-        lv_obj_t * del = note_obj(row, 400, 22, 36, 36);
+        lv_obj_t * del = note_obj(row, 392, 20, 48, 48);
         lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(del, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(del, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(del, 10, 0);
-        lv_obj_set_style_radius(del, 18, 0);
+        lv_obj_set_style_bg_opa(del, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_radius(del, 24, 0);
         lv_obj_add_event_cb(del, delete_btn_cb, LV_EVENT_SHORT_CLICKED, n->file);
-        lv_obj_t * dl = lv_label_create(del);
-        lv_label_set_text(dl, "×");
-        set_font(dl, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(dl, lv_color_hex(0xD8E0EE), 0);
-        lv_obj_center(dl);
+        lv_obj_t * dl = shelf_icon_create(del, "close", 12, 12, 24);
+        lv_obj_set_style_opa(dl, 220, 0);
         shown++;
     }
     lv_obj_t * spacer = note_obj(g_list, 0, shown * (NOTE_ROW_H + NOTE_ROW_GAP), 1, 40);
@@ -429,24 +428,21 @@ static void show_edit_page(const char * file)
     lv_obj_clear_flag(page, LV_OBJ_FLAG_CLICKABLE);
     g_page_edit = page;
 
-    lv_obj_t * back = note_obj(page, 20, 44, 64, 40);
+    lv_obj_t * back = note_obj(page, 16, 40, 48, 48);
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(back, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(back, 10, 0);
-    lv_obj_set_style_radius(back, 12, 0);
+    lv_obj_set_style_bg_opa(back, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(back, 24, 0);
     lv_obj_add_event_cb(back, back_to_list_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * bl = lv_label_create(back);
-    lv_label_set_text(bl, "<");
-    set_font(bl, g_font_30);
-    lv_obj_set_style_text_color(bl, lv_color_white(), 0);
-    lv_obj_center(bl);
+    shelf_icon_create(back, "arrow_back", 12, 12, 24);
 
     lv_obj_t * heading = lv_label_create(page);
     lv_label_set_text(heading, file ? "编辑笔记" : "新建笔记");
     set_font(heading, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(heading, lv_color_white(), 0);
-    lv_obj_set_pos(heading, 98, 53);
+    lv_obj_set_pos(heading, 84, 53);
 
     g_status = lv_label_create(page);
     set_font(g_status, g_font_12);

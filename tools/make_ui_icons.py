@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Render the UI icon set from the Material Symbols variable font.
+
+The generated PNGs are white, 48 px, and meant to be shown at 24 px (or
+scaled down by LVGL).  Outlined is the default style; *_fill variants are
+used for selected/active toggle states.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "assets" / "icons-src"
+OUT = ROOT / "assets" / "icons"
+
+FONT_PATH = SRC / "MaterialSymbolsOutlined.ttf"
+CODEPOINTS_PATH = SRC / "MaterialSymbolsOutlined.codepoints"
+
+# Every icon that is rendered into assets/icons. Keep this list explicit so
+# the generated set stays reviewable and does not silently grow.
+ICONS = [
+    "graphic_eq",
+    "tune",
+    "waves",
+    "surround_sound",
+    "speaker",
+    "balance",
+    "groups",
+    "palette",
+    "queue_music",
+    "keyboard",
+    "wifi",
+    "bluetooth",
+    "usb",
+    "lock",
+    "headphones",
+    "music_note",
+    "folder",
+    "video_library",
+    "photo_library",
+    "description",
+    "image",
+    "broken_image",
+    "devices",
+    "settings",
+    "arrow_back",
+    "chevron_left",
+    "chevron_right",
+    "close",
+    "search",
+    "notifications",
+    "play_arrow",
+    "pause",
+    "power_settings_new",
+    "skip_next",
+    "skip_previous",
+    "gradient",
+    "swap_horiz",
+    "self_improvement",
+    "spatial_audio",
+    "brightness_6",
+    "volume_up",
+    "home",
+    "edit",
+    "delete",
+    "expand_more",
+    "expand_less",
+    "library_music",
+    "more_vert",
+]
+
+FILLED = ["wifi", "bluetooth", "notifications"]
+
+# Material Symbols variable axes: FILL, GRAD, opsz, wght.
+AXES_OUTLINED = (0.0, 0.0, 24.0, 400.0)
+AXES_FILLED = (1.0, 0.0, 24.0, 400.0)
+
+
+def load_codepoints() -> dict[str, int]:
+    points: dict[str, int] = {}
+    with CODEPOINTS_PATH.open(encoding="utf-8") as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) == 2:
+                points[parts[0]] = int(parts[1], 16)
+    return points
+
+
+def render(font_path: Path, codepoint: int, axes: tuple[float, float, float, float]) -> Image.Image:
+    font = ImageFont.truetype(str(font_path), 48)
+    font.set_variation_by_axes(list(axes))
+    image = Image.new("RGBA", (48, 48), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(image)
+    char = chr(codepoint)
+    bbox = draw.textbbox((0, 0), char, font=font)
+    x = (48 - (bbox[2] - bbox[0])) / 2 - bbox[0]
+    y = (48 - (bbox[3] - bbox[1])) / 2 - bbox[1]
+    draw.text((x, y), char, font=font, fill=(255, 255, 255, 255))
+    return image
+
+
+def main() -> None:
+    if not FONT_PATH.exists():
+        raise SystemExit(
+            f"missing {FONT_PATH}; download MaterialSymbolsOutlined.ttf into assets/icons-src"
+        )
+    points = load_codepoints()
+    missing = [name for name in ICONS if name not in points]
+    if missing:
+        raise SystemExit("missing Material Symbols names: " + ", ".join(missing))
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name in ICONS:
+        render(FONT_PATH, points[name], AXES_OUTLINED).save(OUT / f"{name}.png")
+        if name in FILLED:
+            render(FONT_PATH, points[name], AXES_FILLED).save(OUT / f"{name}_fill.png")
+    print(f"wrote {len(ICONS) + len(FILLED)} icons to {OUT}")
+
+
+if __name__ == "__main__":
+    main()

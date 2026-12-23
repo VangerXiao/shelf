@@ -1,6 +1,7 @@
 #include "shelf_notify_ui.h"
 #include "shelf_notify.h"
 #include "shelf_drawer.h"
+#include "shelf_icon.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,9 +9,9 @@
 #include <unistd.h>
 
 #define NOTIF_MAX SHELF_NOTIFY_MAX
-#define BELL_X 380
-#define BELL_Y 4
-#define BELL_SIZE 40
+#define BELL_X 376
+#define BELL_Y 0
+#define BELL_SIZE 48
 #define SHADE_H 620
 #define ROW_H 104
 #define ROW_GAP 8
@@ -126,8 +127,10 @@ static void update_badge(void)
             lv_obj_add_flag(g_badge, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    if (g_bell_img)
+    if (g_bell_img) {
+        shelf_icon_set(g_bell_img, unread ? "notifications_fill" : "notifications");
         lv_obj_set_style_opa(g_bell_img, unread ? LV_OPA_COVER : 150, 0);
+    }
 }
 
 static bool fields_same(const shelf_notification_t * a,
@@ -237,7 +240,7 @@ static void rebuild_shade_list(void)
         lv_obj_set_pos(body, 88, 57);
         lv_obj_set_size(body, 300, 36);
 
-        dismiss_btn(row, i, 400, 6);
+        dismiss_btn(row, i, 392, 4);
     }
 }
 
@@ -263,19 +266,17 @@ static void dismiss_clicked_cb(lv_event_t * e)
 
 static void dismiss_btn(lv_obj_t * parent, int index, int x, int y)
 {
-    lv_obj_t * b = ui_obj(parent, x, y, 32, 32);
+    lv_obj_t * b = ui_obj(parent, x, y, 48, 48);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(b, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(b, 12, 0);
-    lv_obj_set_style_radius(b, 16, 0);
+    lv_obj_set_style_bg_opa(b, 26, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(b, 24, 0);
     lv_obj_add_event_cb(b, dismiss_clicked_cb, LV_EVENT_SHORT_CLICKED,
                         (void *) (intptr_t) index);
-    lv_obj_t * l = lv_label_create(b);
-    lv_label_set_text(l, "×");
-    set_font(l, g_font_18);
-    lv_obj_set_style_text_color(l, lv_color_hex(0xD8E0EE), 0);
-    lv_obj_center(l);
+    lv_obj_t * l = shelf_icon_create(b, "close", 12, 12, 24);
+    lv_obj_set_style_opa(l, 220, 0);
 }
 
 static void shade_backdrop_cb(lv_event_t * e)
@@ -338,24 +339,9 @@ static void create_bell(void)
     lv_obj_clear_flag(g_bell, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_bell, bell_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    char path[512], src[600];
-    shelf_path(path, sizeof(path), "/assets/notify.png");
-    if (access(path, R_OK) == 0) {
-        snprintf(src, sizeof(src), "S:%s", path);
-        g_bell_img = lv_image_create(g_bell);
-        lv_image_set_src(g_bell_img, src);
-        lv_obj_set_pos(g_bell_img, 6, 6);
-        lv_obj_set_size(g_bell_img, 28, 28);
-        lv_obj_clear_flag(g_bell_img, LV_OBJ_FLAG_CLICKABLE);
-    } else {
-        g_bell_img = lv_label_create(g_bell);
-        lv_label_set_text(g_bell_img, "通知");
-        set_font(g_bell_img, g_font_12);
-        lv_obj_set_style_text_color(g_bell_img, lv_color_white(), 0);
-        lv_obj_center(g_bell_img);
-    }
+    g_bell_img = shelf_icon_create(g_bell, "notifications", 12, 12, 24);
 
-    g_badge = ui_obj(g_bell, 22, 0, 20, 20);
+    g_badge = ui_obj(g_bell, 28, 0, 20, 20);
     lv_obj_set_style_bg_color(g_badge, lv_color_hex(0xE04A4A), 0);
     lv_obj_set_style_bg_opa(g_badge, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_badge, 10, 0);
@@ -471,15 +457,15 @@ static void create_shade(void)
     lv_obj_set_style_text_color(cl, lv_color_hex(0xD8E0EE), 0);
     lv_obj_center(cl);
 
-    lv_obj_t * close = ui_obj(panel, 410, 16, 44, 44);
+    lv_obj_t * close = ui_obj(panel, 412, 12, 48, 48);
     lv_obj_add_flag(close, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(close, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(close, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(close, 10, 0);
+    lv_obj_set_style_bg_opa(close, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(close, 24, 0);
     lv_obj_add_event_cb(close, close_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * x = lv_label_create(close);
-    lv_label_set_text(x, "×");
-    set_font(x, g_font_30);
-    lv_obj_set_style_text_color(x, lv_color_white(), 0);
-    lv_obj_center(x);
+    shelf_icon_create(close, "close", 12, 12, 24);
 
     g_shade_list = ui_obj(panel, 20, 80, ROW_W, SHADE_H - 100);
     lv_obj_add_flag(g_shade_list, LV_OBJ_FLAG_SCROLLABLE);

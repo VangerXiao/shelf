@@ -1,6 +1,7 @@
 #include "shelf_music_ui.h"
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
+#include "shelf_icon.h"
 #include "shelf_artist.h"
 #include "shelf_embedded.h"
 #include "shelf_lyrics.h"
@@ -1625,10 +1626,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(play, 18, 0);
     lv_obj_set_style_radius(play, 24, 0);
     lv_obj_add_event_cb(play, home_mini_play_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    g_home_mini_play = lv_label_create(play);
-    lv_label_set_text(g_home_mini_play, "播放");
-    set_font(g_home_mini_play, g_font_12);
-    lv_obj_set_style_text_color(g_home_mini_play, lv_color_white(), 0);
+    g_home_mini_play = shelf_icon_create(play, "play_arrow", 12, 12, 24);
     lv_obj_center(g_home_mini_play);
 
     lv_obj_t * next = ui_obj(g_home_mini, 380, 17, 48, 48);
@@ -1638,10 +1636,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(next, 18, 0);
     lv_obj_set_style_radius(next, 24, 0);
     lv_obj_add_event_cb(next, home_mini_next_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * nl = lv_label_create(next);
-    lv_label_set_text(nl, ">");
-    set_font(nl, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(nl, lv_color_white(), 0);
+    lv_obj_t * nl = shelf_icon_create(next, "skip_next", 12, 12, 24);
     lv_obj_center(nl);
 
     lv_obj_add_flag(g_home_mini, LV_OBJ_FLAG_HIDDEN);
@@ -1667,8 +1662,8 @@ static void home_update_mini(const shelf_audio_state_t * st, bool have_track)
         snprintf(sub, sizeof(sub), "%s", st->state == SHELF_AUDIO_PLAYING ? "正在播放" : "已暂停");
     }
     lv_label_set_text(g_home_mini_sub, sub);
-    lv_label_set_text(g_home_mini_play,
-                      st->state == SHELF_AUDIO_PLAYING ? "暂停" : "播放");
+    shelf_icon_set(g_home_mini_play,
+                   st->state == SHELF_AUDIO_PLAYING ? "pause" : "play_arrow");
     uint32_t c1 = name_color(title, 5);
     uint32_t c2 = mix_color(c1, 0x101018, 62);
     lv_obj_set_style_bg_color(g_home_mini_art, lv_color_hex(c1), 0);
@@ -2382,10 +2377,8 @@ static void queue_refresh(void)
         lv_obj_set_style_radius(rm, 18, 0);
         lv_obj_add_event_cb(rm, queue_row_remove_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
-        lv_obj_t * rl = lv_label_create(rm);
-        lv_label_set_text(rl, "×");
-        set_font(rl, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(rl, lv_color_hex(0xFFB4B4), 0);
+        lv_obj_t * rl = shelf_icon_create(rm, "close", 6, 6, 24);
+        lv_obj_set_style_opa(rl, 200, 0);
         lv_obj_center(rl);
     }
     lv_obj_t * spacer = ui_obj(g_queue_list, 0, count * 68 + 10, 1, 40);

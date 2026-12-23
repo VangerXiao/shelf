@@ -64,11 +64,16 @@ the hook/menu do.
   Gaussian-blurred snapshot of the current screen: translucent rounded panel,
   eight quick tiles (tone engine, fade, perceptual bass, Haas surround,
   crossfeed, anti-fatigue, stereo width, output route), system volume and
-  screen brightness sliders, a compact now-playing card, and WiFi / Bluetooth
-  quick toggles in the header. The header also has a 通知 button to the
-  notification centre; the notification centre has a 控制 button back. Swipe
-  up or tap outside to close; the status-bar bell still opens the notification
-  centre.
+  screen brightness sliders, a compact now-playing card, and circular WiFi /
+  Bluetooth icon buttons in the header. A bell icon opens the notification
+  centre, which has a 控制 button back. Swipe up or tap outside to close; the
+  status-bar bell still opens the notification centre.
+- System controls use Google's Material Symbols Outlined family at 24 dp in
+  48×48 icon-button targets. The white PNG set under `assets/icons/` is generated
+  from the variable font by `tools/make_ui_icons.py`; `src/shelf_icon.c` is the
+  shared loader. Text glyphs such as `音`, `EQ`, `<`, `>` and `×` are no longer
+  used as icons. Android/iOS-style app identity icons are still generated
+  separately by the launcher's app-icon tool.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
 
@@ -298,8 +303,10 @@ UI are still being integrated.
   (GPLv2), `third_party/opus`, `third_party/libogg` and `third_party/opusfile`
   (BSD), and `third_party/libmpeg2` (GPLv2). See the license files in each
   directory.
-- `assets/icons-src/` holds the Material Icons font and its Apache-2.0 license,
-  used only by `tools/make_demo_apps.py` to draw the demo icons.
+- `assets/icons-src/` holds the Material Symbols variable font and Material
+  Icons font, with their Apache-2.0 license. Material Symbols is the UI icon
+  family and is rendered into `assets/icons/` by `tools/make_ui_icons.py`;
+  Material Icons is still used by the older app/status icon generators.
 - The UI font is a Noto Sans CJK subset on the card (`assets/fonts/ui.ttf`);
   it is not stored in this repository.
 

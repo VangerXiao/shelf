@@ -1,6 +1,7 @@
 #include "shelf_gallery.h"
 #include "shelf_image.h"
 #include "shelf.h"
+#include "shelf_icon.h"
 
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -350,18 +351,15 @@ void shelf_gallery_open_viewer(const char * const * paths, int count, int index)
     lv_obj_set_style_bg_color(g_view_top, lv_color_hex(0x05070C), 0);
     lv_obj_set_style_bg_opa(g_view_top, 190, 0);
 
-    lv_obj_t * back = v_obj(g_view_top, 20, 38, 62, 42);
+    lv_obj_t * back = v_obj(g_view_top, 16, 32, 48, 48);
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(back, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(back, 14, 0);
-    lv_obj_set_style_radius(back, 14, 0);
+    lv_obj_set_style_bg_opa(back, 28, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(back, 24, 0);
     lv_obj_add_event_cb(back, view_back_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * bl = lv_label_create(back);
-    lv_label_set_text(bl, "<");
-    set_font(bl, g_font_30);
-    lv_obj_set_style_text_color(bl, lv_color_white(), 0);
-    lv_obj_center(bl);
+    shelf_icon_create(back, "arrow_back", 12, 12, 24);
 
     g_view_title = lv_label_create(g_view_top);
     lv_label_set_text(g_view_title, "");
