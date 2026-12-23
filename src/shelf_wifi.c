@@ -237,10 +237,12 @@ static void wifi_psk(const char * passphrase, const char * ssid, unsigned char p
     hmac_sha1(key, key_len, salt, slen + 4, block);
     unsigned char t[20];
     memcpy(t, block, 20);
-    for (int j = 0; j < 20; j++) psk[20 + j] = t[j];
+    memcpy(psk + 20, t, 12);
     for (int iter = 1; iter < 4096; iter++) {
         hmac_sha1(key, key_len, t, 20, t);
-        for (int j = 0; j < 20; j++) psk[20 + j] ^= t[j];
+        /* Only the first 12 bytes complete the 32-byte PMK. The HMAC state
+         * above still uses all 20 bytes. */
+        for (int j = 0; j < 12; j++) psk[20 + j] ^= t[j];
     }
 }
 

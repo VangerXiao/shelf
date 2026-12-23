@@ -53,10 +53,9 @@ the hook/menu do.
   selects the ReplayGain mode; **设置 → 歌手** configures multi-singer
   splitting; and **设置 → 音乐界面** selects the music home style
   (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
-  follows the reference-style light layout: a 40px bold "设置" title, search
-  field, account card, and grouped white setting cards with colored icons;
-  scrolling up collapses the large title into an 18px title at the top. The
-  account card uses `assets/avatar.png` when present. They talk to the
+  is a dark grouped list with sections 音频 / 音乐与界面 / 连接 / 系统, a search
+  field and all 14 entries; the old account card, collapsing title and light
+  theme were removed. See `D:\r1fw\docs\14-UI重构与Material3.md`. They talk to the
   system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - Pulling down from the top opens a Gabagool-style quick control drawer over a
