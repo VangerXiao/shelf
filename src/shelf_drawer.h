@@ -8,6 +8,7 @@ typedef void (*shelf_drawer_open_app_cb)(int app_index);
 void shelf_drawer_init(shelf_drawer_open_app_cb open_app);
 void shelf_drawer_update(void);
 void shelf_drawer_open(void);
+void shelf_drawer_open_notifications(void);
 void shelf_drawer_close(void);
 bool shelf_drawer_is_open(void);
 

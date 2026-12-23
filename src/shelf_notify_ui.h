@@ -4,13 +4,19 @@
 #include "shelf.h"
 
 typedef void (*shelf_notify_open_app_cb)(int app_index);
+typedef void (*shelf_notify_ui_close_cb)(void);
 
-/* Creates the global bell/badge, the top-edge gesture hot zone, the heads-up
- * banner and the notification shade on lv_layer_top(). The callback is used
- * when a notification row is tapped. */
+/* Creates the global bell/badge, the top-edge gesture hot zone and the
+ * heads-up banner on lv_layer_top(). The callback is used when a notification
+ * row is tapped. */
 void shelf_notify_ui_init(shelf_notify_open_app_cb open_app);
 void shelf_notify_ui_update(void);
-void shelf_notify_ui_open_shade(void);
-void shelf_notify_ui_close_shade(void);
+
+/* Host the notification rows inside another surface (the system centre).
+ * bind() marks notifications read and rebuilds the list immediately; the
+ * drawer calls unbind() when it closes or leaves the notification tab. */
+void shelf_notify_ui_embed(lv_obj_t * list, shelf_notify_ui_close_cb close_cb);
+void shelf_notify_ui_embed_close(void);
+int shelf_notify_ui_count(void);
 
 #endif

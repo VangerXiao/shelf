@@ -587,9 +587,35 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "drawer-notify") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        shelf_drawer_open();
+        advance(500);
+        click_label("通知");
+        advance(600);
+        save(dir, "drawer_notify.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "drawer-notify-item") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        shelf_notify_clear_all();
+        shelf_notify_post("calculator", NULL, "计算器", "12 + 3 = 15", 1);
+        advance(500);
+        shelf_drawer_open_notifications();
+        advance(700);
+        save(dir, "drawer_notify_item.raw");
+        click_label("计算器");
+        advance(700);
+        save(dir, "drawer_notify_opened.raw");
+        return 0;
+    }
+
     if (strcmp(only, "notify") == 0) {
         advance(500);
-        shelf_notify_ui_open_shade();
+        shelf_drawer_open_notifications();
         advance(500);
         save(dir, "notify.raw");
         return 0;
@@ -608,7 +634,7 @@ int main(int argc, char ** argv)
             shelf_log("preview: notes save button not found");
         }
         advance(800);
-        shelf_notify_ui_open_shade();
+        shelf_drawer_open_notifications();
         advance(500);
         save(dir, "notes_notify.raw");
         return 0;

@@ -12,7 +12,6 @@
 #define BELL_X 376
 #define BELL_Y 0
 #define BELL_SIZE 48
-#define SHADE_H 620
 #define ROW_H 104
 #define ROW_GAP 8
 #define ROW_W 440
@@ -22,7 +21,6 @@ static shelf_notification_t g_items[NOTIF_MAX];
 static bool g_unread[NOTIF_MAX];
 static int g_count;
 static bool g_first_scan = true;
-static bool g_shade_open;
 static bool g_need_refresh;
 static bool g_banner_visible;
 static uint32_t g_banner_start;
@@ -37,9 +35,9 @@ static lv_obj_t * g_banner_icon;
 static lv_obj_t * g_banner_app;
 static lv_obj_t * g_banner_title;
 static lv_obj_t * g_banner_body;
-static lv_obj_t * g_shade;
-static lv_obj_t * g_shade_list;
-static lv_obj_t * g_shade_count;
+/* Embedded list hosted by the system centre. */
+static lv_obj_t * g_embed_list;
+static shelf_notify_ui_close_cb g_embed_close_cb;
 
 static void row_clicked_cb(lv_event_t * e);
 static void dismiss_btn(lv_obj_t * parent, int index, int x, int y);
@@ -176,17 +174,12 @@ static void show_banner(int index)
     g_banner_start = lv_tick_get();
 }
 
-static void rebuild_shade_list(void)
+static void build_notification_rows(lv_obj_t * list)
 {
-    if (!g_shade_list) return;
-    lv_obj_clean(g_shade_list);
-    if (g_shade_count) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "%d 条通知", g_count);
-        lv_label_set_text(g_shade_count, buf);
-    }
+    if (!list) return;
+    lv_obj_clean(list);
     if (g_count == 0) {
-        lv_obj_t * empty = lv_label_create(g_shade_list);
+        lv_obj_t * empty = lv_label_create(list);
         lv_label_set_text(empty, "暂无通知");
         set_font(empty, g_font_18);
         lv_obj_set_style_text_color(empty, lv_color_hex(0x8C97A8), 0);
@@ -196,7 +189,7 @@ static void rebuild_shade_list(void)
     for (int i = 0; i < g_count; i++) {
         const shelf_notification_t * n = &g_items[i];
         const shelf_app_t * app = app_for(n->app_id);
-        lv_obj_t * row = ui_obj(g_shade_list, 0, i * (ROW_H + ROW_GAP), ROW_W, ROW_H);
+        lv_obj_t * row = ui_obj(list, 0, i * (ROW_H + ROW_GAP), ROW_W, ROW_H);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_white(), 0);
@@ -244,13 +237,18 @@ static void rebuild_shade_list(void)
     }
 }
 
+static void rebuild_embed_list(void)
+{
+    build_notification_rows(g_embed_list);
+}
+
 static void row_clicked_cb(lv_event_t * e)
 {
     int index = (int) (intptr_t) lv_event_get_user_data(e);
     lv_event_stop_bubbling(e);
     if (index < 0 || index >= g_count) return;
     int app = app_index_for(g_items[index].app_id);
-    shelf_notify_ui_close_shade();
+    if (g_embed_list && g_embed_close_cb) g_embed_close_cb();
     if (app >= 0 && g_open_app)
         g_open_app(app);
 }
@@ -279,43 +277,10 @@ static void dismiss_btn(lv_obj_t * parent, int index, int x, int y)
     lv_obj_set_style_opa(l, 220, 0);
 }
 
-static void shade_backdrop_cb(lv_event_t * e)
-{
-    (void) e;
-    shelf_notify_ui_close_shade();
-}
-
-static void shade_panel_cb(lv_event_t * e)
-{
-    lv_event_stop_bubbling(e);
-}
-
-static void close_btn_cb(lv_event_t * e)
-{
-    (void) e;
-    shelf_notify_ui_close_shade();
-}
-
-static void control_btn_cb(lv_event_t * e)
-{
-    (void) e;
-    lv_event_stop_bubbling(e);
-    shelf_notify_ui_close_shade();
-    shelf_drawer_open();
-}
-
-static void clear_btn_cb(lv_event_t * e)
-{
-    (void) e;
-    lv_event_stop_bubbling(e);
-    shelf_notify_clear_all();
-    g_need_refresh = true;
-}
-
 static void bell_clicked_cb(lv_event_t * e)
 {
     (void) e;
-    shelf_notify_ui_open_shade();
+    shelf_drawer_open_notifications();
 }
 
 static void hotzone_gesture_cb(lv_event_t * e)
@@ -329,7 +294,7 @@ static void hotzone_gesture_cb(lv_event_t * e)
 static void banner_clicked_cb(lv_event_t * e)
 {
     (void) e;
-    shelf_notify_ui_open_shade();
+    shelf_drawer_open_notifications();
 }
 
 static void create_bell(void)
@@ -401,82 +366,6 @@ static void create_banner(void)
     g_banner_visible = false;
 }
 
-static void create_shade(void)
-{
-    g_shade = ui_obj(lv_layer_top(), 0, 0, SHELF_W, SHELF_H);
-    lv_obj_add_flag(g_shade, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(g_shade, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(g_shade, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(g_shade, 150, 0);
-    lv_obj_add_event_cb(g_shade, shade_backdrop_cb, LV_EVENT_SHORT_CLICKED, NULL);
-
-    lv_obj_t * panel = ui_obj(g_shade, 0, 0, SHELF_W, SHADE_H);
-    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(0x111827), 0);
-    lv_obj_set_style_bg_opa(panel, 248, 0);
-    lv_obj_set_style_radius(panel, 32, 0);
-    lv_obj_add_event_cb(panel, shade_panel_cb, LV_EVENT_SHORT_CLICKED, NULL);
-
-    lv_obj_t * title = lv_label_create(panel);
-    lv_label_set_text(title, "通知");
-    set_font(title, g_font_30);
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 24, 20);
-
-    g_shade_count = lv_label_create(panel);
-    lv_label_set_text(g_shade_count, "");
-    set_font(g_shade_count, g_font_12);
-    lv_obj_set_style_text_color(g_shade_count, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(g_shade_count, 112, 34);
-
-    lv_obj_t * control = ui_obj(panel, 204, 22, 84, 36);
-    lv_obj_add_flag(control, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(control, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(control, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(control, 10, 0);
-    lv_obj_set_style_bg_opa(control, 24, LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_set_style_radius(control, 18, 0);
-    lv_obj_add_event_cb(control, control_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * control_label = lv_label_create(control);
-    lv_label_set_text(control_label, "控制");
-    set_font(control_label, g_font_14);
-    lv_obj_set_style_text_color(control_label, lv_color_hex(0xD8E0EE), 0);
-    lv_obj_center(control_label);
-
-    lv_obj_t * clear = ui_obj(panel, 296, 22, 100, 36);
-    lv_obj_add_flag(clear, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(clear, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(clear, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(clear, 10, 0);
-    lv_obj_set_style_radius(clear, 12, 0);
-    lv_obj_add_event_cb(clear, clear_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * cl = lv_label_create(clear);
-    lv_label_set_text(cl, "全部清除");
-    set_font(cl, g_font_14);
-    lv_obj_set_style_text_color(cl, lv_color_hex(0xD8E0EE), 0);
-    lv_obj_center(cl);
-
-    lv_obj_t * close = ui_obj(panel, 412, 12, 48, 48);
-    lv_obj_add_flag(close, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(close, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(close, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(close, 10, 0);
-    lv_obj_set_style_bg_opa(close, 24, LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_set_style_radius(close, 24, 0);
-    lv_obj_add_event_cb(close, close_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    shelf_icon_create(close, "close", 12, 12, 24);
-
-    g_shade_list = ui_obj(panel, 20, 80, ROW_W, SHADE_H - 100);
-    lv_obj_add_flag(g_shade_list, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(g_shade_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_scroll_dir(g_shade_list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(g_shade_list, LV_SCROLLBAR_MODE_OFF);
-
-    lv_obj_add_flag(g_shade, LV_OBJ_FLAG_HIDDEN);
-    g_shade_open = false;
-}
-
 static bool scan_notifications(void)
 {
     shelf_notification_t next[NOTIF_MAX];
@@ -500,11 +389,11 @@ static bool scan_notifications(void)
         } else {
             next_unread[i] = true;
             changed = true;
-            if (!g_first_scan && !g_shade_open &&
+            if (!g_first_scan && !g_embed_list &&
                 (candidate < 0 || next[i].timestamp > next[candidate].timestamp))
                 candidate = i;
         }
-        if (g_shade_open)
+        if (g_embed_list)
             next_unread[i] = false;
     }
 
@@ -525,18 +414,15 @@ void shelf_notify_ui_init(shelf_notify_open_app_cb open_app)
 {
     g_open_app = open_app;
     g_first_scan = true;
-    g_shade_open = false;
     g_need_refresh = false;
     g_count = 0;
     g_bell = NULL;
     g_badge = NULL;
-    g_shade = NULL;
-    g_shade_list = NULL;
-    g_shade_count = NULL;
+    g_embed_list = NULL;
+    g_embed_close_cb = NULL;
 
     create_bell();
     create_banner();
-    create_shade();
     scan_notifications();
 }
 
@@ -544,31 +430,35 @@ void shelf_notify_ui_update(void)
 {
     if (!g_bell) return;
     bool changed = scan_notifications();
-    if (g_need_refresh || (changed && g_shade_open)) {
-        if (g_shade_open)
-            rebuild_shade_list();
+    if (g_need_refresh || (changed && g_embed_list)) {
+        if (g_embed_list)
+            rebuild_embed_list();
         g_need_refresh = false;
     }
     if (g_banner_visible && lv_tick_elaps(g_banner_start) >= 3000)
         hide_banner();
 }
 
-void shelf_notify_ui_open_shade(void)
+void shelf_notify_ui_embed(lv_obj_t * list, shelf_notify_ui_close_cb close_cb)
 {
-    if (!g_shade) return;
+    g_embed_list = list;
+    g_embed_close_cb = close_cb;
+    if (!list) return;
     scan_notifications();
     for (int i = 0; i < g_count; i++)
         g_unread[i] = false;
     update_badge();
-    rebuild_shade_list();
-    lv_obj_remove_flag(g_shade, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(g_shade);
-    g_shade_open = true;
+    rebuild_embed_list();
     hide_banner();
 }
 
-void shelf_notify_ui_close_shade(void)
+void shelf_notify_ui_embed_close(void)
 {
-    if (g_shade) lv_obj_add_flag(g_shade, LV_OBJ_FLAG_HIDDEN);
-    g_shade_open = false;
+    g_embed_list = NULL;
+    g_embed_close_cb = NULL;
+}
+
+int shelf_notify_ui_count(void)
+{
+    return g_count;
 }

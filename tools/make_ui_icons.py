@@ -66,6 +66,7 @@ ICONS = [
     "home",
     "edit",
     "delete",
+    "delete_sweep",
     "expand_more",
     "expand_less",
     "library_music",

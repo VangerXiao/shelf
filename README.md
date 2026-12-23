@@ -60,14 +60,16 @@ the hook/menu do.
   `D:\r1fw\docs\14-UI重构与Material3.md`. They talk to the
   system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
-- Pulling down from the top opens a Gabagool-style quick control drawer over a
-  Gaussian-blurred snapshot of the current screen: translucent rounded panel,
-  eight quick tiles (tone engine, fade, perceptual bass, Haas surround,
-  crossfeed, anti-fatigue, stereo width, output route), system volume and
-  screen brightness sliders, a compact now-playing card, and circular WiFi /
-  Bluetooth icon buttons in the header. A bell icon opens the notification
-  centre, which has a 控制 button back. Swipe up or tap outside to close; the
-  status-bar bell still opens the notification centre.
+- Pulling down from the top opens a single system centre over a Gaussian-blurred
+  snapshot of the current screen. Its top tabs switch between **控制** and
+  **通知**: the control tab has eight quick tiles (tone engine, fade, perceptual
+  bass, Haas surround, crossfeed, anti-fatigue, stereo width, output route),
+  system volume and screen brightness sliders and a compact now-playing card;
+  the notifications tab embeds the notification list with per-row dismiss, clear
+  all and tap-to-open. The header has WiFi, Bluetooth and close icon buttons.
+  Swipe up, tap outside or press close to dismiss. The status-bar bell and the
+  heads-up banner open the notifications tab directly; the top edge gesture
+  opens the control tab.
 - System controls use Google's Material Symbols Outlined family at 24 dp in
   48×48 icon-button targets. The white PNG set under `assets/icons/` is generated
   from the variable font by `tools/make_ui_icons.py`; `src/shelf_icon.c` is the
@@ -92,8 +94,8 @@ a manual save posts a low-priority notification).
 Notifications use a small file spool at `<root>/data/notify`: each app posts
 JSON files through `shelf_notify_post()`, and the launcher polls them. The UI
 has a global bell with an unread badge, a 3-second heads-up banner
-(priority >= 1) and a notification centre with dismiss/clear and tap-to-open;
-the old top swipe gesture now opens the quick control drawer instead. No daemon
+(priority >= 1), and a notification tab inside the system centre with
+dismiss/clear and tap-to-open. No separate notification shade remains. No daemon
 is required, and future external apps can write the same spool or use the same
 API. The detailed app/external-runtime design is in
 `D:\r1fw\docs\11-Shelf应用平台与通知.md`.
