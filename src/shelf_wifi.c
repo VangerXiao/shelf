@@ -21,13 +21,28 @@
 #define WIFI_CONF_PATH "/usr/data/wpa_supplicant.conf"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_pub_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_wifi_state_t g_st;
+static shelf_wifi_state_t g_pub;
 static uint64_t g_scan_at;
 static uint64_t g_last_poll;
 static bool g_inited;
+static bool g_poll_thread_started;
+static void * wifi_poll_thread(void * arg);
 #ifdef HOST_PREVIEW
 static bool g_preview_mode;
 #endif
+
+static void wifi_publish(void)
+{
+    shelf_wifi_state_t copy;
+    pthread_mutex_lock(&g_lock);
+    copy = g_st;
+    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&g_pub_lock);
+    g_pub = copy;
+    pthread_mutex_unlock(&g_pub_lock);
+}
 
 static uint64_t monotonic_ms(void)
 {
@@ -401,6 +416,7 @@ static void * wifi_enable_thread(void * arg)
              ok ? "正在连接…" : "WiFi 开启失败（检查驱动/固件）");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     shelf_log("wifi: enable %s variant=%s wlan0=%s rfkill=[%s] [%s]",
               ok ? "ok" : "failed", aic ? "aic" : "bcm",
               access("/sys/class/net/wlan0", F_OK) == 0 ? "yes" : "no", rf, out);
@@ -430,6 +446,7 @@ static void * wifi_disable_thread(void * arg)
     g_st.message[0] = '\0';
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     shelf_log("wifi: disabled");
     return NULL;
 }
@@ -443,6 +460,16 @@ void shelf_wifi_init(void)
     }
     pthread_mutex_unlock(&g_lock);
     if (access("/usr", F_OK) == 0) ensure_wifi_conf();
+    wifi_publish();
+#ifndef HOST_PREVIEW
+    if (!g_poll_thread_started) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, wifi_poll_thread, NULL) == 0) {
+            pthread_detach(th);
+            g_poll_thread_started = true;
+        }
+    }
+#endif
 }
 
 static void parse_saved(const char * text, shelf_wifi_state_t * st)
@@ -546,7 +573,7 @@ static void wifi_refresh_locked(void)
     if (wpa_request("LIST_NETWORKS", list, sizeof(list))) parse_saved(list, &g_st);
 }
 
-void shelf_wifi_poll(void)
+static void wifi_poll_refresh(void)
 {
     if (!g_inited) return;
 #ifdef HOST_PREVIEW
@@ -641,12 +668,23 @@ void shelf_wifi_poll(void)
     pthread_mutex_unlock(&g_lock);
 }
 
+static void * wifi_poll_thread(void * arg)
+{
+    (void) arg;
+    for (;;) {
+        usleep(250000);
+        wifi_poll_refresh();
+        wifi_publish();
+    }
+    return NULL;
+}
+
 void shelf_wifi_get_state(shelf_wifi_state_t * out)
 {
     if (!out) return;
-    pthread_mutex_lock(&g_lock);
-    *out = g_st;
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&g_pub_lock);
+    *out = g_pub;
+    pthread_mutex_unlock(&g_pub_lock);
 }
 
 void shelf_wifi_set_enabled(bool enabled)
@@ -661,6 +699,7 @@ void shelf_wifi_set_enabled(bool enabled)
     snprintf(g_st.message, sizeof(g_st.message), "%s", enabled ? "正在开启 WiFi…" : "正在关闭 WiFi…");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     pthread_t th;
     if (pthread_create(&th, NULL, enabled ? wifi_enable_thread : wifi_disable_thread, NULL) == 0)
         pthread_detach(th);
@@ -681,6 +720,7 @@ void shelf_wifi_scan(void)
     g_st.scanning = true;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     char rep[128] = "";
     bool ok = wpa_request("SCAN", rep, sizeof(rep));
     if (!ok || (strncmp(rep, "OK", 2) != 0 && strncmp(rep, "FAIL-BUSY", 9) != 0)) {
@@ -688,9 +728,13 @@ void shelf_wifi_scan(void)
         pthread_mutex_lock(&g_lock);
         g_st.scanning = false;
         pthread_mutex_unlock(&g_lock);
+        wifi_publish();
         return;
     }
+    pthread_mutex_lock(&g_lock);
     g_scan_at = monotonic_ms();
+    pthread_mutex_unlock(&g_lock);
+    wifi_publish();
 }
 
 static int wifi_find_saved_id_locked(const char * ssid)
@@ -819,6 +863,7 @@ void shelf_wifi_preview_set(const shelf_wifi_state_t * st)
     g_preview_mode = true;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
 }
 
 bool shelf_wifi_preview_psk(const char * passphrase, const char * ssid, char out[65])

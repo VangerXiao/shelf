@@ -40,7 +40,6 @@ typedef struct {
 } shelf_wifi_state_t;
 
 void shelf_wifi_init(void);
-void shelf_wifi_poll(void);
 void shelf_wifi_get_state(shelf_wifi_state_t * out);
 void shelf_wifi_set_enabled(bool enabled);
 void shelf_wifi_scan(void);

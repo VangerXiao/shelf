@@ -1019,7 +1019,6 @@ static void ui_timer_cb(lv_timer_t * t)
     (void) t;
     update_clock();
     shelf_power_poll();
-    shelf_wifi_poll();
     shelf_bt_poll();
     shelf_otg_poll();
     shelf_otg_state_t ost;
