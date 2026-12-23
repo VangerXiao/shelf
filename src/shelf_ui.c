@@ -487,6 +487,12 @@ static void power_action_cb(lv_event_t * e)
 #endif
 }
 
+static void home_control_center_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_drawer_open();
+}
+
 static void screen_catcher_cb(lv_event_t * e)
 {
     (void) e;
@@ -1240,9 +1246,18 @@ static void build_home(void)
         lv_label_set_text(brand, "SHELF");
     }
 
-    /* Left of the battery widget (x=280), clear of the layer-top bell/power. */
-    g_wifi_status_icon = shelf_icon_create(g_scr, "wifi", 220, 12, 24);
-    g_bt_status_icon = shelf_icon_create(g_scr, "bluetooth", 248, 12, 24);
+    /* Visible control-center entry between the brand/debug text and battery
+     * (x=280), clear of the layer-top bell/power. */
+    lv_obj_t * cc_btn = new_obj(g_scr, 216, 0, 64, 48);
+    lv_obj_add_flag(cc_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(cc_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(cc_btn, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(cc_btn, 0, 0);
+    lv_obj_set_style_bg_opa(cc_btn, 18, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(cc_btn, 24, 0);
+    lv_obj_add_event_cb(cc_btn, home_control_center_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_wifi_status_icon = shelf_icon_create(cc_btn, "wifi", 6, 12, 24);
+    g_bt_status_icon = shelf_icon_create(cc_btn, "bluetooth", 34, 12, 24);
     update_connectivity_icons();
 
     shelf_icon_create(g_scr, "power_settings_new", 440, 12, 24);
