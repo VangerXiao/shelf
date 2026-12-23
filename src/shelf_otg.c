@@ -378,26 +378,8 @@ static void otg_poll_once(void)
     pthread_mutex_unlock(&g_lock);
 }
 
-void shelf_otg_init(void)
+static void otg_configure_role(void)
 {
-    pthread_mutex_lock(&g_lock);
-    if (g_inited) {
-        pthread_mutex_unlock(&g_lock);
-        return;
-    }
-    memset(&g_st, 0, sizeof(g_st));
-    memset(g_slots, 0, sizeof(g_slots));
-    g_st.enabled = true;
-    char cfg[512], text[64] = "";
-    shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
-    if (shelf_net_read_text(cfg, text, sizeof(text)) && strncmp(text, "enabled=", 8) == 0)
-        g_st.enabled = atoi(text + 8) != 0;
-    snprintf(g_st.message, sizeof(g_st.message), "%s",
-             g_st.enabled ? "等待 USB 存储设备" : "OTG 外接存储已关闭");
-    g_inited = true;
-    otg_publish_locked();
-    pthread_mutex_unlock(&g_lock);
-
     /* NormalDRP is the role under which the R1 port can act as an OTG host;
      * leave it untouched when the sysfs knob is absent. */
     if (access(OTG_ROLE_PATH, F_OK) != 0 &&
@@ -423,6 +405,28 @@ void shelf_otg_init(void)
     } else {
         shelf_log("otg: role sysfs %s missing", OTG_ROLE_PATH);
     }
+}
+
+void shelf_otg_init(void)
+{
+    pthread_mutex_lock(&g_lock);
+    if (g_inited) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    memset(&g_st, 0, sizeof(g_st));
+    memset(g_slots, 0, sizeof(g_slots));
+    g_st.enabled = true;
+    char cfg[512], text[64] = "";
+    shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
+    if (shelf_net_read_text(cfg, text, sizeof(text)) && strncmp(text, "enabled=", 8) == 0)
+        g_st.enabled = atoi(text + 8) != 0;
+    snprintf(g_st.message, sizeof(g_st.message), "%s",
+             g_st.enabled ? "等待 USB 存储设备" : "OTG 外接存储已关闭");
+    g_inited = true;
+    otg_publish_locked();
+    pthread_mutex_unlock(&g_lock);
+
 #ifndef HOST_PREVIEW
     pthread_mutex_lock(&g_lock);
     if (!g_poll_thread_started) {
@@ -502,6 +506,7 @@ static void otg_poll_tick(void)
 static void * otg_poll_thread(void * arg)
 {
     (void) arg;
+    otg_configure_role();
     for (;;) {
         usleep(250000);
         otg_poll_tick();
