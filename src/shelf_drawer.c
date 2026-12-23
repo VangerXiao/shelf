@@ -258,7 +258,7 @@ static void refresh_states(void)
     if (g_music_sub) lv_label_set_text(g_music_sub, sub);
     if (g_play_icon)
         shelf_icon_set(g_play_icon,
-                       have_music && mst.state == SHELF_AUDIO_PLAYING ? "pause" : "play_arrow");
+                       have_music && mst.state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
     if (g_hint) lv_label_set_text(g_hint, "下拉打开 · 上滑或点击空白收起");
 
     shelf_wifi_state_t wifi;
@@ -510,9 +510,9 @@ static void build_music_card(lv_obj_t * panel)
     lv_obj_set_size(g_music_sub, 280, 18);
     lv_obj_clear_flag(g_music_sub, LV_OBJ_FLAG_CLICKABLE);
 
-    make_transport_btn(card, 104, 88, 62, 38, "skip_previous", "prev", 0xFFFFFF, 24);
-    g_play_icon = make_transport_btn(card, 174, 86, 68, 42, "play_arrow", "toggle", 0x2F7CF6, 225);
-    make_transport_btn(card, 250, 88, 62, 38, "skip_next", "next", 0xFFFFFF, 24);
+    make_transport_btn(card, 104, 88, 62, 38, "skip_previous_fill", "prev", 0xFFFFFF, 24);
+    g_play_icon = make_transport_btn(card, 174, 86, 68, 42, "play_arrow_fill", "toggle", 0x2F7CF6, 225);
+    make_transport_btn(card, 250, 88, 62, 38, "skip_next_fill", "next", 0xFFFFFF, 24);
 }
 
 static void backdrop_cb(lv_event_t * e)

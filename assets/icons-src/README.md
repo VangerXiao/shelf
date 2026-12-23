@@ -25,8 +25,9 @@ python tools/make_ui_icons.py
 The generator uses the Material Symbols `FILL`, `GRAD`, `opsz` and `wght` axes.
 The default is the outlined style (`FILL=0`, `wght=400`), 24 dp optical size,
 rendered white at 48 px so LVGL can scale it to the requested display size.
-`*_fill` variants are used for selected/toggled states where Material Symbols
-provides a separate filled glyph.
+`*_fill` variants are used for selected/toggled states and the music transport
+controls (play/pause/previous/next). The white buttons in the music WPS overlay
+recolour the filled glyph to a dark ink colour for contrast.
 
 `tools/make_demo_apps.py` uses the same variable font for the launcher app
 icons, with `FILL=1`, `opsz=48` and `wght=500` for a filled app-identity style.

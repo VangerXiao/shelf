@@ -73,7 +73,8 @@ ICONS = [
     "more_vert",
 ]
 
-FILLED = ["wifi", "bluetooth", "notifications"]
+FILLED = ["wifi", "bluetooth", "notifications", "play_arrow", "pause",
+          "skip_previous", "skip_next"]
 
 # Material Symbols variable axes: FILL, GRAD, opsz, wght.
 AXES_OUTLINED = (0.0, 0.0, 24.0, 400.0)

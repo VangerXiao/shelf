@@ -112,8 +112,7 @@ static char g_last_title[256];
 static char g_last_subtitle[256];
 static char g_last_empty[256];
 static char g_last_lyrics_title[320];
-static char g_play_src[640];
-static char g_pause_src[640];
+
 static char g_cover_track[800];
 static char g_embed_cover_path[900];
 static unsigned g_embed_cover_seq;
@@ -226,17 +225,6 @@ static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
     lv_obj_set_size(o, w, h);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     return o;
-}
-
-static bool asset_src(const char * name, char * out, size_t size)
-{
-    char rel[160];
-    char path[600];
-    snprintf(rel, sizeof(rel), "/assets/%s", name);
-    shelf_path(path, sizeof(path), rel);
-    if (access(path, R_OK) != 0) return false;
-    snprintf(out, size, "S:%s", path);
-    return true;
 }
 
 static void set_font(lv_obj_t * label, lv_font_t * font)
@@ -1643,7 +1631,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(play, 18, 0);
     lv_obj_set_style_radius(play, 24, 0);
     lv_obj_add_event_cb(play, home_mini_play_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    g_home_mini_play = shelf_icon_create(play, "play_arrow", 12, 12, 24);
+    g_home_mini_play = shelf_icon_create(play, "play_arrow_fill", 12, 12, 24);
     lv_obj_center(g_home_mini_play);
 
     lv_obj_t * next = ui_obj(g_home_mini, 380, 17, 48, 48);
@@ -1653,7 +1641,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_bg_opa(next, 18, 0);
     lv_obj_set_style_radius(next, 24, 0);
     lv_obj_add_event_cb(next, home_mini_next_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * nl = shelf_icon_create(next, "skip_next", 12, 12, 24);
+    lv_obj_t * nl = shelf_icon_create(next, "skip_next_fill", 12, 12, 24);
     lv_obj_center(nl);
 
     lv_obj_add_flag(g_home_mini, LV_OBJ_FLAG_HIDDEN);
@@ -1680,7 +1668,7 @@ static void home_update_mini(const shelf_audio_state_t * st, bool have_track)
     }
     lv_label_set_text(g_home_mini_sub, sub);
     shelf_icon_set(g_home_mini_play,
-                   st->state == SHELF_AUDIO_PLAYING ? "pause" : "play_arrow");
+                   st->state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
     uint32_t c1 = name_color(title, 5);
     uint32_t c2 = mix_color(c1, 0x101018, 62);
     lv_obj_set_style_bg_color(g_home_mini_art, lv_color_hex(c1), 0);
@@ -1992,18 +1980,15 @@ static void wps_build(void)
     lv_obj_add_event_cb(g_wps_root, wps_press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(g_wps_root, wps_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    g_wps_back_btn = ui_obj(g_wps_root, 20, 34, 74, 38);
+    g_wps_back_btn = ui_obj(g_wps_root, 16, 28, 48, 48);
     lv_obj_add_flag(g_wps_back_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_wps_back_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_wps_back_btn, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(g_wps_back_btn, 14, 0);
-    lv_obj_set_style_radius(g_wps_back_btn, 19, 0);
+    lv_obj_set_style_bg_opa(g_wps_back_btn, 26, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(g_wps_back_btn, 24, 0);
     lv_obj_add_event_cb(g_wps_back_btn, wps_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * bl = lv_label_create(g_wps_back_btn);
-    lv_label_set_text(bl, "收起");
-    set_font(bl, g_font_12);
-    lv_obj_set_style_text_color(bl, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(bl);
+    shelf_icon_create(g_wps_back_btn, "expand_more", 12, 12, 24);
 
     lv_obj_t * heading = lv_label_create(g_wps_root);
     lv_label_set_text(heading, "正在播放");
@@ -2011,18 +1996,15 @@ static void wps_build(void)
     lv_obj_set_style_text_color(heading, lv_color_hex(0xAEB7C8), 0);
     lv_obj_set_pos(heading, 116, 44);
 
-    g_wps_queue_btn = ui_obj(g_wps_root, 394, 34, 66, 38);
+    g_wps_queue_btn = ui_obj(g_wps_root, 412, 28, 48, 48);
     lv_obj_add_flag(g_wps_queue_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_wps_queue_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_wps_queue_btn, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(g_wps_queue_btn, 14, 0);
-    lv_obj_set_style_radius(g_wps_queue_btn, 19, 0);
+    lv_obj_set_style_bg_opa(g_wps_queue_btn, 26, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(g_wps_queue_btn, 24, 0);
     lv_obj_add_event_cb(g_wps_queue_btn, queue_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * ql = lv_label_create(g_wps_queue_btn);
-    lv_label_set_text(ql, "队列");
-    set_font(ql, g_font_12);
-    lv_obj_set_style_text_color(ql, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(ql);
+    shelf_icon_create(g_wps_queue_btn, "queue_music", 12, 12, 24);
 
     g_wps_cover = ui_obj(g_wps_root, 90, 140, 300, 300);
     lv_obj_add_flag(g_wps_cover, LV_OBJ_FLAG_CLICKABLE);
@@ -2126,11 +2108,7 @@ static void wps_build(void)
     lv_obj_set_style_bg_opa(prev, 12, 0);
     lv_obj_set_style_radius(prev, 22, 0);
     lv_obj_add_event_cb(prev, prev_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * pl = lv_label_create(prev);
-    lv_label_set_text(pl, "上一首");
-    set_font(pl, g_font_12);
-    lv_obj_set_style_text_color(pl, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(pl);
+    shelf_icon_create(prev, "skip_previous_fill", 20, 15, 32);
 
     lv_obj_t * play = ui_obj(g_wps_root, 202, 638, 76, 70);
     lv_obj_add_flag(play, LV_OBJ_FLAG_CLICKABLE);
@@ -2139,11 +2117,9 @@ static void wps_build(void)
     lv_obj_set_style_bg_opa(play, 240, 0);
     lv_obj_set_style_radius(play, 35, 0);
     lv_obj_add_event_cb(play, play_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    g_wps_play_icon = lv_image_create(play);
-    if (g_play_src[0]) lv_image_set_src(g_wps_play_icon, g_play_src);
-    lv_obj_center(g_wps_play_icon);
-    lv_obj_add_flag(g_wps_play_icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(g_wps_play_icon, play_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_wps_play_icon = shelf_icon_create(play, "play_arrow_fill", 14, 11, 48);
+    lv_obj_set_style_image_recolor(g_wps_play_icon, lv_color_hex(0x0B1220), 0);
+    lv_obj_set_style_image_recolor_opa(g_wps_play_icon, LV_OPA_COVER, 0);
 
     lv_obj_t * next = ui_obj(g_wps_root, 296, 642, 72, 62);
     lv_obj_add_flag(next, LV_OBJ_FLAG_CLICKABLE);
@@ -2152,11 +2128,7 @@ static void wps_build(void)
     lv_obj_set_style_bg_opa(next, 12, 0);
     lv_obj_set_style_radius(next, 22, 0);
     lv_obj_add_event_cb(next, next_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * nl = lv_label_create(next);
-    lv_label_set_text(nl, "下一首");
-    set_font(nl, g_font_12);
-    lv_obj_set_style_text_color(nl, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(nl);
+    shelf_icon_create(next, "skip_next_fill", 20, 15, 32);
 
     lv_obj_add_flag(g_wps_root, LV_OBJ_FLAG_HIDDEN);
     wps_apply_layout();
@@ -2242,10 +2214,9 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
         shelf_audio_format_time(dur, b, sizeof(b));
         lv_label_set_text(g_wps_total, b);
     }
-    if (g_wps_play_icon) {
-        const char * src = st->state == SHELF_AUDIO_PLAYING ? g_pause_src : g_play_src;
-        if (src && src[0]) lv_image_set_src(g_wps_play_icon, src);
-    }
+    if (g_wps_play_icon)
+        shelf_icon_set(g_wps_play_icon,
+                       st->state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
     wps_render_lyrics(st, have_track);
 }
 
@@ -2904,9 +2875,6 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_size(g_lyrics_msg, LYRICS_W - 40, 80);
     lv_obj_add_flag(g_lyrics_msg, LV_OBJ_FLAG_HIDDEN);
 
-    asset_src("music_play.png", g_play_src, sizeof(g_play_src));
-    asset_src("music_pause.png", g_pause_src, sizeof(g_pause_src));
-
     lv_obj_t * panel = ui_obj(parent, PLAYER_X, PLAYER_Y, PLAYER_W, PLAYER_H);
     if (apple) {
         lv_obj_set_style_bg_color(panel, lv_color_hex(0x1C1C1E), 0);
@@ -2983,13 +2951,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_add_flag(g_prev_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_prev_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_prev_hit, prev_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    char src_prev[640];
-    if (asset_src("music_prev.png", src_prev, sizeof(src_prev))) {
-        lv_obj_t * img = lv_image_create(g_prev_hit);
-        lv_image_set_src(img, src_prev);
-        lv_obj_set_pos(img, 12, 8);
-        lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
-    }
+    shelf_icon_create(g_prev_hit, "skip_previous_fill", 20, 16, 32);
 
     g_play_hit = ui_obj(panel, 188, 64, 64, 64);
     lv_obj_add_flag(g_play_hit, LV_OBJ_FLAG_CLICKABLE);
@@ -2998,22 +2960,13 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_bg_color(g_play_hit, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(g_play_hit, 22, 0);
     lv_obj_add_event_cb(g_play_hit, play_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    g_play_icon = lv_image_create(g_play_hit);
-    if (g_play_src[0]) lv_image_set_src(g_play_icon, g_play_src);
-    lv_obj_set_pos(g_play_icon, 8, 8);
-    lv_obj_clear_flag(g_play_icon, LV_OBJ_FLAG_CLICKABLE);
+    g_play_icon = shelf_icon_create(g_play_hit, "play_arrow_fill", 8, 8, 48);
 
     g_next_hit = ui_obj(panel, 256, 68, 72, 64);
     lv_obj_add_flag(g_next_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_next_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_next_hit, next_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    char src_next[640];
-    if (asset_src("music_next.png", src_next, sizeof(src_next))) {
-        lv_obj_t * img = lv_image_create(g_next_hit);
-        lv_image_set_src(img, src_next);
-        lv_obj_set_pos(img, 12, 8);
-        lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
-    }
+    shelf_icon_create(g_next_hit, "skip_next_fill", 20, 16, 32);
 
     g_mode_hit = ui_obj(panel, 330, 68, 90, 64);
     lv_obj_add_flag(g_mode_hit, LV_OBJ_FLAG_CLICKABLE);
@@ -3069,8 +3022,6 @@ void shelf_music_ui_build(lv_obj_t * parent, const shelf_app_t * app)
 #endif
     shelf_music_ui_reset();
     shelf_log("music UI: style %s", shelf_music_style_key(g_style));
-    g_play_src[0] = '\0';
-    g_pause_src[0] = '\0';
     g_last_pos_sec = (uint64_t) -1;
     g_last_dur_sec = (uint64_t) -1;
     g_parent_page = parent;
@@ -3300,8 +3251,9 @@ void shelf_music_ui_update(void)
 
     if (st.state != g_last_state) {
         g_last_state = st.state;
-        const char * src = st.state == SHELF_AUDIO_PLAYING ? g_pause_src : g_play_src;
-        if (src && src[0]) lv_image_set_src(g_play_icon, src);
+        if (g_play_icon)
+            shelf_icon_set(g_play_icon,
+                           st.state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
     }
 
     const char * cur_path = NULL;
