@@ -689,7 +689,7 @@ void shelf_wifi_get_state(shelf_wifi_state_t * out)
     pthread_mutex_unlock(&g_pub_lock);
 }
 
-void shelf_wifi_set_enabled(bool enabled)
+static void wifi_set_enabled_sync(bool enabled)
 {
     if (!g_inited) shelf_wifi_init();
     pthread_mutex_lock(&g_lock);
@@ -712,7 +712,7 @@ void shelf_wifi_set_enabled(bool enabled)
     }
 }
 
-void shelf_wifi_scan(void)
+static void wifi_scan_sync(void)
 {
     pthread_mutex_lock(&g_lock);
     if (!g_st.enabled || g_st.busy) {
@@ -746,7 +746,7 @@ static int wifi_find_saved_id_locked(const char * ssid)
     return -1;
 }
 
-bool shelf_wifi_connect(const char * ssid, const char * password)
+static bool wifi_connect_sync(const char * ssid, const char * password)
 {
     if (!ssid || !ssid[0] || strlen(ssid) > 32) return false;
     pthread_mutex_lock(&g_lock);
@@ -812,7 +812,7 @@ bool shelf_wifi_connect(const char * ssid, const char * password)
     return true;
 }
 
-bool shelf_wifi_connect_saved(int id)
+static bool wifi_connect_saved_sync(int id)
 {
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
@@ -824,7 +824,7 @@ bool shelf_wifi_connect_saved(int id)
     return wpa_ok(cmd);
 }
 
-void shelf_wifi_disconnect(void)
+static void wifi_disconnect_sync(void)
 {
     wpa_ok("DISCONNECT");
     pthread_mutex_lock(&g_lock);
@@ -833,7 +833,7 @@ void shelf_wifi_disconnect(void)
     pthread_mutex_unlock(&g_lock);
 }
 
-bool shelf_wifi_forget_current(void)
+static bool wifi_forget_current_sync(void)
 {
     pthread_mutex_lock(&g_lock);
     int id = -1;
@@ -853,6 +853,117 @@ bool shelf_wifi_forget_current(void)
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
     return true;
+}
+
+/* wpa_supplicant/udhcpc traffic is intentionally generated off the UI thread.
+ * The public API keeps its old return shape for callers; true means the request
+ * was accepted and handed to a worker. */
+static bool wifi_spawn_action(void * (*fn)(void *), void * arg, const char * name)
+{
+    pthread_t th;
+    if (pthread_create(&th, NULL, fn, arg) == 0) {
+        pthread_detach(th);
+        return true;
+    }
+    shelf_log("wifi: cannot start %s: %s", name, strerror(errno));
+    return false;
+}
+
+static void * wifi_set_enabled_thread(void * arg)
+{
+    wifi_set_enabled_sync(arg != NULL);
+    return NULL;
+}
+
+static void * wifi_scan_thread(void * arg)
+{
+    (void) arg;
+    wifi_scan_sync();
+    return NULL;
+}
+
+typedef struct {
+    char * ssid;
+    char * password;
+} wifi_connect_job_t;
+
+static void * wifi_connect_thread(void * arg)
+{
+    wifi_connect_job_t * job = (wifi_connect_job_t *) arg;
+    (void) wifi_connect_sync(job->ssid, job->password);
+    free(job->ssid);
+    free(job->password);
+    free(job);
+    return NULL;
+}
+
+static void * wifi_connect_saved_thread(void * arg)
+{
+    (void) wifi_connect_saved_sync((int) (intptr_t) arg);
+    return NULL;
+}
+
+static void * wifi_disconnect_thread(void * arg)
+{
+    (void) arg;
+    wifi_disconnect_sync();
+    return NULL;
+}
+
+static void * wifi_forget_thread(void * arg)
+{
+    (void) arg;
+    (void) wifi_forget_current_sync();
+    return NULL;
+}
+
+void shelf_wifi_set_enabled(bool enabled)
+{
+    wifi_spawn_action(wifi_set_enabled_thread, enabled ? (void *) 1 : NULL,
+                      "wifi toggle");
+}
+
+void shelf_wifi_scan(void)
+{
+    wifi_spawn_action(wifi_scan_thread, NULL, "wifi scan");
+}
+
+bool shelf_wifi_connect(const char * ssid, const char * password)
+{
+    if (!ssid || !ssid[0]) return false;
+    wifi_connect_job_t * job = (wifi_connect_job_t *) calloc(1, sizeof(*job));
+    if (!job) return false;
+    job->ssid = strdup(ssid);
+    if (password && password[0]) job->password = strdup(password);
+    if (!job->ssid || (password && password[0] && !job->password)) {
+        free(job->ssid);
+        free(job->password);
+        free(job);
+        return false;
+    }
+    if (!wifi_spawn_action(wifi_connect_thread, job, "wifi connect")) {
+        free(job->ssid);
+        free(job->password);
+        free(job);
+        return false;
+    }
+    return true;
+}
+
+bool shelf_wifi_connect_saved(int id)
+{
+    return wifi_spawn_action(wifi_connect_saved_thread,
+                             (void *) (intptr_t) id, "wifi connect saved");
+}
+
+void shelf_wifi_disconnect(void)
+{
+    wifi_spawn_action(wifi_disconnect_thread, NULL, "wifi disconnect");
+}
+
+bool shelf_wifi_forget_current(void)
+{
+    return wifi_spawn_action(wifi_forget_thread, NULL, "wifi forget");
 }
 
 #ifdef HOST_PREVIEW
