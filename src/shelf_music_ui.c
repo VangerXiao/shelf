@@ -21,13 +21,10 @@
 #define LIST_ROW_H 64
 #define LIST_POOL 8
 #define LIST_X 16
-#define TABS_Y 130
-#define TABS_H 34
+#define TABS_H 48
 #define TAB_W 107
 #define TAB_GAP 6
-#define LIST_Y 170
 #define LIST_W (SHELF_W - 32)
-#define LIST_H 406
 #define PLAYER_X 20
 #define PLAYER_Y 588
 #define PLAYER_W 440
@@ -2602,8 +2599,8 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     bool apple = g_style == SHELF_MUSIC_STYLE_APPLE;
     bool qq = g_style == SHELF_MUSIC_STYLE_QQ;
     int tabs_y = qq ? 196 : 130;
-    int list_y = qq ? 240 : 170;
-    int list_h = qq ? 336 : 406;
+    int list_y = qq ? 250 : 184;
+    int list_h = qq ? 330 : 396;
     int lyrics_y = qq ? 196 : 130;
     int lyrics_h = qq ? 380 : 446;
     uint32_t accent = style_accent();
@@ -2749,7 +2746,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_clear_flag(tab, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(tab, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(tab, 8, 0);
-        lv_obj_set_style_radius(tab, 17, 0);
+        lv_obj_set_style_radius(tab, TABS_H / 2, 0);
         lv_obj_add_event_cb(tab, tab_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
         g_tabs[i] = tab;
@@ -2993,18 +2990,20 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_text_color(ql, lv_color_hex(0xCFD7E6), 0);
     lv_obj_center(ql);
 
-    lv_obj_t * home_btn = ui_obj(g_list_page, 18, 8, 78, 30);
+    lv_obj_t * home_btn = ui_obj(g_list_page, 16, 0, 88, 44);
     lv_obj_add_flag(home_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(home_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(home_btn, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(home_btn, 14, 0);
-    lv_obj_set_style_radius(home_btn, 15, 0);
+    lv_obj_set_style_bg_opa(home_btn, 28, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(home_btn, 22, 0);
     lv_obj_add_event_cb(home_btn, list_home_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    shelf_icon_create(home_btn, "home", 18, 10, 24);
     lv_obj_t * hbl = lv_label_create(home_btn);
     lv_label_set_text(hbl, "主页");
-    set_font(hbl, g_font_12);
+    set_font(hbl, g_font_14);
     lv_obj_set_style_text_color(hbl, lv_color_hex(0xDCE3F0), 0);
-    lv_obj_center(hbl);
+    lv_obj_set_pos(hbl, 46, 12);
 
     update_header_collapse();
 }
