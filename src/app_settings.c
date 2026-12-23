@@ -37,6 +37,10 @@ enum {
     PAGE_BT,
     PAGE_OTG,
     PAGE_LOCK,
+    PAGE_GROUP_AUDIO,
+    PAGE_GROUP_MUSIC,
+    PAGE_GROUP_CONNECT,
+    PAGE_GROUP_SYSTEM,
 };
 
 static const char * const g_rgain_keys[] = {"off", "track", "album"};
@@ -83,8 +87,10 @@ static const char * const g_artist_pill_labels[10] = {
 static uint32_t g_last_refresh;
 static int g_page = PAGE_ROOT;
 static int g_pending_page = -1;
+static int g_back_page = PAGE_ROOT;
 
 static void build_root_page(void);
+static bool is_group_page(int page);
 static void build_eq_page(void);
 static void build_peq_page(void);
 static void build_mseb_page(void);
@@ -99,6 +105,7 @@ static void build_wifi_page(void);
 static void build_bt_page(void);
 static void build_otg_page(void);
 static void build_lock_page(void);
+static void build_group_page(int group_index);
 
 static lv_obj_t * g_wifi_toggle_lbl;
 static lv_obj_t * g_wifi_status_lbl;
@@ -266,6 +273,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_BT) build_bt_page();
     else if (g_page == PAGE_OTG) build_otg_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
+    else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
     else build_root_page();
     page_fade_in();
 }
@@ -277,17 +285,32 @@ static void request_page(int page)
     lv_async_call(switch_page_async, NULL);
 }
 
+static bool is_group_page(int page)
+{
+    return page >= PAGE_GROUP_AUDIO && page <= PAGE_GROUP_SYSTEM;
+}
+
 static void back_cb(lv_event_t * e)
 {
     (void) e;
-    request_page(PAGE_ROOT);
+    int target = is_group_page(g_page) ? PAGE_ROOT : g_back_page;
+    request_page(target);
 }
 
 static void row_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     int page = (int) (intptr_t) lv_event_get_user_data(e);
+    g_back_page = is_group_page(g_page) ? g_page : PAGE_ROOT;
     request_page(page);
+}
+
+static void group_row_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int group = (int) (intptr_t) lv_event_get_user_data(e);
+    g_back_page = PAGE_ROOT;
+    request_page(PAGE_GROUP_AUDIO + group);
 }
 
 static void volume_changed_cb(lv_event_t * e)
@@ -588,6 +611,24 @@ static const int g_group_music[] = {5, 6, 7, 8};
 static const int g_group_connect[] = {10, 11, 12};
 static const int g_group_system[] = {9, 13};
 
+typedef struct {
+    const char * title;
+    const char * subtitle;
+    const char * glyph;
+    uint32_t color;
+    const int * items;
+    int count;
+} setting_group_t;
+
+static const setting_group_t g_setting_groups[] = {
+    {"音频", "音效、均衡与输出", "音", 0xE0A23C, g_group_audio, 5},
+    {"音乐与界面", "播放、歌手与界面外观", "乐", 0x4A7BF7, g_group_music, 4},
+    {"连接", "无线网络、蓝牙与 USB OTG", "连", 0x2F7CF6, g_group_connect, 3},
+    {"系统", "按键与锁屏", "系", 0x6B7385, g_group_system, 2},
+};
+
+#define SETTING_GROUP_COUNT ((int) (sizeof(g_setting_groups) / sizeof(g_setting_groups[0])))
+
 static void build_group(lv_obj_t * parent, int y,
                         const int * indices, int count)
 {
@@ -602,21 +643,58 @@ static void build_group(lv_obj_t * parent, int y,
         build_row(card, i * 60, &g_setting_items[indices[i]], i == count - 1);
 }
 
-static int build_section(lv_obj_t * parent, int y, const char * title,
-                         const int * indices, int count)
+static void build_group_card(lv_obj_t * parent, int y, int group_index)
 {
-    lv_obj_t * heading = lv_label_create(parent);
-    lv_label_set_text(heading, title);
-    set_font(heading, g_font_12);
-    lv_obj_set_style_text_color(heading, lv_color_hex(0x8FA0B8), 0);
-    lv_obj_set_pos(heading, 24, y + 3);
-    build_group(parent, y + 26, indices, count);
-    return y + 26 + count * 62 + 14;
+    const setting_group_t * group = &g_setting_groups[group_index];
+    lv_obj_t * card = ui_obj(parent, 16, y, 448, 84);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x152033), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x1F2D45),
+                              LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(card, 18, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(card, 12, 0);
+    lv_obj_add_event_cb(card, group_row_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) group_index);
+
+    lv_obj_t * icon = ui_obj(card, 16, 18, 48, 48);
+    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(icon, lv_color_hex(group->color), 0);
+    lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(icon, 24, 0);
+    lv_obj_t * glyph = lv_label_create(icon);
+    lv_label_set_text(glyph, group->glyph);
+    set_font(glyph, g_font_18);
+    lv_obj_set_style_text_color(glyph, lv_color_white(), 0);
+    lv_obj_center(glyph);
+
+    lv_obj_t * title = lv_label_create(card);
+    lv_label_set_text(title, group->title);
+    set_font(title, g_font_18);
+    lv_obj_set_style_text_color(title, lv_color_hex(0xF5F7FB), 0);
+    lv_obj_set_pos(title, 80, 16);
+
+    lv_obj_t * subtitle = lv_label_create(card);
+    lv_label_set_text(subtitle, group->subtitle);
+    set_font(subtitle, g_font_12);
+    lv_obj_set_style_text_color(subtitle, lv_color_hex(0x94A3B8), 0);
+    lv_label_set_long_mode(subtitle, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(subtitle, 80, 49);
+    lv_obj_set_size(subtitle, 310, 18);
+
+    lv_obj_t * chevron = lv_label_create(card);
+    lv_label_set_text(chevron, ">");
+    set_font(chevron, g_font_30);
+    lv_obj_set_style_text_color(chevron, lv_color_hex(0x94A3B8), 0);
+    lv_obj_set_pos(chevron, 412, 26);
 }
 
 static void build_root_page(void)
 {
-    build_header("设置", "系统、音频与连接", false);
+    build_header("设置", "音频 · 音乐 · 连接 · 系统", false);
 
     g_set_scroll = lv_obj_create(g_root);
     lv_obj_remove_style_all(g_set_scroll);
@@ -671,12 +749,9 @@ static void build_root_page(void)
 
     g_root_groups = ui_obj(g_set_scroll, 0, 64, SHELF_W, 100);
     lv_obj_clear_flag(g_root_groups, LV_OBJ_FLAG_CLICKABLE);
-    int y = 0;
-    y = build_section(g_root_groups, y, "音频", g_group_audio, 5);
-    y = build_section(g_root_groups, y, "音乐与界面", g_group_music, 4);
-    y = build_section(g_root_groups, y, "连接", g_group_connect, 3);
-    y = build_section(g_root_groups, y, "系统", g_group_system, 2);
-    lv_obj_set_height(g_root_groups, y);
+    for (int i = 0; i < SETTING_GROUP_COUNT; i++)
+        build_group_card(g_root_groups, i * 96, i);
+    lv_obj_set_height(g_root_groups, SETTING_GROUP_COUNT * 96 - 12);
     lv_obj_update_layout(g_set_scroll);
 }
 
@@ -684,6 +759,17 @@ static void build_eq_page(void)
 {
     build_header("音效", "全局十段均衡器 · 单位 dB", true);
     shelf_eq_ui_build_panel(g_root);
+}
+
+static void build_group_page(int group_index)
+{
+    if (group_index < 0 || group_index >= SETTING_GROUP_COUNT) {
+        build_root_page();
+        return;
+    }
+    const setting_group_t * group = &g_setting_groups[group_index];
+    build_header(group->title, group->subtitle, true);
+    build_group(g_root, 140, group->items, group->count);
 }
 
 static lv_obj_t * build_scroll_content(void)
@@ -866,6 +952,7 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     g_app = app;
     g_page = PAGE_ROOT;
     g_pending_page = -1;
+    g_back_page = PAGE_ROOT;
     g_volume_slider = NULL;
     g_volume_value = NULL;
     for (int i = 0; i < 3; i++) {

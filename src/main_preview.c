@@ -83,6 +83,15 @@ static bool click_label(const char * text)
     return true;
 }
 
+static bool open_settings_item(const char * group, const char * item)
+{
+    if (!click_label(group)) return false;
+    advance(600);
+    if (!click_label(item)) return false;
+    advance(600);
+    return true;
+}
+
 static void write_fake_playing_state(void)
 {
     FILE * f = fopen("/tmp/shelfd.state", "w");
@@ -132,9 +141,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        lv_obj_t * label = find_label(lv_screen_active(), "音效");
-        if (label)
-            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        open_settings_item("音频", "音效");
         advance(800);
         save(dir, strcmp(only, "eq") == 0 ? "eq.raw" : "settings_eq.raw");
         return 0;
@@ -149,9 +156,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        lv_obj_t * label = find_label(lv_screen_active(), item);
-        if (label)
-            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        open_settings_item("音频", item);
         advance(800);
         save(dir, strcmp(only, "settings-peq") == 0 ? "settings_peq.raw" :
                    strcmp(only, "settings-mseb") == 0 ? "settings_mseb.raw" :
@@ -164,9 +169,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        lv_obj_t * label = find_label(lv_screen_active(), "音频输出");
-        if (label)
-            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        open_settings_item("音频", "音频输出");
         advance(800);
         save(dir, "settings_audio.raw");
         return 0;
@@ -189,9 +192,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        lv_obj_t * label = find_label(lv_screen_active(), "音乐界面");
-        if (label)
-            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        open_settings_item("音乐与界面", "音乐界面");
         advance(800);
         if (strcmp(only, "settings-music-ui-qq") == 0) {
             lv_obj_t * row = find_label(lv_screen_active(), "QQ 音乐风格");
@@ -233,9 +234,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        lv_obj_t * label = find_label(lv_screen_active(), "歌手");
-        if (label)
-            lv_obj_send_event(lv_obj_get_parent(label), LV_EVENT_SHORT_CLICKED, NULL);
+        open_settings_item("音乐与界面", "歌手");
         advance(800);
         if (strcmp(only, "settings-artist-toggle") == 0) {
             lv_obj_t * row = find_label(lv_screen_active(), "拆分专辑艺术家");
@@ -455,6 +454,8 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
+        click_label("连接");
+        advance(600);
         click_label(strcmp(only, "settings-wifi") == 0 ? "无线网络" :
                     (strcmp(only, "settings-bt") == 0 || strcmp(only, "settings-bt-dac") == 0) ? "蓝牙" :
                     "USB OTG");
@@ -474,10 +475,14 @@ int main(int argc, char ** argv)
         shelf_preview_open_app("settings");
         advance(800);
         if (strcmp(only, "settings-wps") == 0) {
+            click_label("音乐与界面");
+            advance(600);
             click_label("播放界面");
             advance(600);
             save(dir, "settings_wps.raw");
         } else if (strcmp(only, "settings-keys") == 0) {
+            click_label("系统");
+            advance(600);
             click_label("按键设置");
             advance(600);
             save(dir, "settings_keys.raw");
@@ -539,6 +544,8 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
+        click_label("系统");
+        advance(600);
         click_label("锁屏");
         advance(600);
         save(dir, "settings_lock.raw");

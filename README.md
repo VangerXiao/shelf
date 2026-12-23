@@ -45,25 +45,30 @@ the hook/menu do.
   other demo folders show a placeholder until the external app runtime is added.
 - The launcher discovers built-in modules through `shelf_app_api.h`; it does
   not contain app-id branches.
-- Sound effects are system settings now: **设置 → 音效** owns the 10-band
-  graphic EQ, **设置 → 参数均衡** the 10-band PEQ, **设置 → MSEB** the 10-control
-  MSEB tone shaper, and **设置 → 音质增强** crossfeed, stereo width, fade
-  in/out, Haas surround, perceptual bass and anti-fatigue; **设置 → 音频输出**
-  owns system volume and output routing (internal / USB DAC); **设置 → 播放**
-  selects the ReplayGain mode; **设置 → 歌手** configures multi-singer
-  splitting; and **设置 → 音乐界面** selects the music home style
+- Sound effects are system settings now: **设置 → 音频 → 音效** owns the 10-band
+  graphic EQ, **设置 → 音频 → 参数均衡** the 10-band PEQ, **设置 → 音频 → MSEB**
+  the 10-control MSEB tone shaper, and **设置 → 音频 → 音质增强** crossfeed,
+  stereo width, fade in/out, Haas surround, perceptual bass and anti-fatigue;
+  **设置 → 音频 → 音频输出** owns system volume and output routing (internal / USB
+  DAC); **设置 → 音乐与界面 → 播放** selects the ReplayGain mode;
+  **设置 → 音乐与界面 → 歌手** configures multi-singer splitting; and
+  **设置 → 音乐与界面 → 音乐界面** selects the music home style
   (`apple` / `qq` / `classic`, saved in `music_ui.cfg`). The Settings home page
-  is a dark grouped list with sections 音频 / 音乐与界面 / 连接 / 系统, a search
-  field and all 14 entries; the old account card, collapsing title and light
-  theme were removed. See `D:\r1fw\docs\14-UI重构与Material3.md`. They talk to the
+  is a dark two-level layout: four category cards (音频 / 音乐与界面 / 连接 /
+  系统) lead to item pages, with a root search field that covers all 14 entries;
+  the old account card, collapsing title and light theme were removed. See
+  `D:\r1fw\docs\14-UI重构与Material3.md`. They talk to the
   system audio/music services; see
   `D:\r1fw\docs\12-音频服务与音乐架构.md`.
 - Pulling down from the top opens a Gabagool-style quick control drawer over a
   Gaussian-blurred snapshot of the current screen: translucent rounded panel,
   eight quick tiles (tone engine, fade, perceptual bass, Haas surround,
   crossfeed, anti-fatigue, stereo width, output route), system volume and
-  screen brightness sliders, and a compact now-playing card. Swipe up or tap
-  outside to close; the status-bar bell still opens the notification centre.
+  screen brightness sliders, a compact now-playing card, and WiFi / Bluetooth
+  quick toggles in the header. The header also has a 通知 button to the
+  notification centre; the notification centre has a 控制 button back. Swipe
+  up or tap outside to close; the status-bar bell still opens the notification
+  centre.
 - The status-bar power control writes `stock` to the next-boot marker before
   rebooting (short press) or powering off (long press).
 
@@ -131,7 +136,7 @@ down to its tracks (tap the active tab again to go back). Artist groups use the
 album-artist tag (falling back to the track artist); singer groups use the
 track's artist tag and can split multi-singer tags (`A & B`, `A feat. B`,
 `A、B`, full-width symbols, with `AC/DC`-style exceptions in
-`artist_exceptions.txt`) following Sonix's tokenizer rules. **设置 → 歌手**
+`artist_exceptions.txt`) following Sonix's tokenizer rules. **设置 → 音乐与界面 → 歌手**
 controls splitting and the enabled separators (`artist.cfg`).
 
 The header shows the current track's cover: the picture embedded in the file's
@@ -160,13 +165,13 @@ Playback features in `shelf-musicd`:
   `TXXX` tags are cached in `music.db` (`REPLAYGAIN_TRACK_GAIN`,
   `REPLAYGAIN_ALBUM_GAIN`) and applied as a fixed-point gain with clamping.
   Mode `off`/`track`/`album` is saved in `music.cfg` and set in
-  **设置 → 播放**.
+  **设置 → 音乐与界面 → 播放**.
 - Session persistence: `music.cfg` also stores the current track path, CUE
   start offset and playback position. After a restart or power cycle the last
   track is restored; if playback was active/paused it appears paused at the
   saved position and pressing play resumes from there. Explicit `stop` clears
   the saved position.
-- Fade in/out: when enabled in **设置 → 音质增强**, track starts, pause
+- Fade in/out: when enabled in **设置 → 音频 → 音质增强**, track starts, pause
   resumes and seeks ramp in over the configured duration, and the last frames
   of a track/CUE segment ramp out.
 
@@ -228,20 +233,20 @@ configured from Settings or the quick drawer; settings persist in `audio.cfg`
 
 Tone engines (mutually exclusive via `tone mode graphic|peq|mseb`):
 
-- **Graphic EQ** (`设置 → 音效`): 10 fixed bands 31 Hz..16 kHz, -12..+12 dB,
+- **Graphic EQ** (`设置 → 音频 → 音效`): 10 fixed bands 31 Hz..16 kHz, -12..+12 dB,
   eight presets (Flat/Pop/Rock/Jazz/Classical/Vocal/Bass Boost/Treble Boost),
   automatic pre-attenuation.
-- **Parametric PEQ** (`设置 → 参数均衡`): 10 bands with editable frequency
+- **Parametric PEQ** (`设置 → 音频 → 参数均衡`): 10 bands with editable frequency
   (20 Hz..20 kHz log slider), gain (-12..+12 dB), Q (0.2..6.0) and type
   (peaking / low shelf / high shelf), plus preamp (-12..+12 dB). Band layout
   defaults to ISO frequencies with low/high shelves at the ends; reset restores
   those defaults.
-- **MSEB** (`设置 → MSEB`): the stock R1-style 10-control shaper (temperature,
+- **MSEB** (`设置 → 音频 → MSEB`): the stock R1-style 10-control shaper (temperature,
   bass extension/texture, thickness, vocal position, female overtones, LF/HF
   sibilance, impulse, air), implemented as 13 cascaded shelves/peaks with
   weighted response-compensation headroom.
 
-Independent enhancement stages (`设置 → 音质增强`):
+Independent enhancement stages (`设置 → 音频 → 音质增强`):
 
 - **Crossfeed**: filtered-difference headphone blend (700 Hz one-pole low-pass,
   strength 0..100%, interaural delay angle 0/30/45/60/90 degrees); transparent
@@ -263,7 +268,7 @@ anti-fatigue, persistence and playback with every stage enabled.
 
 ## Audio output
 
-**设置 → 音频输出** owns system volume and the output route: internal
+**设置 → 音频 → 音频输出** owns system volume and the output route: internal
 (headphone/line) or an external USB DAC. When a USB DAC is attached it appears
 with its ALSA card name; selecting it routes playback (and any active stream)
 to that card with software volume. The preference is saved in `output.cfg` and
