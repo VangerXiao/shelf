@@ -12,6 +12,9 @@
 #define BELL_X 376
 #define BELL_Y 0
 #define BELL_SIZE 48
+/* Stop before the status-bar WiFi/Bluetooth button (x=216..280) so the
+ * home control-center entry keeps its full 48px touch height. */
+#define HOTZONE_W 200
 #define ROW_H 104
 #define ROW_GAP 8
 #define ROW_W 440
@@ -319,7 +322,7 @@ static void create_bell(void)
     lv_obj_set_style_text_color(g_badge_label, lv_color_white(), 0);
     lv_obj_center(g_badge_label);
 
-    g_hotzone = ui_obj(lv_layer_top(), 0, 0, BELL_X - 12, 24);
+    g_hotzone = ui_obj(lv_layer_top(), 0, 0, HOTZONE_W, 24);
     lv_obj_add_flag(g_hotzone, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_hotzone, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_hotzone, hotzone_gesture_cb, LV_EVENT_GESTURE, NULL);
