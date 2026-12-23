@@ -38,8 +38,9 @@ the hook/menu do.
 - LVGL 9.5 with the framebuffer double-buffer patch.
 - 480x800, RGB565, 4x4 app grid with two pages and a dock.
 - Long-press a grid icon and drag to reorder it on the same page.
-- Tap an icon: it zooms to full screen, then the app view opens. Tap the Home
-  pill or swipe up (on the app background) to go back.
+- Tap an icon: it zooms to full screen, then the app view opens. Swipe up from
+  the bottom home pill or the app background to go back; tapping the bottom
+  does not dismiss the app.
 - Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image.
   `music`, `settings`, `calculator` and `notes` have real in-process views; the
   other demo folders show a placeholder until the external app runtime is added.

@@ -440,12 +440,6 @@ static void app_view_gesture_cb(lv_event_t * e)
     else if (dir == LV_DIR_TOP) start_close();
 }
 
-static void home_bar_clicked_cb(lv_event_t * e)
-{
-    (void) e;
-    start_close();
-}
-
 /* Short press: reboot into HiByOS. Long press: power off. Both hand the next
  * boot back to HiByOS first, so the device does not land in Shelf again. */
 static void set_next_boot_stock(void)
@@ -785,15 +779,14 @@ static void show_app_view(int app_index)
         lv_obj_align(small, LV_ALIGN_CENTER, 0, 30);
     }
 
-    /* Only the centered home indicator is a close target. The rest of the
-     * bottom 48px stays available to app lists/controls; a full-width hit
-     * strip used to swallow taps on bottom rows. */
-    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 160) / 2, 752, 160, 48);
+    /* The home pill is a swipe-up gesture target only. Tapping the bottom
+     * must not dismiss the app; keep the gesture zone below the app's own
+     * bottom controls so it cannot swallow their taps. */
+    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 160) / 2, 770, 160, 30);
     lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(hit, home_bar_clicked_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(hit, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    lv_obj_t * bar = new_obj(hit, (160 - 120) / 2, 32, 120, 5);
+    lv_obj_t * bar = new_obj(hit, (160 - 120) / 2, 14, 120, 5);
     lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0x817B86), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);

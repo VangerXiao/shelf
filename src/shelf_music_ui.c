@@ -1851,7 +1851,8 @@ static void home_update_mini(const shelf_audio_state_t * st, bool have_track)
 
 #define HOME_HERO_W 419
 #define HOME_HERO_PROGRESS_W 163
-#define HOME_SCROLL_H 800
+#define HOME_NAV_Y 690
+#define HOME_SCROLL_H (HOME_NAV_Y + 80)
 
 static lv_obj_t * home_light_hscroll(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -2324,7 +2325,7 @@ static void browse_build(lv_obj_t * parent)
 static void home_light_build_nav(lv_obj_t * parent)
 {
     static const char * const icons[] = {"music_note", "groups", "list", "folder"};
-    lv_obj_t * bar = ui_obj(parent, 8, 690, 464, 80);
+    lv_obj_t * bar = ui_obj(parent, 8, HOME_NAV_Y, 464, 80);
     light_surface(bar, LIGHT_SURFACE, 40);
     lv_obj_add_flag(bar, LV_OBJ_FLAG_CLICKABLE);
 
