@@ -2366,17 +2366,17 @@ static void queue_refresh(void)
         lv_obj_set_style_text_color(al, lv_color_hex(0x9AA6B8), 0);
         lv_obj_set_pos(al, 48, 32);
         lv_obj_set_size(al, 320, 18);
-        lv_obj_t * rm = ui_obj(row, 398, 12, 36, 36);
+        lv_obj_t * rm = ui_obj(row, 390, 6, 48, 48);
         lv_obj_add_flag(rm, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(rm, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(rm, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(rm, 10, 0);
-        lv_obj_set_style_radius(rm, 18, 0);
+        lv_obj_set_style_bg_opa(rm, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_radius(rm, 24, 0);
         lv_obj_add_event_cb(rm, queue_row_remove_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
-        lv_obj_t * rl = shelf_icon_create(rm, "close", 6, 6, 24);
+        lv_obj_t * rl = shelf_icon_create(rm, "close", 12, 12, 24);
         lv_obj_set_style_opa(rl, 200, 0);
-        lv_obj_center(rl);
     }
     lv_obj_t * spacer = ui_obj(g_queue_list, 0, count * 68 + 10, 1, 40);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);

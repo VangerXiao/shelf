@@ -256,10 +256,11 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_roller_set_visible_row_count(r2, 3);
     lv_obj_clear_flag(r2, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(r2, alarm_modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * ok = c_obj(g_modal, 190, 456, 110, 44);
+    lv_obj_t * ok = c_obj(g_modal, 190, 456, 110, 48);
     lv_obj_add_flag(ok, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(ok, lv_color_hex(0x2F7CF6), 0);
     lv_obj_set_style_bg_opa(ok, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(ok, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(ok, 16, 0);
     lv_obj_add_event_cb(ok, alarm_add_confirm_cb, LV_EVENT_SHORT_CLICKED, g_modal);
     lv_obj_t * ol = lv_label_create(ok);
@@ -267,10 +268,11 @@ static void alarm_add_btn_cb(lv_event_t * e)
     set_font(ol, g_font_14);
     lv_obj_set_style_text_color(ol, lv_color_white(), 0);
     lv_obj_center(ol);
-    lv_obj_t * cancel = c_obj(g_modal, 70, 456, 110, 44);
+    lv_obj_t * cancel = c_obj(g_modal, 70, 456, 110, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(cancel, 14, 0);
+    lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 16, 0);
     lv_obj_add_event_cb(cancel, alarm_modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
@@ -353,11 +355,12 @@ static void build_alarm_tab(void)
         lv_obj_set_style_text_color(tl, lv_color_white(), 0);
         lv_obj_set_pos(tl, 18, 18);
 
-        lv_obj_t * tg = c_obj(row, 270, 20, 92, 38);
+        lv_obj_t * tg = c_obj(row, 270, 15, 92, 48);
         lv_obj_add_flag(tg, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(tg, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(tg, a->enabled ? lv_color_hex(0x2F7CF6) : lv_color_white(), 0);
         lv_obj_set_style_bg_opa(tg, a->enabled ? 220 : 12, 0);
+        lv_obj_set_style_opa(tg, 205, LV_STATE_PRESSED);
         lv_obj_set_style_radius(tg, 16, 0);
         lv_obj_add_event_cb(tg, alarm_row_toggle_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * tgl = lv_label_create(tg);

@@ -306,10 +306,11 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     shelf_ime_attach(g_modal_input);
     if (initial && initial[0]) lv_textarea_set_text(g_modal_input, initial);
 
-    lv_obj_t * cancel = f_obj(card, 160, 112, 112, 44);
+    lv_obj_t * cancel = f_obj(card, 160, 112, 112, 48);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(cancel, 12, 0);
+    lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 16, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
@@ -318,10 +319,11 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     lv_obj_set_style_text_color(cl, lv_color_white(), 0);
     lv_obj_center(cl);
 
-    lv_obj_t * ok = f_obj(card, 284, 112, 112, 44);
+    lv_obj_t * ok = f_obj(card, 284, 112, 112, 48);
     lv_obj_add_flag(ok, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(ok, lv_color_hex(0x2F7CF6), 0);
     lv_obj_set_style_bg_opa(ok, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(ok, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(ok, 16, 0);
     lv_obj_add_event_cb(ok, modal_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * ol = lv_label_create(ok);
@@ -366,6 +368,7 @@ static void open_delete_modal(const char * path, const char * name)
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(cancel, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(cancel, 14, 0);
+    lv_obj_set_style_bg_opa(cancel, 28, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(cancel, 18, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
@@ -377,6 +380,7 @@ static void open_delete_modal(const char * path, const char * name)
     lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(del, lv_color_hex(0xE5484D), 0);
     lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(del, 205, LV_STATE_PRESSED);
     lv_obj_set_style_radius(del, 18, 0);
     lv_obj_add_event_cb(del, modal_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * dl = lv_label_create(del);
