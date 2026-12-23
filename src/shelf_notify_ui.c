@@ -194,6 +194,7 @@ static void build_notification_rows(lv_obj_t * list)
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(row, 10, 0);
+        lv_obj_set_style_bg_opa(row, 22, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(row, 18, 0);
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);

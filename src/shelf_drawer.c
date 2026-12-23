@@ -402,6 +402,7 @@ static void build_tiles(lv_obj_t * panel)
         lv_obj_clear_flag(box, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(box, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(box, 18, 0);
+        lv_obj_set_style_bg_opa(box, 30, LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_set_style_radius(box, 22, 0);
         lv_obj_set_style_border_width(box, 1, 0);
         lv_obj_set_style_border_color(box, lv_color_white(), 0);
@@ -462,6 +463,7 @@ static lv_obj_t * make_transport_btn(lv_obj_t * parent, int x, int y, int w, int
     lv_obj_clear_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
     lv_obj_set_style_bg_opa(b, opa, 0);
+    lv_obj_set_style_opa(b, 180, LV_STATE_PRESSED);
     lv_obj_set_style_radius(b, h / 2, 0);
     if (cmd) lv_obj_add_event_cb(b, transport_cb, LV_EVENT_SHORT_CLICKED, (void *) cmd);
     lv_obj_t * l = shelf_icon_create(b, icon, 0, 0, 24);
@@ -476,6 +478,7 @@ static void build_music_card(lv_obj_t * panel)
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(card, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(card, 14, 0);
+    lv_obj_set_style_bg_opa(card, 24, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(card, lv_color_white(), 0);
@@ -737,6 +740,7 @@ static void drawer_build(void)
     lv_obj_add_flag(g_tab_control, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_tab_control, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_radius(g_tab_control, TABS_H / 2, 0);
+    lv_obj_set_style_opa(g_tab_control, 170, LV_STATE_PRESSED);
     lv_obj_add_event_cb(g_tab_control, tab_control_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_tab_control_label = lv_label_create(g_tab_control);
     lv_label_set_text(g_tab_control_label, "控制");
@@ -748,6 +752,7 @@ static void drawer_build(void)
     lv_obj_add_flag(g_tab_notify, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_tab_notify, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_radius(g_tab_notify, TABS_H / 2, 0);
+    lv_obj_set_style_opa(g_tab_notify, 170, LV_STATE_PRESSED);
     lv_obj_add_event_cb(g_tab_notify, tab_notify_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_tab_notify_label = lv_label_create(g_tab_notify);
     lv_label_set_text(g_tab_notify_label, "通知");

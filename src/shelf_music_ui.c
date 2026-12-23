@@ -1461,6 +1461,7 @@ static void home_build_modules(void)
                 lv_obj_set_style_radius(tile, 20, 0);
                 lv_obj_set_style_bg_color(tile, lv_color_white(), 0);
                 lv_obj_set_style_bg_opa(tile, 12, 0);
+                lv_obj_set_style_bg_opa(tile, 26, LV_PART_MAIN | LV_STATE_PRESSED);
                 lv_obj_add_event_cb(tile, home_shortcut_cb, LV_EVENT_SHORT_CLICKED,
                                     (void *) (intptr_t) i);
                 lv_obj_t * dot = ui_obj(tile, 14, 18, 40, 40);
@@ -1587,6 +1588,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_set_style_border_color(g_home_mini, lv_color_white(), 0);
     lv_obj_set_style_border_opa(g_home_mini, 22, 0);
     lv_obj_set_style_radius(g_home_mini, 26, 0);
+    lv_obj_set_style_opa(g_home_mini, 220, LV_STATE_PRESSED);
     lv_obj_add_event_cb(g_home_mini, open_wps_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     g_home_mini_art = ui_obj(g_home_mini, 12, 12, 58, 58);
@@ -2100,6 +2102,7 @@ static void wps_build(void)
     lv_obj_clear_flag(prev, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(prev, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(prev, 12, 0);
+    lv_obj_set_style_bg_opa(prev, 30, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(prev, 22, 0);
     lv_obj_add_event_cb(prev, prev_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     shelf_icon_create(prev, "skip_previous_fill", 20, 15, 32);
@@ -2109,6 +2112,7 @@ static void wps_build(void)
     lv_obj_clear_flag(play, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(play, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(play, 240, 0);
+    lv_obj_set_style_bg_opa(play, 195, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(play, 35, 0);
     lv_obj_add_event_cb(play, play_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_wps_play_icon = shelf_icon_create(play, "play_arrow_fill", 14, 11, 48);
@@ -2120,6 +2124,7 @@ static void wps_build(void)
     lv_obj_clear_flag(next, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(next, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(next, 12, 0);
+    lv_obj_set_style_bg_opa(next, 30, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(next, 22, 0);
     lv_obj_add_event_cb(next, next_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     shelf_icon_create(next, "skip_next_fill", 20, 15, 32);
@@ -2746,6 +2751,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_set_style_bg_color(tab, lv_color_white(), 0);
         lv_obj_set_style_bg_opa(tab, 8, 0);
         lv_obj_set_style_radius(tab, TABS_H / 2, 0);
+        lv_obj_set_style_opa(tab, 170, LV_STATE_PRESSED);
         lv_obj_add_event_cb(tab, tab_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
         g_tabs[i] = tab;
@@ -2895,6 +2901,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_text_color(g_now_title, lv_color_white(), 0);
     lv_obj_set_pos(g_now_title, 16, 10);
     lv_obj_set_size(g_now_title, PROGRESS_W - 90, 26);
+    lv_obj_set_style_opa(g_now_title, 180, LV_STATE_PRESSED);
     lv_obj_add_flag(g_now_title, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_now_title, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_now_title, open_wps_cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -2903,6 +2910,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_clear_flag(expand_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(expand_btn, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(expand_btn, 12, 0);
+    lv_obj_set_style_bg_opa(expand_btn, 26, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_radius(expand_btn, 14, 0);
     lv_obj_add_event_cb(expand_btn, open_wps_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * el = lv_label_create(expand_btn);
@@ -2944,6 +2952,9 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_add_flag(g_prev_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_prev_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_prev_hit, prev_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_set_style_radius(g_prev_hit, 32, 0);
+    lv_obj_set_style_bg_color(g_prev_hit, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_prev_hit, 14, LV_PART_MAIN | LV_STATE_PRESSED);
     shelf_icon_create(g_prev_hit, "skip_previous_fill", 20, 16, 32);
 
     g_play_hit = ui_obj(panel, 188, 64, 64, 64);
@@ -2952,6 +2963,7 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_radius(g_play_hit, 32, 0);
     lv_obj_set_style_bg_color(g_play_hit, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(g_play_hit, 22, 0);
+    lv_obj_set_style_bg_opa(g_play_hit, 38, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_event_cb(g_play_hit, play_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_play_icon = shelf_icon_create(g_play_hit, "play_arrow_fill", 8, 8, 48);
 
@@ -2959,6 +2971,9 @@ static void build_music_view(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_add_flag(g_next_hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_next_hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_next_hit, next_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_set_style_radius(g_next_hit, 32, 0);
+    lv_obj_set_style_bg_color(g_next_hit, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_next_hit, 14, LV_PART_MAIN | LV_STATE_PRESSED);
     shelf_icon_create(g_next_hit, "skip_next_fill", 20, 16, 32);
 
     g_mode_hit = ui_obj(panel, 330, 68, 90, 64);
