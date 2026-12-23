@@ -70,6 +70,7 @@ ICONS = [
     "expand_more",
     "expand_less",
     "library_music",
+    "album",
     "more_vert",
 ]
 

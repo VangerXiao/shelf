@@ -1452,6 +1452,9 @@ static void home_build_modules(void)
             static const uint32_t cols[4] = {
                 0x4A7BF7, 0xE0663C, 0x2FA37E, 0x9B6BE8
             };
+            static const char * const icons[4] = {
+                "library_music", "album", "groups", "queue_music"
+            };
             for (int i = 0; i < 4; i++) {
                 int x = (i % 2) * 230;
                 int y = cursor + (i / 2) * 88;
@@ -1468,13 +1471,7 @@ static void home_build_modules(void)
                 lv_obj_set_style_radius(dot, 20, 0);
                 lv_obj_set_style_bg_color(dot, lv_color_hex(cols[i]), 0);
                 lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-                lv_obj_t * gl = lv_label_create(dot);
-                char g[8];
-                first_glyph(titles[i], g);
-                lv_label_set_text(gl, g);
-                set_font(gl, g_font_14);
-                lv_obj_set_style_text_color(gl, lv_color_white(), 0);
-                lv_obj_center(gl);
+                shelf_icon_create(dot, icons[i], 8, 8, 24);
                 lv_obj_t * tl = lv_label_create(tile);
                 lv_label_set_text(tl, titles[i]);
                 set_font(tl, g_font_14);

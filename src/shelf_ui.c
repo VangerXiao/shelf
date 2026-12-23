@@ -83,6 +83,8 @@ static lv_obj_t * g_dots[SHELF_MAX_PAGES];
 
 static lv_obj_t * g_time_label;
 static lv_obj_t * g_debug_label;
+static lv_obj_t * g_wifi_status_icon;
+static lv_obj_t * g_bt_status_icon;
 static lv_obj_t * g_dock;
 static lv_obj_t * g_home_bar;
 static lv_obj_t * g_app_view;
@@ -122,6 +124,8 @@ static int g_last_minute = -1;
 static int g_last_year = -1;
 static int g_last_otg_count = -1;
 static uint32_t g_last_net_audio_check;
+
+static void update_connectivity_icons(void);
 
 static void start_open(shelf_cell_t * cell, int app_index);
 static void start_close(void);
@@ -1098,6 +1102,7 @@ static void ui_timer_cb(lv_timer_t * t)
         shelf_audioc_state_t ast;
         shelf_bt_state_t bst_bt;
         shelf_bt_get_state(&bst_bt);
+        update_connectivity_icons();
         if (shelf_audioc_read_state(&ast) && strcmp(ast.output, "bluetooth") == 0 &&
             !bst_bt.audio_connected && !bst_bt.dac_mode) {
             shelf_audioc_command("set_output internal");
@@ -1109,6 +1114,26 @@ static void ui_timer_cb(lv_timer_t * t)
 static void display_event_cb(lv_event_t * e)
 {
     if (lv_event_get_code(e) == LV_EVENT_FLUSH_FINISH) g_frame_count++;
+}
+
+static void update_connectivity_icons(void)
+{
+    if (!g_wifi_status_icon && !g_bt_status_icon) return;
+    shelf_wifi_state_t wifi;
+    shelf_bt_state_t bt;
+    memset(&wifi, 0, sizeof(wifi));
+    memset(&bt, 0, sizeof(bt));
+    shelf_wifi_get_state(&wifi);
+    shelf_bt_get_state(&bt);
+    if (g_wifi_status_icon) {
+        lv_opa_t opa = !wifi.enabled ? 70 : (wifi.associated ? 230 : 140);
+        lv_obj_set_style_opa(g_wifi_status_icon, opa, 0);
+    }
+    if (g_bt_status_icon) {
+        bool connected = bt.connected || bt.audio_connected;
+        lv_opa_t opa = !bt.enabled ? 70 : (connected ? 230 : 150);
+        lv_obj_set_style_opa(g_bt_status_icon, opa, 0);
+    }
 }
 
 static void build_home(void)
@@ -1209,6 +1234,10 @@ static void build_home(void)
         lv_obj_set_pos(brand, 94, 12);
         lv_label_set_text(brand, "SHELF");
     }
+
+    g_wifi_status_icon = shelf_icon_create(g_scr, "wifi", 312, 12, 24);
+    g_bt_status_icon = shelf_icon_create(g_scr, "bluetooth", 340, 12, 24);
+    update_connectivity_icons();
 
     shelf_icon_create(g_scr, "power_settings_new", 440, 12, 24);
     lv_obj_t * power_hit = new_obj(g_scr, 424, 0, 56, 48);
