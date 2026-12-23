@@ -141,6 +141,7 @@ static lv_obj_t * g_home_scroll;
 static lv_obj_t * g_home_title_big;
 static lv_obj_t * g_home_title_small;
 static lv_obj_t * g_home_mini;
+static lv_obj_t * g_home_mini_progress;
 static lv_obj_t * g_home_mini_title;
 static lv_obj_t * g_home_mini_sub;
 static lv_obj_t * g_home_mini_play;
@@ -1568,7 +1569,7 @@ static void build_home_page(lv_obj_t * parent)
     g_home_scroll = lv_obj_create(g_home_page);
     lv_obj_remove_style_all(g_home_scroll);
     lv_obj_set_pos(g_home_scroll, 0, 146);
-    lv_obj_set_size(g_home_scroll, SHELF_W, 548);
+    lv_obj_set_size(g_home_scroll, SHELF_W, 500);
     lv_obj_set_style_bg_opa(g_home_scroll, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_home_scroll, 0, 0);
     lv_obj_set_style_pad_all(g_home_scroll, 0, 0);
@@ -1579,7 +1580,7 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_add_event_cb(g_home_scroll, home_scroll_cb, LV_EVENT_SCROLL, NULL);
     home_build_modules();
 
-    g_home_mini = ui_obj(g_home_page, 16, 704, 448, 82);
+    g_home_mini = ui_obj(g_home_page, 16, 652, 448, 82);
     lv_obj_add_flag(g_home_mini, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_home_mini, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_home_mini, lv_color_hex(0x1C1E26), 0);
@@ -1640,6 +1641,17 @@ static void build_home_page(lv_obj_t * parent)
     lv_obj_t * nl = shelf_icon_create(next, "skip_next_fill", 12, 12, 24);
     lv_obj_center(nl);
 
+    lv_obj_t * track = ui_obj(g_home_mini, 12, 76, 424, 2);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(track, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(track, 28, 0);
+    lv_obj_set_style_radius(track, 1, 0);
+    g_home_mini_progress = ui_obj(track, 0, 0, 0, 2);
+    lv_obj_clear_flag(g_home_mini_progress, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_home_mini_progress, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_home_mini_progress, 180, 0);
+    lv_obj_set_style_radius(g_home_mini_progress, 1, 0);
+
     lv_obj_add_flag(g_home_mini, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -1665,6 +1677,13 @@ static void home_update_mini(const shelf_audio_state_t * st, bool have_track)
     lv_label_set_text(g_home_mini_sub, sub);
     shelf_icon_set(g_home_mini_play,
                    st->state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
+    if (g_home_mini_progress) {
+        uint64_t dur = st->duration_ms;
+        int w = dur ? (int) ((st->position_ms * 424ull) / dur) : 0;
+        if (w < 0) w = 0;
+        if (w > 424) w = 424;
+        lv_obj_set_width(g_home_mini_progress, w);
+    }
     uint32_t c1 = name_color(title, 5);
     uint32_t c2 = mix_color(c1, 0x101018, 62);
     lv_obj_set_style_bg_color(g_home_mini_art, lv_color_hex(c1), 0);
@@ -3107,6 +3126,7 @@ void shelf_music_ui_reset(void)
     g_home_title_big = NULL;
     g_home_title_small = NULL;
     g_home_mini = NULL;
+    g_home_mini_progress = NULL;
     g_home_mini_title = NULL;
     g_home_mini_sub = NULL;
     g_home_mini_play = NULL;

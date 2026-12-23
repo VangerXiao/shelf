@@ -594,7 +594,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_list = lv_obj_create(parent);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 16, 164);
-    lv_obj_set_size(g_list, 448, SHELF_H - 164 - 44);
+    lv_obj_set_size(g_list, 448, SHELF_H - 164 - 64);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_list, 0, 0);
     lv_obj_set_style_pad_all(g_list, 0, 0);

@@ -379,7 +379,7 @@ static void show_list_page(void)
     g_list = lv_obj_create(page);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 16, NOTE_LIST_Y);
-    lv_obj_set_size(g_list, 448, SHELF_H - NOTE_LIST_Y - 44);
+    lv_obj_set_size(g_list, 448, SHELF_H - NOTE_LIST_Y - 64);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_list, 0, 0);
     lv_obj_set_style_pad_all(g_list, 0, 0);

@@ -140,6 +140,21 @@ static void write_fake_playing_state(void)
     fclose(f);
 }
 
+static void write_fake_home_state(void)
+{
+    FILE * f = fopen("/tmp/shelfd.state", "w");
+    if (!f) return;
+    fprintf(f, "state=playing\ntrack=0\ntotal=1\nscanning=0\n"
+               "position_ms=72000\nduration_ms=245000\n"
+               "title=test-heaac\nerror=\nmode=repeat_all\nrgain=off\n"
+               "queue=1\nqpos=0\n");
+    fclose(f);
+    f = fopen("/tmp/shelfd.queue", "w");
+    if (!f) return;
+    fprintf(f, "0\n");
+    fclose(f);
+}
+
 static void save(const char * dir, const char * name)
 {
     char path[512];
@@ -263,6 +278,16 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "music-home-playing") == 0) {
+        write_fake_home_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        save(dir, "music_home_playing.raw");
+        return 0;
+    }
+
     if (strcmp(only, "music-qq") == 0 || strcmp(only, "music-classic") == 0 ||
         strcmp(only, "music-apple-scrolled") == 0) {
         if (strcmp(only, "music-qq") == 0)
@@ -367,6 +392,35 @@ int main(int argc, char ** argv)
         click_label("曲库");
         advance(700);
         save(dir, "music_home_list.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-list-home") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        shelf_music_ui_preview_list();
+        advance(400);
+        bool hit = click_at(60, 22);
+        advance(500);
+        shelf_log("preview: music list home hit=%d", hit ? 1 : 0);
+        save(dir, "music_list_home.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-wps-queue") == 0) {
+        write_fake_playing_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        shelf_music_ui_preview_wps();
+        advance(500);
+        bool hit = click_at(436, 52);
+        advance(500);
+        shelf_log("preview: music WPS queue hit=%d", hit ? 1 : 0);
+        save(dir, "music_wps_queue.raw");
         return 0;
     }
 
