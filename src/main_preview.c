@@ -144,14 +144,14 @@ static void write_fake_home_state(void)
 {
     FILE * f = fopen("/tmp/shelfd.state", "w");
     if (!f) return;
-    fprintf(f, "state=playing\ntrack=0\ntotal=1\nscanning=0\n"
-               "position_ms=72000\nduration_ms=245000\n"
-               "title=test-heaac\nerror=\nmode=repeat_all\nrgain=off\n"
+    fprintf(f, "state=playing\ntrack=9\ntotal=18\nscanning=0\n"
+               "position_ms=1200\nduration_ms=4048\n"
+               "title=内嵌封面歌词 MP3\nerror=\nmode=repeat_all\nrgain=off\n"
                "queue=1\nqpos=0\n");
     fclose(f);
     f = fopen("/tmp/shelfd.queue", "w");
     if (!f) return;
-    fprintf(f, "0\n");
+    fprintf(f, "9\n");
     fclose(f);
 }
 
@@ -285,6 +285,32 @@ int main(int argc, char ** argv)
         shelf_preview_open_app("music");
         advance(1200);
         save(dir, "music_home_playing.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-home-scrolled") == 0) {
+        write_fake_home_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        shelf_music_ui_preview_home_scroll(368);
+        advance(600);
+        save(dir, "music_home_scrolled.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-home-scrollback") == 0) {
+        write_fake_home_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(1200);
+        shelf_music_ui_preview_home_scroll(368);
+        advance(600);
+        shelf_music_ui_preview_home_scroll(0);
+        advance(600);
+        save(dir, "music_home_scrollback.raw");
         return 0;
     }
 

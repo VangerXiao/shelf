@@ -105,8 +105,10 @@ static lv_obj_t * g_screen_off_catcher;
 lv_font_t * g_font_12;
 lv_font_t * g_font_14;
 lv_font_t * g_font_18;
+lv_font_t * g_font_24;
 lv_font_t * g_font_30;
 lv_font_t * g_font_40;
+lv_font_t * g_font_48;
 lv_font_t * g_font_72;
 
 static bool g_busy;
@@ -794,6 +796,9 @@ static void show_app_view(int app_index)
     lv_obj_t * bar = new_obj(hit, (160 - 120) / 2, 32, 120, 5);
     lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(bar, 190, 0);
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_color(bar, lv_color_hex(0x8E8E93), 0);
+    lv_obj_set_style_border_opa(bar, 80, 0);
     lv_obj_set_style_radius(bar, 3, 0);
     (void) g_home_bar;
 }
@@ -1301,8 +1306,10 @@ void shelf_ui_init(lv_display_t * disp)
     g_font_12 = load_font("/assets/fonts/ui.ttf", 12);
     g_font_14 = load_font("/assets/fonts/ui.ttf", 14);
     g_font_18 = load_font("/assets/fonts/ui.ttf", 18);
+    g_font_24 = load_font("/assets/fonts/ui.ttf", 24);
     g_font_30 = load_font("/assets/fonts/ui.ttf", 30);
     g_font_40 = load_font("/assets/fonts/ui.ttf", 40);
+    g_font_48 = load_font("/assets/fonts/ui.ttf", 48);
     g_font_72 = load_font("/assets/fonts/ui.ttf", 72);
 
     shelf_apps_scan();

@@ -43,7 +43,9 @@ typedef struct {
 extern lv_font_t * g_font_12;
 extern lv_font_t * g_font_14;
 extern lv_font_t * g_font_18;
+extern lv_font_t * g_font_24;
 extern lv_font_t * g_font_30;
+extern lv_font_t * g_font_48;
 extern lv_font_t * g_font_40;
 extern lv_font_t * g_font_72;
 

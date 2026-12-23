@@ -10,6 +10,7 @@ void shelf_music_ui_reset(void);
 
 #ifdef HOST_PREVIEW
 void shelf_music_ui_preview_scroll(int y);
+void shelf_music_ui_preview_home_scroll(int y);
 void shelf_music_ui_preview_style(int style);
 void shelf_music_ui_preview_list(void);
 void shelf_music_ui_preview_wps(void);

@@ -134,16 +134,23 @@ repeat modes, gapless next-track advance and session restore work with CUE
 tracks. CUE metadata is kept out of `music.db` so changing a `.cue` file takes
 effect on the next scan.
 
-The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**) and
-three selectable home styles (Settings → 音乐与界面 → 音乐界面). The home header
-has a “曲库” button that opens the full library list; the list header keeps the
-“主页” button back to the home page.
-- **苹果风格 (Apple Music, default)**: dark minimal theme with a large 40px
-  "音乐" title that shrinks/fades into a small title at the top as the list
-  scrolls; accent red pills/progress and a mini-player card.
-- **QQ 音乐风格**: colorful teal-to-blue hero card with cover, title and
-  tagline, green capsule tabs/progress and a matching player panel.
+The Music app has four library views (**歌曲 / 专辑 / 艺术家 / 歌手**) and a
+light Material 3 home page based on the Figma study: a large “音乐” heading, a
+current-track hero card, artist/album rows, and a bottom navigation bar
+(**发现 / 曲库 / 队列 / 播放**). A pill App Bar slides in after scrolling and
+retracts near the top. The list header keeps the “主页” button back to the home
+page. The home uses real current-playback and library data; the library does not
+store play history or favorites, so the artist and album rows are used for those
+cards instead of inventing history.
+- **苹果风格 (Apple Music, default)**: dark library/list theme with red accent
+  pills/progress and a list mini-player.
+- **QQ 音乐风格**: teal-to-blue library/player palette with green capsule
+  tabs/progress.
 - **经典列表**: the previous compact blue-dark list layout.
+
+The **音乐界面** setting continues to choose this library/player color variant;
+the new light home layout is shared by all three. The previous home styles are
+kept in code for reference but are no longer shown.
 The album, artist and singer tabs list grouped entries and tapping one drills
 down to its tracks (tap the active tab again to go back). Artist groups use the
 album-artist tag (falling back to the track artist); singer groups use the
