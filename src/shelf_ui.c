@@ -1025,7 +1025,6 @@ static void ui_timer_cb(lv_timer_t * t)
     update_clock();
     shelf_power_poll();
     shelf_bt_poll();
-    shelf_otg_poll();
     shelf_otg_state_t ost;
     shelf_otg_get_state(&ost);
     if (g_last_otg_count < 0) g_last_otg_count = ost.count;

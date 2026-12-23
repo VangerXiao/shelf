@@ -23,7 +23,6 @@ typedef struct {
 } shelf_otg_state_t;
 
 void shelf_otg_init(void);
-void shelf_otg_poll(void);
 void shelf_otg_get_state(shelf_otg_state_t * out);
 void shelf_otg_set_enabled(bool enabled);
 void shelf_otg_rescan(void);

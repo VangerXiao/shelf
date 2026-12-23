@@ -28,10 +28,13 @@ typedef struct {
 } otg_slot_t;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_pub_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_otg_state_t g_st;
+static shelf_otg_state_t g_pub;
 static otg_slot_t g_slots[SHELF_OTG_MAX_DRIVES];
 static bool g_inited;
 static uint64_t g_last_poll;
+static bool g_poll_thread_started;
 #ifdef HOST_PREVIEW
 static bool g_preview_mode;
 #endif
@@ -41,6 +44,23 @@ static const char * const g_mounts[SHELF_OTG_MAX_DRIVES] = {
 static const char * const g_mounts_fallback[SHELF_OTG_MAX_DRIVES] = {
     "/tmp/mnt/usb0", "/tmp/mnt/usb1", "/tmp/mnt/usb2", "/tmp/mnt/usb3"
 };
+
+static void otg_publish_locked(void)
+{
+    pthread_mutex_lock(&g_pub_lock);
+    g_pub = g_st;
+    pthread_mutex_unlock(&g_pub_lock);
+}
+
+static void otg_publish(void)
+{
+    pthread_mutex_lock(&g_lock);
+    otg_publish_locked();
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void otg_poll_tick(void);
+static void * otg_poll_thread(void * arg);
 
 static uint64_t now_ms(void)
 {
@@ -354,6 +374,7 @@ static void otg_poll_once(void)
     if (g_st.count > 0) snprintf(msg, sizeof(msg), "已挂载 %d 个 USB 存储", g_st.count);
     else snprintf(msg, sizeof(msg), "%s", "未检测到 USB 存储");
     snprintf(g_st.message, sizeof(g_st.message), "%s", msg);
+    otg_publish_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -374,6 +395,7 @@ void shelf_otg_init(void)
     snprintf(g_st.message, sizeof(g_st.message), "%s",
              g_st.enabled ? "等待 USB 存储设备" : "OTG 外接存储已关闭");
     g_inited = true;
+    otg_publish_locked();
     pthread_mutex_unlock(&g_lock);
 
     /* NormalDRP is the role under which the R1 port can act as an OTG host;
@@ -401,9 +423,22 @@ void shelf_otg_init(void)
     } else {
         shelf_log("otg: role sysfs %s missing", OTG_ROLE_PATH);
     }
+#ifndef HOST_PREVIEW
+    pthread_mutex_lock(&g_lock);
+    if (!g_poll_thread_started) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, otg_poll_thread, NULL) == 0) {
+            pthread_detach(th);
+            g_poll_thread_started = true;
+        } else {
+            shelf_log("otg: cannot start poll worker: %s", strerror(errno));
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+#endif
 }
 
-void shelf_otg_set_enabled(bool enabled)
+static void otg_set_enabled_sync(bool enabled)
 {
     if (!g_inited) shelf_otg_init();
     pthread_mutex_lock(&g_lock);
@@ -418,17 +453,18 @@ void shelf_otg_set_enabled(bool enabled)
             shelf_net_write_file(OTG_ROLE_PATH, "NormalDRP\n");
     }
     g_st.seq++;
+    otg_publish_locked();
     pthread_mutex_unlock(&g_lock);
     char cfg[512];
     shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
     shelf_net_write_file(cfg, enabled ? "enabled=1\n" : "enabled=0\n");
     if (enabled) {
         g_last_poll = 0;
-        shelf_otg_poll();
+        otg_poll_tick();
     }
 }
 
-void shelf_otg_rescan(void)
+static void otg_rescan_sync(void)
 {
     if (!g_inited) shelf_otg_init();
     g_last_poll = 0;
@@ -448,10 +484,10 @@ void shelf_otg_rescan(void)
         }
         closedir(d);
     }
-    shelf_otg_poll();
+    otg_poll_tick();
 }
 
-void shelf_otg_poll(void)
+static void otg_poll_tick(void)
 {
     if (!g_inited) return;
 #ifdef HOST_PREVIEW
@@ -463,12 +499,57 @@ void shelf_otg_poll(void)
     otg_poll_once();
 }
 
+static void * otg_poll_thread(void * arg)
+{
+    (void) arg;
+    for (;;) {
+        usleep(250000);
+        otg_poll_tick();
+    }
+    return NULL;
+}
+
+static bool otg_spawn_action(void * (*fn)(void *), void * arg, const char * name)
+{
+    pthread_t th;
+    if (pthread_create(&th, NULL, fn, arg) == 0) {
+        pthread_detach(th);
+        return true;
+    }
+    shelf_log("otg: cannot start %s: %s", name, strerror(errno));
+    return false;
+}
+
+static void * otg_set_enabled_thread(void * arg)
+{
+    otg_set_enabled_sync(arg != NULL);
+    return NULL;
+}
+
+static void * otg_rescan_thread(void * arg)
+{
+    (void) arg;
+    otg_rescan_sync();
+    return NULL;
+}
+
+void shelf_otg_set_enabled(bool enabled)
+{
+    otg_spawn_action(otg_set_enabled_thread, enabled ? (void *) 1 : NULL,
+                     "otg toggle");
+}
+
+void shelf_otg_rescan(void)
+{
+    otg_spawn_action(otg_rescan_thread, NULL, "otg rescan");
+}
+
 void shelf_otg_get_state(shelf_otg_state_t * out)
 {
     if (!out) return;
-    pthread_mutex_lock(&g_lock);
-    *out = g_st;
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&g_pub_lock);
+    *out = g_pub;
+    pthread_mutex_unlock(&g_pub_lock);
 }
 
 #ifdef HOST_PREVIEW
@@ -481,5 +562,6 @@ void shelf_otg_preview_set(const shelf_otg_state_t * st)
     g_preview_mode = true;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    otg_publish();
 }
 #endif
