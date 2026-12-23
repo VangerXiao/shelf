@@ -12,6 +12,8 @@
 #include "shelf_eq.h"
 #include "shelf_power.h"
 #include "shelf_notify_ui.h"
+#include "shelf_wifi.h"
+#include "shelf_bt.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <stdio.h>
@@ -69,6 +71,10 @@ static lv_obj_t * g_music_title;
 static lv_obj_t * g_music_sub;
 static lv_obj_t * g_play_label;
 static lv_obj_t * g_music_card;
+static lv_obj_t * g_wifi_btn;
+static lv_obj_t * g_wifi_label;
+static lv_obj_t * g_bt_btn;
+static lv_obj_t * g_bt_label;
 static drawer_tile_t g_tiles[TILE_COUNT];
 static drawer_slider_t g_sliders[2];
 static lv_image_dsc_t g_blur_dsc;
@@ -138,6 +144,14 @@ static void drawer_build_blur(void)
     g_blur_dsc.data = (const uint8_t *) px;
     lv_image_set_src(g_bg_img, &g_blur_dsc);
     lv_obj_clear_flag(g_bg_img, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void conn_button_state(lv_obj_t * box, lv_obj_t * label, bool on, bool busy)
+{
+    if (!box || !label) return;
+    lv_obj_set_style_bg_color(box, on ? lv_color_hex(0x2F7CF6) : lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(box, on ? 220 : 12, 0);
+    lv_obj_set_style_text_opa(label, busy ? 120 : (on ? 255 : 170), 0);
 }
 
 static void refresh_states(void)
@@ -221,6 +235,13 @@ static void refresh_states(void)
         lv_label_set_text(g_play_label,
                           have_music && mst.state == SHELF_AUDIO_PLAYING ? "暂停" : "播放");
     if (g_hint) lv_label_set_text(g_hint, "下拉打开 · 上滑或点击空白收起");
+
+    shelf_wifi_state_t wifi;
+    shelf_wifi_get_state(&wifi);
+    conn_button_state(g_wifi_btn, g_wifi_label, wifi.enabled, wifi.busy);
+    shelf_bt_state_t bt;
+    shelf_bt_get_state(&bt);
+    conn_button_state(g_bt_btn, g_bt_label, bt.enabled, bt.busy);
 }
 
 static void tile_clicked_cb(lv_event_t * e)
@@ -518,6 +539,24 @@ static void drawer_notifications_cb(lv_event_t * e)
     shelf_notify_ui_open_shade();
 }
 
+static void wifi_quick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_wifi_state_t st;
+    shelf_wifi_get_state(&st);
+    if (!st.busy) shelf_wifi_set_enabled(!st.enabled);
+    refresh_states();
+}
+
+static void bt_quick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_bt_state_t st;
+    shelf_bt_get_state(&st);
+    if (!st.busy) shelf_bt_set_enabled(!st.enabled);
+    refresh_states();
+}
+
 static void drawer_build(void)
 {
     g_root = ui_obj(lv_layer_top(), 0, 0, SHELF_W, SHELF_H);
@@ -585,6 +624,34 @@ static void drawer_build(void)
     lv_obj_set_style_text_color(notif_label, lv_color_white(), 0);
     lv_obj_center(notif_label);
 
+    g_wifi_btn = ui_obj(g_panel, 200, 20, 64, 38);
+    lv_obj_add_flag(g_wifi_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_wifi_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_wifi_btn, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_wifi_btn, 12, 0);
+    lv_obj_set_style_bg_opa(g_wifi_btn, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(g_wifi_btn, 19, 0);
+    lv_obj_add_event_cb(g_wifi_btn, wifi_quick_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_wifi_label = lv_label_create(g_wifi_btn);
+    lv_label_set_text(g_wifi_label, "WiFi");
+    set_font(g_wifi_label, g_font_14);
+    lv_obj_set_style_text_color(g_wifi_label, lv_color_white(), 0);
+    lv_obj_center(g_wifi_label);
+
+    g_bt_btn = ui_obj(g_panel, 272, 20, 64, 38);
+    lv_obj_add_flag(g_bt_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_bt_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_bt_btn, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_bt_btn, 12, 0);
+    lv_obj_set_style_bg_opa(g_bt_btn, 24, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_radius(g_bt_btn, 19, 0);
+    lv_obj_add_event_cb(g_bt_btn, bt_quick_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_bt_label = lv_label_create(g_bt_btn);
+    lv_label_set_text(g_bt_label, "蓝牙");
+    set_font(g_bt_label, g_font_14);
+    lv_obj_set_style_text_color(g_bt_label, lv_color_white(), 0);
+    lv_obj_center(g_bt_label);
+
     g_hint = lv_label_create(g_panel);
     lv_label_set_text(g_hint, "下拉打开 · 上滑或点击空白收起");
     set_font(g_hint, g_font_12);
@@ -616,6 +683,10 @@ void shelf_drawer_init(shelf_drawer_open_app_cb open_app)
     g_music_sub = NULL;
     g_play_label = NULL;
     g_music_card = NULL;
+    g_wifi_btn = NULL;
+    g_wifi_label = NULL;
+    g_bt_btn = NULL;
+    g_bt_label = NULL;
     memset(g_tiles, 0, sizeof(g_tiles));
     memset(&g_blur_dsc, 0, sizeof(g_blur_dsc));
     g_blur_pixels = NULL;
