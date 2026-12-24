@@ -54,6 +54,7 @@ typedef struct {
     uint32_t sample_rate;
     int track;
     int disc;
+    int year;
 } shelf_audio_track_t;
 
 /* Send one command line to shelf-musicd. Returns 0 when accepted. */

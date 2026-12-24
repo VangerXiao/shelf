@@ -206,10 +206,10 @@ static void write_list(daemon_t * d)
         single_line(artist);
         single_line(album);
         single_line(album_artist);
-        fprintf(f, "%s\t%s\t%s\t%s\t%llu\t%s\t%d\t%s\t%d\t%u\n",
+        fprintf(f, "%s\t%s\t%s\t%s\t%llu\t%s\t%d\t%s\t%d\t%u\t%d\n",
                 path, title, artist, album,
                 (unsigned long long) t->tags.duration_ms, t->format, t->tags.track,
-                album_artist, t->tags.disc, t->tags.sample_rate);
+                album_artist, t->tags.disc, t->tags.sample_rate, t->tags.year);
     }
     fclose(f);
     rename(SHELFD_LIST ".tmp", SHELFD_LIST);
