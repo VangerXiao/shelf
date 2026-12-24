@@ -682,6 +682,31 @@ static void gallery_zoom_start(gallery_item_t * it)
     lv_anim_start(&a);
 }
 
+static bool gallery_return_rect(int index, int * x, int * y,
+                                int * width, int * height, void * user)
+{
+    (void) user;
+    if (index < 0 || index >= g_wall_count) return false;
+    int item_index = g_wall_indices[index];
+    if (item_index < 0 || item_index >= g_count) return false;
+    gallery_item_t * it = &g_items[item_index];
+    if (!it->img) return false;
+    if (g_grid) {
+        lv_obj_scroll_to_view(it->img, LV_ANIM_OFF);
+        lv_obj_update_layout(g_grid);
+    }
+    lv_area_t area;
+    lv_obj_get_coords(it->img, &area);
+    int aw = lv_area_get_width(&area);
+    int ah = lv_area_get_height(&area);
+    if (aw <= 0 || ah <= 0) return false;
+    *x = area.x1;
+    *y = area.y1;
+    *width = aw;
+    *height = ah;
+    return true;
+}
+
 static void gallery_open_item(int display_index)
 {
     if (display_index < 0 || display_index >= g_wall_count) return;
@@ -699,6 +724,7 @@ static void gallery_open_item(int display_index)
         shelf_gallery_open_viewer(paths, n, index);
         return;
     }
+    shelf_gallery_set_return_rect_cb(gallery_return_rect, NULL);
     lv_area_t area;
     lv_obj_get_coords(it->img, &area);
     int aw = lv_area_get_width(&area);

@@ -18,6 +18,12 @@ static lv_obj_t * g_view_root;
 static lv_obj_t * g_view_top;
 static lv_obj_t * g_view_bottom;
 static lv_obj_t * g_view_img;
+static lv_obj_t * g_view_img_alt;
+static uint16_t * g_view_pixels_alt;
+static lv_image_dsc_t g_view_dsc_alt;
+static int g_view_w_alt;
+static int g_view_h_alt;
+static bool g_view_ok_alt;
 static lv_obj_t * g_view_title;
 static lv_obj_t * g_view_msg;
 static lv_obj_t * g_view_counter;
@@ -35,14 +41,26 @@ static bool g_view_ok;
 static bool g_view_return_valid;
 static bool g_view_closing;
 static bool g_view_switching;
-static int g_view_swipe_target;
-static int g_view_swipe_dir;
-static int g_view_swipe_x0;
-static int g_view_swipe_x1;
+static bool g_view_drag_active;
+static bool g_view_drag_moved;
+static int g_view_drag_start_x;
+static int g_view_drag_start_y;
+static int g_view_drag_dx;
+static int g_view_drag_dir;
+static int g_view_drag_target;
+static int g_view_drag_primary_base;
+static int g_view_drag_alt_base;
+static int g_view_drag_px0;
+static int g_view_drag_px1;
+static int g_view_drag_ax0;
+static int g_view_drag_ax1;
+static bool g_view_drag_commit;
 static int g_view_return_x;
 static int g_view_return_y;
 static int g_view_return_w;
 static int g_view_return_h;
+static shelf_gallery_return_rect_cb_t g_view_return_cb;
+static void * g_view_return_cb_user;
 static int g_view_zoom_x0;
 static int g_view_zoom_y0;
 static int g_view_zoom_w0;
@@ -87,6 +105,22 @@ static void view_free_image(void)
     }
     memset(&g_view_dsc, 0, sizeof(g_view_dsc));
     g_view_w = g_view_h = 0;
+}
+
+static void view_free_alt_image(void)
+{
+    if (g_view_img_alt) {
+        lv_image_set_src(g_view_img_alt, NULL);
+        lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_view_pixels_alt) {
+        lv_image_cache_drop(&g_view_dsc_alt);
+        free(g_view_pixels_alt);
+        g_view_pixels_alt = NULL;
+    }
+    memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
+    g_view_w_alt = g_view_h_alt = 0;
+    g_view_ok_alt = false;
 }
 
 static void close_info_modal(void)
@@ -315,18 +349,28 @@ static void view_info_cb(lv_event_t * e)
     open_view_menu(false);
 }
 
+static void view_set_labels(void)
+{
+    if (g_view_index < 0 || g_view_index >= g_view_count) return;
+    const char * path = g_view_paths[g_view_index];
+    const char * base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (g_view_title) lv_label_set_text(g_view_title, base);
+    char counter[32];
+    snprintf(counter, sizeof(counter), "%d / %d", g_view_index + 1, g_view_count);
+    if (g_view_counter) lv_label_set_text(g_view_counter, counter);
+}
+
 static void view_load_index(int index)
 {
     if (!g_view_root || g_view_count <= 0) return;
     if (index < 0) index = g_view_count - 1;
     if (index >= g_view_count) index = 0;
     g_view_index = index;
+    view_free_alt_image();
     view_free_image();
     close_info_modal();
     const char * path = g_view_paths[g_view_index];
-    const char * base = strrchr(path, '/');
-    base = base ? base + 1 : path;
-    if (g_view_title) lv_label_set_text(g_view_title, base);
 
     shelf_image_info_t info;
     memset(&info, 0, sizeof(info));
@@ -369,14 +413,12 @@ static void view_load_index(int index)
         }
     }
 
-    char counter[32];
-    snprintf(counter, sizeof(counter), "%d / %d", g_view_index + 1, g_view_count);
-    if (g_view_counter) lv_label_set_text(g_view_counter, counter);
+    view_set_labels();
     shelf_log("gallery: view %s %s", path, ok ? "ok" : "failed");
 }
 
 static void view_close(void);
-static void view_swipe_exec(void * var, int32_t v);
+static void view_drag_anim_exec(void * var, int32_t v);
 
 static void view_return_zoom_exec(void * var, int32_t v)
 {
@@ -399,7 +441,8 @@ static void view_return_zoom_done(lv_anim_t * a)
 static void view_close(void)
 {
     if (g_view_img) lv_anim_delete(g_view_img, view_return_zoom_exec);
-    if (g_view_img) lv_anim_delete(g_view_img, view_swipe_exec);
+    if (g_view_img) lv_anim_delete(g_view_img, view_drag_anim_exec);
+    view_free_alt_image();
     g_view_return_valid = false;
     g_view_closing = false;
     g_view_switching = false;
@@ -414,16 +457,33 @@ static void view_close(void)
         g_view_root = NULL;
     }
     g_view_top = g_view_bottom = g_view_img = g_view_title = g_view_msg = NULL;
+    g_view_img_alt = NULL;
     g_view_counter = NULL;
     g_view_count = 0;
     g_view_index = 0;
     g_view_ok = false;
+    g_view_drag_active = false;
+    g_view_drag_moved = false;
 }
 
 static void view_start_return_zoom(void)
 {
     if (g_view_closing) return;
     if (g_view_switching) return;
+    if (g_view_drag_active) return;
+    if (g_view_return_cb && g_view_index >= 0 && g_view_index < g_view_count) {
+        int x = 0, y = 0, w = 0, h = 0;
+        if (g_view_return_cb(g_view_index, &x, &y, &w, &h,
+                             g_view_return_cb_user)) {
+            g_view_return_valid = true;
+            g_view_return_x = x;
+            g_view_return_y = y;
+            g_view_return_w = w;
+            g_view_return_h = h;
+        } else {
+            g_view_return_valid = false;
+        }
+    }
     if (!g_view_return_valid || !g_view_img || !g_view_ok ||
         g_view_return_w <= 0 || g_view_return_h <= 0) {
         view_close();
@@ -462,85 +522,201 @@ static void view_back_cb(lv_event_t * e)
     view_start_return_zoom();
 }
 
-static void view_swipe_exec(void * var, int32_t v)
+static void view_drag_anim_exec(void * var, int32_t v)
 {
-    lv_obj_t * img = (lv_obj_t *) var;
-    if (!img) return;
-    lv_obj_set_x(img, g_view_swipe_x0 +
-                     (g_view_swipe_x1 - g_view_swipe_x0) * v / 1000);
+    (void) var;
+    if (g_view_img)
+        lv_obj_set_x(g_view_img, g_view_drag_px0 +
+                                (g_view_drag_px1 - g_view_drag_px0) * v / 1000);
+    if (g_view_img_alt)
+        lv_obj_set_x(g_view_img_alt, g_view_drag_ax0 +
+                                     (g_view_drag_ax1 - g_view_drag_ax0) * v / 1000);
 }
 
-static void view_swipe_in_done(lv_anim_t * a)
+static void view_drag_swap_to_alt(void)
+{
+    lv_obj_t * old_img = g_view_img;
+    uint16_t * old_pixels = g_view_pixels;
+    lv_image_dsc_t old_dsc = g_view_dsc;
+    int old_w = g_view_w;
+    int old_h = g_view_h;
+    bool old_ok = g_view_ok;
+
+    g_view_img = g_view_img_alt;
+    g_view_pixels = g_view_pixels_alt;
+    g_view_dsc = g_view_dsc_alt;
+    g_view_w = g_view_w_alt;
+    g_view_h = g_view_h_alt;
+    g_view_ok = g_view_ok_alt;
+
+    g_view_img_alt = old_img;
+    g_view_pixels_alt = old_pixels;
+    g_view_dsc_alt = old_dsc;
+    g_view_w_alt = old_w;
+    g_view_h_alt = old_h;
+    g_view_ok_alt = old_ok;
+
+    if (g_view_img) {
+        int x = (SHELF_W - g_view_w) / 2;
+        int y = (SHELF_H - g_view_h) / 2;
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        lv_obj_set_pos(g_view_img, x, y);
+        lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+    }
+    view_free_alt_image();
+    g_view_index = g_view_drag_target;
+    view_set_labels();
+}
+
+static void view_drag_anim_done(lv_anim_t * a)
 {
     (void) a;
-    if (g_view_img) lv_obj_set_x(g_view_img, g_view_swipe_x1);
+    if (!g_view_root) {
+        g_view_switching = false;
+        g_view_drag_active = false;
+        return;
+    }
+    if (g_view_drag_commit) {
+        view_drag_swap_to_alt();
+    } else {
+        if (g_view_img) lv_obj_set_x(g_view_img, g_view_drag_primary_base);
+        view_free_alt_image();
+    }
     g_view_switching = false;
+    g_view_drag_active = false;
+    g_view_drag_commit = false;
 }
 
-static void view_swipe_out_done(lv_anim_t * a)
+static void view_drag_end(bool commit)
 {
-    (void) a;
-    if (!g_view_root || !g_view_img) {
-        g_view_switching = false;
-        return;
-    }
-    view_load_index(g_view_swipe_target);
-    if (!g_view_img || !g_view_ok || lv_obj_has_flag(g_view_img, LV_OBJ_FLAG_HIDDEN)) {
-        g_view_switching = false;
-        return;
-    }
-    int base = (int) lv_obj_get_x(g_view_img);
-    g_view_swipe_x0 = base + g_view_swipe_dir * SHELF_W;
-    g_view_swipe_x1 = base;
-    lv_obj_set_x(g_view_img, g_view_swipe_x0);
-    lv_anim_t b;
-    lv_anim_init(&b);
-    lv_anim_set_var(&b, g_view_img);
-    lv_anim_set_values(&b, 0, 1000);
-    lv_anim_set_time(&b, 200);
-    lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&b, view_swipe_exec);
-    lv_anim_set_completed_cb(&b, view_swipe_in_done);
-    lv_anim_start(&b);
-}
-
-static void view_swipe_start(int delta)
-{
-    if (g_view_switching || !g_view_img || g_view_count <= 1) return;
+    if (!g_view_drag_active || !g_view_img) return;
+    g_view_drag_active = false;
     g_view_switching = true;
-    g_view_swipe_dir = delta;
-    g_view_swipe_target = g_view_index + delta;
-    g_view_swipe_x0 = (int) lv_obj_get_x(g_view_img);
-    g_view_swipe_x1 = g_view_swipe_x0 - delta * SHELF_W;
+    g_view_drag_commit = commit;
+    g_view_drag_px0 = (int) lv_obj_get_x(g_view_img);
+    g_view_drag_ax0 = g_view_img_alt ? (int) lv_obj_get_x(g_view_img_alt) : 0;
+    if (commit) {
+        g_view_drag_px1 = g_view_drag_primary_base - g_view_drag_dir * SHELF_W;
+        g_view_drag_ax1 = g_view_drag_alt_base;
+    } else {
+        g_view_drag_px1 = g_view_drag_primary_base;
+        g_view_drag_ax1 = g_view_drag_alt_base + g_view_drag_dir * SHELF_W;
+    }
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_view_img);
     lv_anim_set_values(&a, 0, 1000);
-    lv_anim_set_time(&a, 180);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
-    lv_anim_set_exec_cb(&a, view_swipe_exec);
-    lv_anim_set_completed_cb(&a, view_swipe_out_done);
+    lv_anim_set_time(&a, 200);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, view_drag_anim_exec);
+    lv_anim_set_completed_cb(&a, view_drag_anim_done);
     lv_anim_start(&a);
 }
 
-static void view_gesture_cb(lv_event_t * e)
+static void view_drag_apply(int dx)
 {
-    if (g_view_closing || g_view_switching) return;
+    if (!g_view_drag_active || !g_view_img || !g_view_img_alt) return;
+    if (dx < -SHELF_W) dx = -SHELF_W;
+    if (dx > SHELF_W) dx = SHELF_W;
+    g_view_drag_dx = dx;
+    lv_obj_set_x(g_view_img, g_view_drag_primary_base + dx);
+    lv_obj_set_x(g_view_img_alt,
+                 g_view_drag_alt_base + g_view_drag_dir * SHELF_W + dx);
+}
+
+static bool view_drag_begin(int dir)
+{
+    if (g_view_switching || g_view_closing || g_view_drag_active ||
+        !g_view_img || !g_view_img_alt || g_view_count <= 1)
+        return false;
+    int target = g_view_index + dir;
+    if (target < 0) target = g_view_count - 1;
+    if (target >= g_view_count) target = 0;
+    if (target == g_view_index) return false;
+    view_free_alt_image();
+    uint16_t * px = NULL;
+    int w = 0, h = 0;
+    bool ok = shelf_image_decode_fit(g_view_paths[target], SHELF_W, SHELF_H,
+                                     &px, &w, &h);
+    if (!ok || !px) {
+        free(px);
+        return false;
+    }
+    g_view_pixels_alt = px;
+    g_view_w_alt = w;
+    g_view_h_alt = h;
+    g_view_ok_alt = true;
+    memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
+    g_view_dsc_alt.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_view_dsc_alt.header.cf = LV_COLOR_FORMAT_RGB565;
+    g_view_dsc_alt.header.w = (uint32_t) w;
+    g_view_dsc_alt.header.h = (uint32_t) h;
+    g_view_dsc_alt.header.stride = (uint32_t) w * 2;
+    g_view_dsc_alt.data_size = (uint32_t) w * (uint32_t) h * 2;
+    g_view_dsc_alt.data = (const uint8_t *) px;
+    lv_image_set_src(g_view_img_alt, &g_view_dsc_alt);
+    lv_obj_set_size(g_view_img_alt, w, h);
+    g_view_drag_target = target;
+    g_view_drag_dir = dir;
+    g_view_drag_primary_base = (SHELF_W - g_view_w) / 2;
+    if (g_view_drag_primary_base < 0) g_view_drag_primary_base = 0;
+    g_view_drag_alt_base = (SHELF_W - w) / 2;
+    if (g_view_drag_alt_base < 0) g_view_drag_alt_base = 0;
+    int py = (SHELF_H - g_view_h) / 2;
+    int ay = (SHELF_H - h) / 2;
+    if (py < 0) py = 0;
+    if (ay < 0) ay = 0;
+    lv_obj_set_pos(g_view_img, g_view_drag_primary_base, py);
+    lv_obj_set_pos(g_view_img_alt,
+                   g_view_drag_alt_base + dir * SHELF_W, ay);
+    lv_obj_remove_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+    g_view_drag_active = true;
+    g_view_drag_moved = true;
+    g_view_drag_dx = 0;
+    return true;
+}
+
+static void view_press_cb(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (g_view_closing || g_view_switching || g_view_info || g_view_menu)
+        return;
     lv_indev_t * indev = lv_event_get_indev(e);
-    if (!indev || g_view_count <= 1) return;
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_LEFT) {
-        g_view_return_valid = false;
-        view_swipe_start(1);
-    } else if (dir == LV_DIR_RIGHT) {
-        g_view_return_valid = false;
-        view_swipe_start(-1);
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (code == LV_EVENT_PRESSED) {
+        g_view_drag_start_x = p.x;
+        g_view_drag_start_y = p.y;
+        g_view_drag_active = false;
+        g_view_drag_moved = false;
+        g_view_drag_dx = 0;
+    } else if (code == LV_EVENT_PRESSING) {
+        if (g_view_drag_active) {
+            view_drag_apply(p.x - g_view_drag_start_x);
+            return;
+        }
+        int dx = p.x - g_view_drag_start_x;
+        int dy = p.y - g_view_drag_start_y;
+        if (abs(dx) > 10 && abs(dx) > abs(dy)) {
+            int dir = dx < 0 ? 1 : -1;
+            if (view_drag_begin(dir)) view_drag_apply(dx);
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!g_view_drag_active) return;
+        bool commit = code == LV_EVENT_RELEASED && abs(g_view_drag_dx) >= 100;
+        view_drag_end(commit);
     }
 }
 
 static void view_tap_cb(lv_event_t * e)
 {
     if (lv_event_get_code(e) != LV_EVENT_SHORT_CLICKED) return;
+    if (g_view_drag_moved) {
+        g_view_drag_moved = false;
+        return;
+    }
     if (g_view_info || g_view_closing) return;
     g_view_chrome = !g_view_chrome;
     if (g_view_chrome) {
@@ -580,12 +756,19 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
     lv_obj_clear_flag(g_view_root, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_view_root, lv_color_hex(0x05070C), 0);
     lv_obj_set_style_bg_opa(g_view_root, LV_OPA_COVER, 0);
-    lv_obj_add_event_cb(g_view_root, view_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_view_root, view_press_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g_view_root, view_press_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(g_view_root, view_press_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(g_view_root, view_press_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(g_view_root, view_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     g_view_img = lv_image_create(g_view_root);
     lv_obj_clear_flag(g_view_img, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+
+    g_view_img_alt = lv_image_create(g_view_root);
+    lv_obj_clear_flag(g_view_img_alt, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
 
     g_view_msg = lv_label_create(g_view_root);
     lv_label_set_text(g_view_msg, "");
@@ -655,6 +838,8 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
 
 void shelf_gallery_open_viewer(const char * const * paths, int count, int index)
 {
+    g_view_return_cb = NULL;
+    g_view_return_cb_user = NULL;
     gallery_open_viewer_common(paths, count, index, false, 0, 0, 0, 0);
 }
 
@@ -667,4 +852,10 @@ void shelf_gallery_open_viewer_zoom(const char * const * paths, int count,
 bool shelf_gallery_viewer_is_open(void)
 {
     return g_view_root != NULL;
+}
+
+void shelf_gallery_set_return_rect_cb(shelf_gallery_return_rect_cb_t cb, void * user)
+{
+    g_view_return_cb = cb;
+    g_view_return_cb_user = user;
 }

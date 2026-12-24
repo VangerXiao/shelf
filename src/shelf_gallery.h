@@ -11,4 +11,9 @@ void shelf_gallery_open_viewer_zoom(const char * const * paths, int count, int i
                                     int x, int y, int width, int height);
 bool shelf_gallery_viewer_is_open(void);
 
+typedef bool (*shelf_gallery_return_rect_cb_t)(int index, int * x, int * y,
+                                               int * width, int * height,
+                                               void * user);
+void shelf_gallery_set_return_rect_cb(shelf_gallery_return_rect_cb_t cb, void * user);
+
 #endif
