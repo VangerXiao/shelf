@@ -80,6 +80,23 @@ static uint64_t sw_elapsed(void)
     return g_sw_accum + (g_sw_running ? mono_ms() - g_sw_started : 0);
 }
 
+static void sw_rebuild_laps_ui(void)
+{
+    if (!g_sw_laps) return;
+    lv_obj_clean(g_sw_laps);
+    for (int i = g_sw_lap_count - 1, row = 0; i >= 0 && row < 12; i--, row++) {
+        lv_obj_t * lbl = lv_label_create(g_sw_laps);
+        char t[32], line[64];
+        format_elapsed(g_sw_laps_ms[i], t, sizeof(t));
+        snprintf(line, sizeof(line), "计次 %d    %s", i + 1, t);
+        lv_label_set_text(lbl, line);
+        set_font(lbl, g_font_14);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(lbl, 0, row * 32);
+        lv_obj_set_size(lbl, 400, 28);
+    }
+}
+
 static void sw_refresh_ui(void)
 {
     if (!g_sw_time) return;
@@ -87,19 +104,6 @@ static void sw_refresh_ui(void)
     format_elapsed(sw_elapsed(), buf, sizeof(buf));
     lv_label_set_text(g_sw_time, buf);
     if (g_sw_btn_label) lv_label_set_text(g_sw_btn_label, g_sw_running ? "暂停" : "开始");
-    if (g_sw_laps) {
-        const shelf_app_t * app = NULL;
-        (void) app;
-        for (int i = 0; i < g_sw_lap_count && i < 12; i++) {
-            lv_obj_t * lbl = lv_obj_get_child(g_sw_laps, i);
-            if (!lbl) continue;
-            char t[32];
-            format_elapsed(g_sw_laps_ms[i], t, sizeof(t));
-            char line[64];
-            snprintf(line, sizeof(line), "计次 %d    %s", g_sw_lap_count - i, t);
-            lv_label_set_text(lbl, line);
-        }
-    }
 }
 
 static void sw_toggle_cb(lv_event_t * e)
@@ -123,23 +127,7 @@ static void sw_lap_cb(lv_event_t * e)
     uint64_t lap = total - g_sw_lap_start;
     g_sw_lap_start = total;
     if (g_sw_lap_count < 20) g_sw_laps_ms[g_sw_lap_count++] = lap;
-    /* Rebuild lap label list newest first in simple form. */
-    if (g_sw_laps) {
-        lv_obj_clean(g_sw_laps);
-        lv_obj_t * dummy = NULL;
-        (void) dummy;
-        for (int i = g_sw_lap_count - 1, row = 0; i >= 0 && row < 12; i--, row++) {
-            lv_obj_t * lbl = lv_label_create(g_sw_laps);
-            char t[32], line[64];
-            format_elapsed(g_sw_laps_ms[i], t, sizeof(t));
-            snprintf(line, sizeof(line), "计次 %d    %s", i + 1, t);
-            lv_label_set_text(lbl, line);
-            set_font(lbl, g_font_14);
-            lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
-            lv_obj_set_pos(lbl, 0, row * 32);
-            lv_obj_set_size(lbl, 400, 28);
-        }
-    }
+    sw_rebuild_laps_ui();
     sw_refresh_ui();
 }
 
@@ -443,7 +431,7 @@ static void build_stopwatch_tab(void)
     lv_obj_add_flag(g_sw_laps, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(g_sw_laps, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_sw_laps, LV_SCROLLBAR_MODE_OFF);
-    if (g_sw_lap_count > 0) sw_lap_cb(NULL);
+    if (g_sw_lap_count > 0) sw_rebuild_laps_ui();
 }
 
 static void show_tab(int tab)

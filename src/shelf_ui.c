@@ -545,8 +545,9 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
 {
     (void) user;
     if (!ev) return;
-    /* While the screen is off any key only wakes it and is consumed. */
-    if (!shelf_power_screen_is_on()) {
+    /* While the screen is off any physical key only wakes it and is consumed,
+     * but headset AVRCP media buttons must still control playback in sleep. */
+    if (!ev->avrcp && !shelf_power_screen_is_on()) {
         ui_screen_set(true);
         return;
     }
@@ -886,6 +887,18 @@ static void animate_cell_pos(lv_obj_t * obj, int to_x, int to_y)
     lv_anim_start(&a);
 }
 
+static const char * const g_dock_ids[] = { "music", "settings", "files", "clock" };
+
+static void sync_dock_indices(void)
+{
+    int slot = 0;
+    for (size_t i = 0; i < sizeof(g_dock_ids) / sizeof(g_dock_ids[0]) && slot < g_dock_count; i++) {
+        int idx = shelf_app_find(g_dock_ids[i]);
+        if (idx < 0) continue;
+        g_dock_cells[slot++].app = idx;
+    }
+}
+
 static void reorder_page(int page, int old_slot, int new_slot)
 {
     int count = g_page_count_cells[page];
@@ -921,6 +934,7 @@ static void reorder_page(int page, int old_slot, int new_slot)
         int row = i / SHELF_GRID_COLS;
         animate_cell_pos(newcells[i]->obj, GRID_X + col * CELL_W, GRID_Y + row * ROW_PITCH);
     }
+    sync_dock_indices();
     shelf_log("reordered page %d: slot %d -> %d", page, old_slot, new_slot);
 }
 
@@ -1013,10 +1027,9 @@ static void build_dock(void)
     lv_obj_set_style_border_opa(g_dock, 20, 0);
     lv_obj_clear_flag(g_dock, LV_OBJ_FLAG_CLICKABLE);
 
-    static const char * dock_ids[] = { "music", "settings", "files", "clock" };
     g_dock_count = 0;
-    for (size_t i = 0; i < sizeof(dock_ids) / sizeof(dock_ids[0]); i++) {
-        int idx = shelf_app_find(dock_ids[i]);
+    for (size_t i = 0; i < sizeof(g_dock_ids) / sizeof(g_dock_ids[0]); i++) {
+        int idx = shelf_app_find(g_dock_ids[i]);
         if (idx < 0) continue;
         int slot = g_dock_count++;
         build_cell(g_dock, &g_dock_cells[slot], idx, -1, slot,

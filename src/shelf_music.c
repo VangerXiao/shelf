@@ -103,6 +103,7 @@ typedef struct {
     FILE * aiff_fp;
     shelf_aiff_info_t aiff;
     uint8_t * aiff_buf;
+    uint64_t aiff_pos;
     alac_decoder_t * alac;
 #ifdef SHELF_TARGET_AUDIO_DECODERS
     aac_decoder_t * aac;
@@ -463,11 +464,17 @@ static uint32_t aiff_read_pcm(decoder_t * dec, uint32_t frames)
 {
     const shelf_aiff_info_t * ai = &dec->aiff;
     if (!dec->aiff_fp || !dec->aiff_buf) return 0;
+    if (ai->frames > 0) {
+        if (dec->aiff_pos >= ai->frames) return 0;
+        uint64_t remain = ai->frames - dec->aiff_pos;
+        if (frames > remain) frames = (uint32_t) remain;
+    }
     size_t bytes = (size_t) (ai->bits / 8);
     size_t frame_bytes = bytes * (size_t) ai->channels;
-    if (frame_bytes == 0) return 0;
+    if (frame_bytes == 0 || frames == 0) return 0;
     size_t got = fread(dec->aiff_buf, 1, (size_t) frames * frame_bytes, dec->aiff_fp);
     uint32_t nframes = (uint32_t) (got / frame_bytes);
+    dec->aiff_pos += nframes;
     size_t samples = (size_t) nframes * (size_t) ai->channels;
     const uint8_t * p = dec->aiff_buf;
     for (size_t i = 0; i < samples; i++) {
@@ -548,6 +555,13 @@ static bool decoder_open(decoder_t * dec, const char * path)
         dec->channels = (uint32_t) dec->aiff.channels;
         dec->rate = dec->aiff.sample_rate;
         dec->total_frames = dec->aiff.frames;
+        dec->aiff_pos = 0;
+        if (fseeko(dec->aiff_fp, (off_t) dec->aiff.data_offset, SEEK_SET) != 0) {
+            shelf_log("decode: cannot seek AIFF data %s", path);
+            fclose(dec->aiff_fp);
+            dec->aiff_fp = NULL;
+            return false;
+        }
         size_t frame_bytes = (size_t) dec->aiff.channels *
                              (size_t) (dec->aiff.bits / 8);
         dec->aiff_buf = (uint8_t *) malloc((size_t) PERIOD_SIZE * frame_bytes);
@@ -719,7 +733,9 @@ static bool decoder_seek(decoder_t * dec, uint64_t frame)
         size_t frame_bytes = (size_t) dec->aiff.channels *
                              (size_t) (dec->aiff.bits / 8);
         uint64_t off = dec->aiff.data_offset + frame * frame_bytes;
-        return fseeko(dec->aiff_fp, (off_t) off, SEEK_SET) == 0;
+        if (fseeko(dec->aiff_fp, (off_t) off, SEEK_SET) != 0) return false;
+        dec->aiff_pos = frame;
+        return true;
     }
     if (dec->type == 9)
         return alac_seek_to_pcm_frame(dec->alac, frame);
@@ -1156,8 +1172,11 @@ static int play_from(daemon_t * d, int index, int generation)
     }
     if (result == TRACK_FAILED) {
         pthread_mutex_lock(&d->lock);
-        if (d->generation == generation && d->error[0] == '\0')
-            snprintf(d->error, sizeof(d->error), "playback failed");
+        if (d->generation == generation) {
+            if (d->error[0] == '\0')
+                snprintf(d->error, sizeof(d->error), "playback failed");
+            d->state = SHELF_AUDIO_STOPPED;
+        }
         pthread_mutex_unlock(&d->lock);
     }
 
@@ -1354,6 +1373,9 @@ static void handle_command(daemon_t * d, char * line)
                         if (dot && dot != tr->tags.title) *dot = '\0';
                     }
                     d->total++;
+                    free(d->shuffle_order);
+                    d->shuffle_order = NULL;
+                    d->shuffle_pos = 0;
                     save_list = true;
                 } else {
                     index = -1;

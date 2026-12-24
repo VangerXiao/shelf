@@ -333,14 +333,8 @@ static void on_key_up(shelf_key_t key, uint32_t now,
     shelf_key_action_t tap = g_cfg.tap[key];
     if (tap == SHELF_ACT_NONE) return;
     if (g_cfg.double_tap[key] != SHELF_ACT_NONE) {
-        /* Volume keys should respond with minimum latency even if a double
-         * binding exists; others defer briefly to disambiguate. */
-        if (key == SHELF_KEY_VOL_UP || key == SHELF_KEY_VOL_DOWN) {
-            emit_action(&g_cfg, tap, key, false, 0, cb, user);
-        } else {
-            s->tap_pending = true;
-            s->tap_time = now;
-        }
+        s->tap_pending = true;
+        s->tap_time = now;
     } else {
         emit_action(&g_cfg, tap, key, false, 0, cb, user);
     }

@@ -123,8 +123,10 @@ static void * audio_thread(void * arg)
     if (!tmp || !out) {
         free(tmp);
         free(out);
+        if (fd >= 0) close(fd);
         drmp3_uninit(&mp3);
         shelf_mpegps_close(src.ps);
+        g_audio_done = 1;
         return NULL;
     }
 
@@ -427,13 +429,13 @@ static void toggle_pause(screen_t * scr)
             memcpy(g_pause_clean, scr->pixels, bytes);
             draw_pause_overlay(scr);
             memcpy(scr->pixels, g_pause_clean, bytes);
+            g_pause_has_clean = true;
         }
-        g_pause_has_clean = true;
     } else if (g_pause_has_clean && g_pause_clean) {
         memcpy(scr->pixels, g_pause_clean, (size_t) scr->w * scr->h * sizeof(uint16_t));
         screen_present(scr);
+        g_pause_has_clean = false;
     }
-    g_pause_has_clean = false;
 }
 
 static void volume_step(int delta)
@@ -512,10 +514,6 @@ int main(int argc, char ** argv)
         return 1;
     }
 
-    pthread_t audio;
-    if (pthread_create(&audio, NULL, audio_thread, (void *) path) == 0)
-        pthread_detach(audio);
-
     input_t in;
     input_open(&in);
 
@@ -529,6 +527,9 @@ int main(int argc, char ** argv)
         screen_close(&scr);
         return 1;
     }
+
+    pthread_t audio;
+    bool audio_started = pthread_create(&audio, NULL, audio_thread, (void *) path) == 0;
 
     const mpeg2_info_t * info = mpeg2_info(dec);
     const mpeg2_sequence_t * seq = NULL;
@@ -654,10 +655,16 @@ int main(int argc, char ** argv)
         }
     }
     shelf_log("video: played %u frames", displayed);
+    bool aborted = g_stop != 0;
     g_stop = 1;
+    if (aborted) shelf_audioc_stream_abort();
+    if (audio_started) pthread_join(audio, NULL);
     mpeg2_close(dec);
     shelf_mpegps_close(ps);
     input_close(&in);
     screen_close(&scr);
+    free(g_pause_clean);
+    g_pause_clean = NULL;
+    g_pause_has_clean = false;
     return displayed > 0 ? 0 : 1;
 }
