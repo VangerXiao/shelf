@@ -34,6 +34,7 @@ static uint64_t g_connect_started;
 static bool g_pending_save;
 static int g_pending_net_id = -1;
 static char g_dhcp_ssid[33];
+static char g_target_ssid[33];
 #define WIFI_CONNECT_TIMEOUT_MS 20000
 static bool g_inited;
 #ifndef HOST_PREVIEW
@@ -519,6 +520,7 @@ static void * wifi_enable_thread(void * arg)
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = ok;
+    g_target_ssid[0] = '\0';
     g_dhcp_ssid[0] = '\0';
     if (ok && scan_started) {
         g_st.scanning = true;
@@ -558,6 +560,7 @@ static void * wifi_disable_thread(void * arg)
     g_connect_started = 0;
     g_pending_save = false;
     g_pending_net_id = -1;
+    g_target_ssid[0] = '\0';
     g_dhcp_ssid[0] = '\0';
     g_st.scanning = false;
     g_st.ssid[0] = '\0';
@@ -660,6 +663,7 @@ static void wifi_refresh_locked(void)
         g_connect_started = 0;
         g_pending_save = false;
         g_pending_net_id = -1;
+        g_target_ssid[0] = '\0';
         g_st.ssid[0] = '\0';
         g_st.ip[0] = '\0';
         g_st.signal = 0;
@@ -672,8 +676,6 @@ static void wifi_refresh_locked(void)
     bool assoc = strstr(rep, "wpa_state=COMPLETED") != NULL;
     g_st.associated = assoc;
     if (assoc) {
-        g_st.connecting = false;
-        g_connect_started = 0;
         const char * p = find_kv_line(rep, "ssid=");
         if (p) {
             const char * e = strchr(p, '\n');
@@ -683,6 +685,13 @@ static void wifi_refresh_locked(void)
             memcpy(enc, p, n);
             enc[n] = '\0';
             decode_wpa_ssid(enc, g_st.ssid, sizeof(g_st.ssid));
+        }
+        bool target_ok = !g_target_ssid[0] ||
+                         strcmp(g_target_ssid, g_st.ssid) == 0;
+        if (target_ok) {
+            g_st.connecting = false;
+            g_connect_started = 0;
+            g_target_ssid[0] = '\0';
         }
         g_st.ip[0] = '\0';
         p = find_kv_line(rep, "ip_address=");
@@ -711,25 +720,27 @@ static void wifi_refresh_locked(void)
                 g_st.signal = lvl;
             }
         }
-        if (g_pending_save) {
-            g_pending_save = false;
-            g_pending_net_id = -1;
-            wpa_ok("ENABLE_NETWORK all");
-            wpa_ok("SAVE_CONFIG");
+        if (target_ok) {
+            if (g_pending_save) {
+                g_pending_save = false;
+                g_pending_net_id = -1;
+                wpa_ok("ENABLE_NETWORK all");
+                wpa_ok("SAVE_CONFIG");
+            }
+            /* Start/refresh DHCP on new association or SSID switch, and retry if
+             * no IP has been obtained and udhcpc exited. */
+            uint64_t now = monotonic_ms();
+            if (!prev_assoc || strcmp(g_dhcp_ssid, g_st.ssid) != 0) {
+                snprintf(g_dhcp_ssid, sizeof(g_dhcp_ssid), "%s", g_st.ssid);
+                wifi_dhcp_restart();
+            } else if (!g_st.ip[0] && shelf_proc_count("udhcpc") == 0 &&
+                       now - g_last_dhcp_kick >= 5000) {
+                wifi_dhcp_restart();
+            }
+            if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||
+                                    strcmp(g_st.message, "WiFi 已开启") == 0))
+                g_st.message[0] = '\0';
         }
-        /* Start/refresh DHCP on new association or SSID switch, and retry if
-         * no IP has been obtained and udhcpc exited. */
-        uint64_t now = monotonic_ms();
-        if (!prev_assoc || strcmp(g_dhcp_ssid, g_st.ssid) != 0) {
-            snprintf(g_dhcp_ssid, sizeof(g_dhcp_ssid), "%s", g_st.ssid);
-            wifi_dhcp_restart();
-        } else if (!g_st.ip[0] && shelf_proc_count("udhcpc") == 0 &&
-                   now - g_last_dhcp_kick >= 5000) {
-            wifi_dhcp_restart();
-        }
-        if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||
-                                strcmp(g_st.message, "WiFi 已开启") == 0))
-            g_st.message[0] = '\0';
     } else {
         if (prev_assoc || g_dhcp_ssid[0]) {
             g_dhcp_ssid[0] = '\0';
@@ -759,13 +770,14 @@ static void wifi_poll_refresh(void)
         return;
     }
     wifi_refresh_locked();
-    if (g_st.connecting && !g_st.associated && g_connect_started &&
+    if (g_st.connecting && g_connect_started &&
         now - g_connect_started >= WIFI_CONNECT_TIMEOUT_MS) {
         int bad_id = g_pending_net_id;
         g_st.connecting = false;
         g_connect_started = 0;
         g_pending_save = false;
         g_pending_net_id = -1;
+        g_target_ssid[0] = '\0';
         if (bad_id >= 0) {
             char cmd[64];
             snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", bad_id);
@@ -938,6 +950,9 @@ static void wifi_connect_abort(const char * message)
     pthread_mutex_lock(&g_lock);
     g_st.connecting = false;
     g_connect_started = 0;
+    g_pending_save = false;
+    g_pending_net_id = -1;
+    g_target_ssid[0] = '\0';
     snprintf(g_st.message, sizeof(g_st.message), "%s", message);
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
@@ -970,6 +985,7 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
     }
     g_st.connecting = true;
     g_connect_started = monotonic_ms();
+    snprintf(g_target_ssid, sizeof(g_target_ssid), "%s", ssid);
     snprintf(g_st.message, sizeof(g_st.message), "正在连接 %s…", ssid);
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
@@ -1066,6 +1082,13 @@ static bool wifi_connect_saved_sync(int id)
     }
     g_st.connecting = true;
     g_connect_started = monotonic_ms();
+    g_target_ssid[0] = '\0';
+    for (int i = 0; i < g_st.saved_count; i++) {
+        if (g_st.saved[i].id == id) {
+            snprintf(g_target_ssid, sizeof(g_target_ssid), "%s", g_st.saved[i].ssid);
+            break;
+        }
+    }
     g_pending_save = true;
     g_pending_net_id = -1;
     snprintf(g_st.message, sizeof(g_st.message), "正在连接已保存网络…");
@@ -1097,6 +1120,7 @@ static void wifi_disconnect_sync(void)
     g_connect_started = 0;
     g_pending_save = false;
     g_pending_net_id = -1;
+    g_target_ssid[0] = '\0';
     g_dhcp_ssid[0] = '\0';
     g_st.associated = false;
     g_st.ssid[0] = '\0';
@@ -1124,6 +1148,9 @@ static bool wifi_forget_current_sync(void)
     g_st.associated = false;
     g_st.connecting = false;
     g_connect_started = 0;
+    g_pending_save = false;
+    g_pending_net_id = -1;
+    g_target_ssid[0] = '\0';
     g_dhcp_ssid[0] = '\0';
     g_st.ssid[0] = '\0';
     g_st.ip[0] = '\0';

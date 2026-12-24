@@ -1402,6 +1402,7 @@ static bool register_bt_agent(void)
     dbus_error_free(&err);
     if (!reg_ok) return false;
 
+    bool default_ok = false;
     DBusMessage * def = dbus_message_new_method_call("org.bluez", "/org/bluez",
                                                       "org.bluez.AgentManager1",
                                                       "RequestDefaultAgent");
@@ -1410,12 +1411,19 @@ static bool register_bt_agent(void)
         dbus_error_init(&err);
         reply = dbus_connection_send_with_reply_and_block(g_conn, def, 1000, &err);
         dbus_message_unref(def);
-        if (reply) dbus_message_unref(reply);
+        if (reply) {
+            default_ok = true;
+            dbus_message_unref(reply);
+        } else {
+            shelf_log("bt agent: RequestDefaultAgent failed: %s",
+                      err.message ? err.message : "unknown");
+        }
         dbus_error_free(&err);
     }
-    __atomic_store_n(&g_agent_registered, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_agent_registered, default_ok ? 1 : 0, __ATOMIC_RELAXED);
     g_agent_dirty = false;
-    shelf_log("bt agent: built-in Agent1 registered at %s", BT_AGENT_PATH);
+    shelf_log("bt agent: built-in Agent1 registered at %s default=%d",
+              BT_AGENT_PATH, default_ok ? 1 : 0);
     return true;
 }
 

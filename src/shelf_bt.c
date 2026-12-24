@@ -66,10 +66,10 @@ static bool run_cmd(char *const argv[], char * out, size_t cap, int timeout_ms)
     return shelf_net_run(argv, out, cap, timeout_ms);
 }
 
-static void ensure_single_dbus(void)
+static bool ensure_single_dbus(void)
 {
     int count = shelf_proc_count("dbus-daemon");
-    if (count == 1 && shelf_bt_dbus_bus_reachable()) return;
+    if (count == 1 && shelf_bt_dbus_bus_reachable()) return false;
     if (count > 1 || (count == 1 && !shelf_bt_dbus_bus_reachable())) {
         shelf_log("bt: restarting dbus-daemon (count=%d)", count);
         shelf_proc_kill_all("dbus-daemon");
@@ -88,6 +88,7 @@ static void ensure_single_dbus(void)
         if (shelf_bt_dbus_bus_reachable()) break;
         usleep(100000);
     }
+    return true;
 }
 
 static void ensure_aux_daemons(void)
@@ -168,7 +169,7 @@ static bool bt_chip_up(void)
     bt_ensure_dirs();
     bt_store_pin_conf();
     shelf_net_prepare_wireless();
-    ensure_single_dbus();
+    bool dbus_restarted = ensure_single_dbus();
 
     if (access("/usr/sbin/rfkill", X_OK) == 0) {
         char * rf[] = { (char *) "/usr/sbin/rfkill", (char *) "unblock",
@@ -205,7 +206,14 @@ static bool bt_chip_up(void)
 
     /* Ensure single D-Bus and running bluetoothd AFTER vendor bring-up scripts
      * (bt_resume/bt_enable_aic.sh may start or restart bluetoothd). */
-    ensure_single_dbus();
+    dbus_restarted = ensure_single_dbus() || dbus_restarted;
+    if (dbus_restarted) {
+        /* Existing daemons are bound to the old bus; restart them with the new
+         * bus instead of leaving a stale bluetoothd/bluealsad behind. */
+        shelf_proc_kill_all("bluetoothd");
+        shelf_proc_kill_all("bluealsad");
+        usleep(200000);
+    }
     if (shelf_proc_count("bluetoothd") == 0) {
         char * argv[] = { (char *) "/usr/libexec/bluetooth/bluetoothd",
                           (char *) "-E", (char *) "-C", NULL };
@@ -876,6 +884,7 @@ static void * bt_scan_thread(void * arg)
         pthread_mutex_unlock(&g_lock);
         return NULL;
     }
+    shelf_net_radio_lock();
     shelf_bt_dev_t old[SHELF_BT_MAX_DEV];
     int old_count;
     pthread_mutex_lock(&g_lock);
@@ -921,6 +930,7 @@ static void * bt_scan_thread(void * arg)
     snprintf(g_st.message, sizeof(g_st.message), "扫到 %d 台设备", found);
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    shelf_net_radio_unlock();
     shelf_log("bt: scan done (%s), %d devices", dbus_ok ? "dbus" : "cli", found);
     return NULL;
 }
@@ -974,6 +984,7 @@ static void refresh_connected_from_cmd(void)
 static void * bt_action_thread(void * arg)
 {
     char * mac = (char *) arg;
+    shelf_net_radio_lock();
     bool connected = false, paired = false, tx_pref = false;
     pthread_mutex_lock(&g_lock);
     int idx = dev_index_by_mac(mac);
@@ -1064,6 +1075,7 @@ static void * bt_action_thread(void * arg)
     g_st.busy = false;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    shelf_net_radio_unlock();
     free(mac);
     return NULL;
 }
