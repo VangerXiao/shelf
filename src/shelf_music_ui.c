@@ -17,6 +17,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -342,6 +343,13 @@ static void open_wps_cb(lv_event_t * e);
 static void queue_open_cb(lv_event_t * e);
 static void list_home_cb(lv_event_t * e);
 static void home_library_cb(lv_event_t * e);
+static void album_page_build(lv_obj_t * parent);
+static void album_detail_open(const char * album, const char * artist, int return_to);
+static void album_detail_back(void);
+static void open_artist_albums_from_home(const char * artist);
+static void return_home_from_artist_albums(void);
+static void browse_menu_visible(bool show);
+enum { ALBUM_RETURN_HOME = 0, ALBUM_RETURN_ARTIST = 1 };
 static void queue_refresh_cb(lv_event_t * e);
 static void queue_row_play_cb(lv_event_t * e);
 static void queue_row_remove_cb(lv_event_t * e);
@@ -1288,7 +1296,6 @@ static void home_modules_load(void)
 /* Keep stable paths on disk. Library indices can change after a rescan. */
 static char recent[HOME_ITEMS][SHELF_AUDIO_PATH_LEN];
 static int artist_tracks[HOME_ITEMS], album_tracks[HOME_ITEMS];
-static bool showing_recent;
 
 static bool save_recent(void)
 {
@@ -1373,7 +1380,6 @@ static void home_like_cb(lv_event_t * e)
     singer_name(g_home_current, artist);
     bool liked = artist_favorite(artist, true);
     shelf_icon_set(g_home_like, liked ? "thumb_up_fill" : "thumb_up");
-    home_build_library_rows();
 }
 
 /* Load at most one thumbnail per timer tick. The first letter remains visible
@@ -1382,6 +1388,7 @@ typedef struct {
     lv_obj_t * box;
     int track;
     int side;
+    int display_side;
 } art_request_t;
 
 static art_request_t art_requests[HOME_ITEMS * 2];
@@ -1406,6 +1413,7 @@ static void art_tick(lv_timer_t * timer)
     const char * path = g_tracks[req.track].path;
     char file[820];
     int side = req.side, w = side, h = side;
+    int display = req.display_side > 0 ? req.display_side : side;
     uint16_t * pixels = NULL;
     if (!find_disk_cover(path, file, sizeof(file)) ||
         !shelf_image_decode_fit(file, side, side, &pixels, &w, &h)) {
@@ -1427,7 +1435,7 @@ static void art_tick(lv_timer_t * timer)
     lv_obj_t * image = lv_image_create(req.box);
     lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
     lv_image_set_src(image, dsc);
-    lv_obj_set_size(image, side, side);
+    lv_obj_set_size(image, display, display);
     lv_image_set_inner_align(image, LV_IMAGE_ALIGN_COVER);
     lv_obj_add_event_cb(image, art_free_cb, LV_EVENT_DELETE, dsc);
 }
@@ -1439,55 +1447,335 @@ static void cancel_art(void)
     art_count = art_next = 0;
 }
 
+static bool home_boot_id(char * out, size_t size)
+{
+    if (!out || size < 2) return false;
+    out[0] = '\0';
+    FILE * f = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (!f) return false;
+    if (fgets(out, (int) size, f))
+        out[strcspn(out, "\r\n")] = '\0';
+    fclose(f);
+    return out[0] != '\0';
+}
+
+static bool home_unknown_name(const char * name)
+{
+    if (!name || !name[0]) return true;
+    if (strncmp(name, "未知", strlen("未知")) == 0) return true;
+    if (!strcasecmp(name, "unknown") ||
+        !strcasecmp(name, "unknown artist") ||
+        !strcasecmp(name, "unknown singer") ||
+        !strcasecmp(name, "unknown album"))
+        return true;
+    return false;
+}
+
+static void home_clean_field(const char * in, char * out, size_t size)
+{
+    if (!out || !size) return;
+    if (!in) { out[0] = '\0'; return; }
+    size_t j = 0;
+    for (size_t i = 0; in[i] && j + 1 < size; i++) {
+        char c = in[i];
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+        out[j++] = c;
+    }
+    out[j] = '\0';
+}
+
+typedef struct {
+    char path[SHELF_AUDIO_PATH_LEN];
+    unsigned int count;
+} home_play_count_t;
+
+typedef struct {
+    char name[192];
+    char artist[192];
+    unsigned long count;
+    int rep;
+} home_top_event_t;
+
+static int home_path_index_cmp(const void * a, const void * b)
+{
+    int ia = *(const int *) a;
+    int ib = *(const int *) b;
+    return strcmp(g_tracks[ia].path, g_tracks[ib].path);
+}
+
+static int home_event_artist_cmp(const void * a, const void * b)
+{
+    const home_top_event_t * ea = (const home_top_event_t *) a;
+    const home_top_event_t * eb = (const home_top_event_t *) b;
+    return strcasecmp(ea->name, eb->name);
+}
+
+static int home_event_album_cmp(const void * a, const void * b)
+{
+    const home_top_event_t * ea = (const home_top_event_t *) a;
+    const home_top_event_t * eb = (const home_top_event_t *) b;
+    int c = strcasecmp(ea->name, eb->name);
+    return c ? c : strcasecmp(ea->artist, eb->artist);
+}
+
+static int home_event_count_cmp(const void * a, const void * b)
+{
+    const home_top_event_t * ea = (const home_top_event_t *) a;
+    const home_top_event_t * eb = (const home_top_event_t *) b;
+    if (ea->count != eb->count) return ea->count < eb->count ? 1 : -1;
+    int c = strcasecmp(ea->name, eb->name);
+    return c ? c : strcasecmp(ea->artist, eb->artist);
+}
+
+static bool home_event_push(home_top_event_t ** list, int * used, int * cap,
+                            const char * name, const char * artist,
+                            unsigned long count, int rep)
+{
+    if (*used == *cap) {
+        int ncap = *cap ? *cap * 2 : 64;
+        home_top_event_t * grown = (home_top_event_t *) realloc(
+            *list, (size_t) ncap * sizeof(*grown));
+        if (!grown) return false;
+        *list = grown;
+        *cap = ncap;
+    }
+    home_top_event_t * e = &(*list)[(*used)++];
+    snprintf(e->name, sizeof(e->name), "%s", name ? name : "");
+    snprintf(e->artist, sizeof(e->artist), "%s", artist ? artist : "");
+    e->count = count;
+    e->rep = rep;
+    return true;
+}
+
+static void home_top_write_snapshot(void)
+{
+    FILE * f = fopen("/tmp/shelf-home-top.tmp", "w");
+    if (!f) return;
+    char boot[64] = "";
+    home_boot_id(boot, sizeof(boot));
+    fprintf(f, "v1\nboot=%s\n", boot);
+    for (int i = 0; i < g_home_artist_count; i++) {
+        char name[192];
+        home_clean_field(g_home_artist_names[i], name, sizeof(name));
+        fprintf(f, "A\t%s\n", name);
+    }
+    for (int i = 0; i < g_home_album_count; i++) {
+        char album[192], artist[192];
+        home_clean_field(g_home_album_names[i], album, sizeof(album));
+        home_clean_field(g_home_album_artists[i], artist, sizeof(artist));
+        fprintf(f, "B\t%s\t%s\n", album, artist);
+    }
+    fclose(f);
+    rename("/tmp/shelf-home-top.tmp", "/tmp/shelf-home-top");
+}
+
+static int home_find_artist_track(const char * name)
+{
+    for (int i = 0; i < g_track_count; i++)
+        if (track_matches_artist(&g_tracks[i], VIEW_SINGERS, name)) return i;
+    return -1;
+}
+
+static int home_find_album_track(const char * album, const char * artist)
+{
+    for (int i = 0; i < g_track_count; i++) {
+        if (strcasecmp(track_album_name(&g_tracks[i]), album)) continue;
+        if (strcasecmp(track_album_artist(&g_tracks[i]), artist)) continue;
+        return i;
+    }
+    return -1;
+}
+
+static bool home_top_load_snapshot(void)
+{
+    FILE * f = fopen("/tmp/shelf-home-top", "r");
+    if (!f) return false;
+    char line[512];
+    if (!fgets(line, sizeof(line), f) || strncmp(line, "v1", 2) != 0) {
+        fclose(f);
+        return false;
+    }
+    if (!fgets(line, sizeof(line), f) || strncmp(line, "boot=", 5) != 0) {
+        fclose(f);
+        return false;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    char boot[64];
+    bool have_boot = home_boot_id(boot, sizeof(boot));
+    if (have_boot && strcmp(boot, line + 5) != 0) {
+        fclose(f);
+        return false;
+    }
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == 'A' && line[1] == '\t' && g_home_artist_count < HOME_ITEMS) {
+            const char * name = line + 2;
+            if (home_unknown_name(name)) continue;
+            int idx = home_find_artist_track(name);
+            if (idx < 0) continue;
+            snprintf(g_home_artist_names[g_home_artist_count], SHELF_ARTIST_NAME_MAX,
+                     "%s", name);
+            artist_tracks[g_home_artist_count++] = idx;
+        } else if (line[0] == 'B' && line[1] == '\t' && g_home_album_count < HOME_ITEMS) {
+            char album[192], artist[192];
+            const char * p = line + 2;
+            const char * tab = strchr(p, '\t');
+            if (!tab) continue;
+            size_t alen = (size_t) (tab - p);
+            if (alen >= sizeof(album)) alen = sizeof(album) - 1;
+            memcpy(album, p, alen);
+            album[alen] = '\0';
+            snprintf(artist, sizeof(artist), "%s", tab + 1);
+            if (home_unknown_name(album)) continue;
+            int idx = home_find_album_track(album, artist);
+            if (idx < 0) continue;
+            snprintf(g_home_album_names[g_home_album_count],
+                     sizeof(g_home_album_names[g_home_album_count]), "%s", album);
+            snprintf(g_home_album_artists[g_home_album_count],
+                     sizeof(g_home_album_artists[g_home_album_count]), "%s", artist);
+            album_tracks[g_home_album_count++] = idx;
+        }
+    }
+    fclose(f);
+    return true;
+}
+
+static bool home_top_generate(void)
+{
+    if (g_track_count <= 0 || !g_tracks) return false;
+    home_play_count_t * counts = NULL;
+    int count_used = 0, count_cap = 0;
+    char path[SHELF_AUDIO_PATH_LEN];
+    shelf_path(path, sizeof(path), "/data/play_counts");
+    FILE * f = fopen(path, "r");
+    if (f) {
+        char line[SHELF_AUDIO_PATH_LEN + 64];
+        while (fgets(line, sizeof(line), f)) {
+            char * tab = strchr(line, '\t');
+            if (!tab) continue;
+            *tab = '\0';
+            unsigned long count = strtoul(line, NULL, 10);
+            if (count == 0) continue;
+            char * p = tab + 1;
+            p[strcspn(p, "\r\n")] = '\0';
+            if (!*p) continue;
+            if (count_used == count_cap) {
+                int ncap = count_cap ? count_cap * 2 : 64;
+                home_play_count_t * grown = (home_play_count_t *) realloc(
+                    counts, (size_t) ncap * sizeof(*grown));
+                if (!grown) break;
+                counts = grown;
+                count_cap = ncap;
+            }
+            snprintf(counts[count_used].path, sizeof(counts[count_used].path), "%s", p);
+            counts[count_used].count = count > UINT_MAX ? UINT_MAX : (unsigned int) count;
+            count_used++;
+        }
+        fclose(f);
+    }
+    int * by_path = (int *) malloc((size_t) g_track_count * sizeof(int));
+    if (!by_path) {
+        free(counts);
+        return false;
+    }
+    for (int i = 0; i < g_track_count; i++) by_path[i] = i;
+    if (g_track_count > 1)
+        qsort(by_path, (size_t) g_track_count, sizeof(int), home_path_index_cmp);
+
+    home_top_event_t * artists = NULL;
+    int artist_used = 0, artist_cap = 0;
+    home_top_event_t * albums = NULL;
+    int album_used = 0, album_cap = 0;
+    bool ok = true;
+    for (int ci = 0; ci < count_used && ok; ci++) {
+        const char * want = counts[ci].path;
+        int lo = 0, hi = g_track_count - 1, found = -1;
+        while (lo <= hi) {
+            int mid = lo + (hi - lo) / 2;
+            int cmp = strcmp(g_tracks[by_path[mid]].path, want);
+            if (!cmp) { found = by_path[mid]; break; }
+            if (cmp < 0) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        if (found < 0) continue;
+        char names[SHELF_ARTIST_PARTS_MAX][SHELF_ARTIST_NAME_MAX];
+        int nnames = track_view_names(&g_tracks[found], VIEW_SINGERS, names);
+        for (int k = 0; k < nnames && ok; k++) {
+            if (home_unknown_name(names[k])) continue;
+            ok = home_event_push(&artists, &artist_used, &artist_cap,
+                                 names[k], "", counts[ci].count, found);
+        }
+        const char * album = track_album_name(&g_tracks[found]);
+        const char * album_artist = track_album_artist(&g_tracks[found]);
+        if (ok && !home_unknown_name(album))
+            ok = home_event_push(&albums, &album_used, &album_cap,
+                                 album, album_artist, counts[ci].count, found);
+    }
+    free(counts);
+    free(by_path);
+    if (!ok) {
+        free(artists);
+        free(albums);
+        return false;
+    }
+    if (artist_used > 1) {
+        qsort(artists, (size_t) artist_used, sizeof(*artists), home_event_artist_cmp);
+        int merged = 0;
+        for (int i = 0; i < artist_used; i++) {
+            if (merged > 0 && strcasecmp(artists[merged - 1].name, artists[i].name) == 0) {
+                artists[merged - 1].count += artists[i].count;
+            } else {
+                if (merged != i) artists[merged] = artists[i];
+                merged++;
+            }
+        }
+        artist_used = merged;
+        qsort(artists, (size_t) artist_used, sizeof(*artists), home_event_count_cmp);
+    }
+    if (album_used > 1) {
+        qsort(albums, (size_t) album_used, sizeof(*albums), home_event_album_cmp);
+        int merged = 0;
+        for (int i = 0; i < album_used; i++) {
+            if (merged > 0 &&
+                strcasecmp(albums[merged - 1].name, albums[i].name) == 0 &&
+                strcasecmp(albums[merged - 1].artist, albums[i].artist) == 0) {
+                albums[merged - 1].count += albums[i].count;
+            } else {
+                if (merged != i) albums[merged] = albums[i];
+                merged++;
+            }
+        }
+        album_used = merged;
+        qsort(albums, (size_t) album_used, sizeof(*albums), home_event_count_cmp);
+    }
+    g_home_artist_count = 0;
+    g_home_album_count = 0;
+    for (int i = 0; i < artist_used && g_home_artist_count < HOME_ITEMS; i++) {
+        snprintf(g_home_artist_names[g_home_artist_count], SHELF_ARTIST_NAME_MAX,
+                 "%s", artists[i].name);
+        artist_tracks[g_home_artist_count++] = artists[i].rep;
+    }
+    for (int i = 0; i < album_used && g_home_album_count < HOME_ITEMS; i++) {
+        snprintf(g_home_album_names[g_home_album_count],
+                 sizeof(g_home_album_names[g_home_album_count]), "%s", albums[i].name);
+        snprintf(g_home_album_artists[g_home_album_count],
+                 sizeof(g_home_album_artists[g_home_album_count]), "%s", albums[i].artist);
+        album_tracks[g_home_album_count++] = albums[i].rep;
+    }
+    free(artists);
+    free(albums);
+    home_top_write_snapshot();
+    return true;
+}
+
 static void home_collect_cards(void)
 {
-    char path[768], name[SHELF_ARTIST_NAME_MAX + 2];
-    FILE * favorites = g_track_count && shelf_storage_app_file("music", "artists.txt", path, sizeof(path))
-                      ? fopen(path, "r") : NULL;
-    while (favorites && g_home_artist_count < HOME_ITEMS && fgets(name, sizeof(name), favorites)) {
-        name[strcspn(name, "\r\n")] = '\0';
-        for (int i = 0; i < g_track_count; i++) {
-            if (!track_matches_artist(&g_tracks[i], VIEW_SINGERS, name)) continue;
-            artist_tracks[g_home_artist_count] = i;
-            snprintf(g_home_artist_names[g_home_artist_count++], SHELF_ARTIST_NAME_MAX, "%.*s",
-                     SHELF_ARTIST_NAME_MAX - 1, name);
-            break;
-        }
-    }
-    if (favorites) fclose(favorites);
-    lv_label_set_text(g_artist_heading, g_home_artist_count ? "喜欢的艺人" : "艺人");
-    if (!g_home_artist_count) {
-        for (int i = 0; i < g_track_count && g_home_artist_count < HOME_ITEMS; i++) {
-            singer_name(i, name);
-            int j = 0;
-            while (j < g_home_artist_count && strcasecmp(g_home_artist_names[j], name)) j++;
-            if (j < g_home_artist_count) continue;
-            artist_tracks[j] = i;
-            strcpy(g_home_artist_names[g_home_artist_count++], name);
-        }
-    }
-    for (int j = 0; j < HOME_ITEMS && recent[j][0]; j++) {
-        for (int i = 0; i < g_track_count; i++) {
-            if (strcmp(g_tracks[i].path, recent[j])) continue;
-            album_tracks[g_home_album_count++] = i;
-            break;
-        }
-    }
-    showing_recent = g_home_album_count > 0;
-    lv_label_set_text(g_album_heading, showing_recent ? "最近播放" : "专辑");
-    if (showing_recent) return;
-    for (int i = 0; i < g_track_count && g_home_album_count < HOME_ITEMS; i++) {
-        const char * al = track_album_name(&g_tracks[i]);
-        const char * ar = track_album_artist(&g_tracks[i]);
-        int j = 0;
-        while (j < g_home_album_count && (strcasecmp(g_home_album_names[j], al) ||
-               strcasecmp(g_home_album_artists[j], ar))) j++;
-        if (j < g_home_album_count) continue;
-        album_tracks[j] = i;
-        snprintf(g_home_album_names[j], sizeof(g_home_album_names[j]), "%s", al);
-        snprintf(g_home_album_artists[j], sizeof(g_home_album_artists[j]), "%s", ar);
-        g_home_album_count++;
-    }
+    g_home_artist_count = 0;
+    g_home_album_count = 0;
+    if (!home_top_load_snapshot() && g_track_count > 0)
+        home_top_generate();
+    lv_label_set_text(g_artist_heading, "爱听艺人");
+    lv_label_set_text(g_album_heading, "最近播放");
 }
 
 static void home_album_cb(lv_event_t * e)
@@ -1495,22 +1783,8 @@ static void home_album_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     if (idx < 0 || idx >= g_home_album_count) return;
-    if (showing_recent) {
-        if (shelf_audio_write_queue(album_tracks, g_home_album_count) == 0)
-            shelf_audio_command("queue_load");
-        shelf_audio_command("play %d", album_tracks[idx]);
-        return;
-    }
-    snprintf(g_filter_album, sizeof(g_filter_album), "%s", g_home_album_names[idx]);
-    snprintf(g_filter_artist, sizeof(g_filter_artist), "%s", g_home_album_artists[idx]);
-    g_view = VIEW_ALBUMS;
-    g_drill = 1;
-    g_highlight = -1;
-    g_last_subtitle[0] = '\0';
-    update_tabs();
-    build_view_data();
-    if (g_list) lv_obj_scroll_to_y(g_list, 0, LV_ANIM_OFF);
-    show_list_page();
+    album_detail_open(g_home_album_names[idx], g_home_album_artists[idx],
+                      ALBUM_RETURN_HOME);
 }
 
 static void home_artist_cb(lv_event_t * e)
@@ -1518,16 +1792,7 @@ static void home_artist_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     if (idx < 0 || idx >= g_home_artist_count) return;
-    snprintf(g_filter_artist, sizeof(g_filter_artist), "%s", g_home_artist_names[idx]);
-    g_filter_album[0] = '\0';
-    g_view = VIEW_SINGERS;
-    g_drill = 1;
-    g_highlight = -1;
-    g_last_subtitle[0] = '\0';
-    update_tabs();
-    build_view_data();
-    if (g_list) lv_obj_scroll_to_y(g_list, 0, LV_ANIM_OFF);
-    show_list_page();
+    open_artist_albums_from_home(g_home_artist_names[idx]);
 }
 
 static void home_shortcut_cb(lv_event_t * e)
@@ -2468,6 +2733,7 @@ typedef struct {
     lv_obj_t * glyph;
     int track;
     int side;
+    int display_side;
     uint32_t gen;
     bool need;
 } col_art_slot_t;
@@ -2527,6 +2793,23 @@ static int g_col_index_current = -1;
 static lv_timer_t * g_col_art_timer;
 static uint32_t g_col_scroll_tick;
 static bool g_col_search_ignore;
+static bool g_col_back_to_home;
+
+static lv_obj_t * g_album_page;
+static lv_obj_t * g_album_scroll;
+static lv_obj_t * g_album_rows;
+static lv_obj_t * g_album_list;
+static lv_obj_t * g_album_title_label;
+static lv_obj_t * g_album_artist_label;
+static lv_obj_t * g_album_count_label;
+static lv_obj_t * g_album_play_all;
+static lv_obj_t * g_album_back;
+static col_art_slot_t g_album_art_slot;
+static int * g_album_tracks;
+static int g_album_track_count;
+static char g_album_name[192];
+static char g_album_artist[192];
+static int g_album_return = ALBUM_RETURN_HOME;
 
 static bool col_format_lossless(const char * format)
 {
@@ -2802,7 +3085,7 @@ static bool col_art_attach_entry(col_art_slot_t * s, col_cover_cache_t * ce)
     lv_obj_t * img = lv_image_create(s->box);
     lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(img, 0, 0);
-    lv_obj_set_size(img, s->side, s->side);
+    lv_obj_set_size(img, s->display_side, s->display_side);
     lv_image_set_src(img, ce->dsc);
     lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
     lv_obj_add_event_cb(img, col_art_img_free_cb, LV_EVENT_DELETE, ce);
@@ -2829,6 +3112,9 @@ static void col_art_kick(void);
 static void col_art_tick(lv_timer_t * timer)
 {
     if (lv_tick_get() - g_col_scroll_tick < 100) return;
+    if (g_album_page && !lv_obj_has_flag(g_album_page, LV_OBJ_FLAG_HIDDEN) &&
+        col_art_tick_slot(&g_album_art_slot))
+        return;
     for (int i = 0; i < COL_CARD_POOL; i++) {
         if (!g_col_cards[i].box ||
             lv_obj_has_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN))
@@ -2854,6 +3140,8 @@ static void col_art_kick(void)
 static void col_art_bind(col_art_slot_t * s, int track, int side, const char * name)
 {
     if (!s || !s->box) return;
+    int display_side = side;
+    int decode_side = side >= 160 ? 128 : side;
     if (s->glyph) {
         char glyph[8];
         first_glyph(name, glyph);
@@ -2865,17 +3153,19 @@ static void col_art_bind(col_art_slot_t * s, int track, int side, const char * n
     lv_obj_set_style_bg_color(s->box, lv_color_hex(c1), 0);
     lv_obj_set_style_bg_grad_color(s->box, lv_color_hex(c2), 0);
     lv_obj_set_style_bg_grad_dir(s->box, LV_GRAD_DIR_VER, 0);
-    if (s->track == track && s->side == side) {
+    if (s->track == track && s->side == decode_side &&
+        s->display_side == display_side) {
         if (!s->img && !s->need) s->need = true;
     } else {
         s->gen++;
         if (s->img) { lv_obj_delete(s->img); s->img = NULL; }
         s->track = track;
-        s->side = side;
+        s->side = decode_side;
+        s->display_side = display_side;
         s->need = track >= 0;
     }
     if (s->need) {
-        col_cover_cache_t * ce = col_cover_cache_find(track, side);
+        col_cover_cache_t * ce = col_cover_cache_find(track, decode_side);
         if (ce && ce->dsc) col_art_attach_entry(s, ce);
     }
     if (s->need) col_art_kick();
@@ -3511,17 +3801,8 @@ static void col_card_cb(lv_event_t * e)
     if (g_col_mode == COL_MODE_ARTISTS) {
         col_open_albums(it->name);
     } else if (g_col_mode == COL_MODE_ALBUMS) {
-        snprintf(g_filter_album, sizeof(g_filter_album), "%s", it->name);
-        snprintf(g_filter_artist, sizeof(g_filter_artist), "%s",
-                 it->sub[0] ? it->sub : g_col_artist);
-        g_view = VIEW_ALBUMS;
-        g_drill = 1;
-        g_highlight = -1;
-        g_last_subtitle[0] = '\0';
-        update_tabs();
-        build_view_data();
-        if (g_list) lv_obj_scroll_to_y(g_list, 0, LV_ANIM_OFF);
-        show_list_page();
+        album_detail_open(it->name, it->sub[0] ? it->sub : g_col_artist,
+                          ALBUM_RETURN_ARTIST);
     }
 }
 
@@ -3548,14 +3829,8 @@ static void col_row_cb(lv_event_t * e)
 
 static void col_menu_cb(lv_event_t * e)
 {
-    if (g_col_mode == COL_MODE_ALBUMS) {
-        col_album_back();
-        return;
-    }
-    g_home_suppress_transition = true;
-    browse_select(NAV_MUSIC);
-    g_home_suppress_transition = false;
-    home_library_cb(e);
+    (void) e;
+    if (g_col_mode == COL_MODE_ALBUMS) col_album_back();
 }
 
 static void col_scroll_cb(lv_event_t * e)
@@ -3583,6 +3858,7 @@ static void col_init_glyph(col_art_slot_t * art, lv_obj_t * box, lv_font_t * fon
     lv_obj_clear_flag(art->box, LV_OBJ_FLAG_CLICKABLE);
     art->track = -1;
     art->side = 0;
+    art->display_side = 0;
     art->gen = 0;
     art->need = false;
     art->img = NULL;
@@ -3693,6 +3969,7 @@ static void col_build(lv_obj_t * parent)
     lv_label_set_long_mode(g_col_title, LV_LABEL_LONG_MODE_DOTS);
     g_col_search = light_search(g_col_page, 166, "", 64, col_search_cb);
     lv_obj_set_width(g_col_search, 420);
+    lv_obj_set_style_pad_left(g_col_search, 24, 0);
     lv_obj_set_style_shadow_width(g_col_search, 14, 0);
     lv_obj_set_style_shadow_color(g_col_search, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_shadow_opa(g_col_search, 26, 0);
@@ -3736,7 +4013,11 @@ static void col_open_mode(int mode)
         lv_obj_set_x(g_col_title, mode == COL_MODE_ALBUMS ? 80 : 28);
         lv_obj_set_width(g_col_title, mode == COL_MODE_ALBUMS ? 360 : 412);
     }
-    if (g_col_menu) lv_obj_set_x(g_col_menu, mode == COL_MODE_ALBUMS ? 16 : 26);
+    if (g_col_menu) {
+        lv_obj_set_x(g_col_menu, mode == COL_MODE_ALBUMS ? 16 : 26);
+        if (mode == COL_MODE_ALBUMS) lv_obj_remove_flag(g_col_menu, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_col_menu, LV_OBJ_FLAG_HIDDEN);
+    }
     if (g_col_menu_icon) shelf_icon_set(g_col_menu_icon, icon);
     if (g_col_search) {
         g_col_search_ignore = true;
@@ -3780,6 +4061,7 @@ static void col_open_library(void)
 
 static void col_open_albums(const char * artist)
 {
+    g_col_back_to_home = false;
     col_save_state();
     bool transition = home_begin_single_transition(g_col_page);
     snprintf(g_col_artist, sizeof(g_col_artist), "%s", artist ? artist : "");
@@ -3793,10 +4075,322 @@ static void col_open_albums(const char * artist)
 static void col_album_back(void)
 {
     if (g_home_transitioning) return;
+    if (g_col_back_to_home) {
+        return_home_from_artist_albums();
+        return;
+    }
     bool transition = home_begin_single_transition(g_col_page);
     col_open_artists();
     if (transition)
         home_finish_single_transition(g_col_page, -1, HOME_NAV_Y, 300);
+    else if (g_home_nav_bar)
+        lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y);
+}
+
+static void album_page_play_track(int id)
+{
+    if (id < 0 || id >= g_track_count) return;
+    if (g_album_track_count > 0 && g_album_tracks) {
+        if (shelf_audio_write_queue(g_album_tracks, g_album_track_count) == 0)
+            shelf_audio_command("queue_load");
+    }
+    shelf_audio_command("play %d", id);
+}
+
+static void album_track_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    album_page_play_track((int) (intptr_t) lv_event_get_user_data(e));
+}
+
+static void album_play_all_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_album_track_count > 0 && g_album_tracks)
+        album_page_play_track(g_album_tracks[0]);
+}
+
+static void album_back_cb(lv_event_t * e)
+{
+    (void) e;
+    album_detail_back();
+}
+
+static void album_populate(void)
+{
+    free(g_album_tracks);
+    g_album_tracks = NULL;
+    g_album_track_count = 0;
+    if (g_track_count <= 0 || !g_tracks) return;
+    int * list = (int *) malloc((size_t) g_track_count * sizeof(int));
+    if (!list) return;
+    int n = 0;
+    for (int i = 0; i < g_track_count; i++) {
+        if (strcasecmp(track_album_name(&g_tracks[i]), g_album_name)) continue;
+        if (strcasecmp(track_album_artist(&g_tracks[i]), g_album_artist)) continue;
+        list[n++] = i;
+    }
+    g_album_tracks = list;
+    g_album_track_count = n;
+}
+
+static void album_build_rows(void)
+{
+    if (!g_album_rows) return;
+    lv_obj_clean(g_album_rows);
+    if (g_album_track_count <= 0) {
+        lv_obj_set_height(g_album_rows, 120);
+        lv_obj_t * empty = lv_label_create(g_album_rows);
+        lv_label_set_text(empty, "这张专辑没有可播放的歌曲");
+        set_font(empty, g_font_14);
+        lv_obj_set_style_text_color(empty, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_center(empty);
+        return;
+    }
+    lv_obj_set_height(g_album_rows, g_album_track_count * 60 + 120);
+    for (int i = 0; i < g_album_track_count; i++) {
+        int id = g_album_tracks[i];
+        const shelf_audio_track_t * t = &g_tracks[id];
+        lv_obj_t * row = ui_obj(g_album_rows, 22, i * 60, 436, 56);
+        lv_obj_remove_style_all(row);
+        light_surface(row, LIGHT_SURFACE, 18);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(row, album_track_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) id);
+        char num[16];
+        int tn = t->track > 0 ? t->track : i + 1;
+        if (t->disc > 1) snprintf(num, sizeof(num), "%d-%02d", t->disc, tn);
+        else snprintf(num, sizeof(num), "%d", tn);
+        lv_obj_t * number = lv_label_create(row);
+        lv_label_set_text(number, num);
+        set_font(number, g_font_14);
+        lv_obj_set_style_text_color(number, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(number, 16, 18);
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, t->title[0] ? t->title : t->path);
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(title, 56, 15);
+        lv_obj_set_size(title, 310, 26);
+        char dur[24];
+        shelf_audio_format_time(t->duration_ms, dur, sizeof(dur));
+        lv_obj_t * time = lv_label_create(row);
+        lv_label_set_text(time, dur);
+        set_font(time, g_font_14);
+        lv_obj_set_style_text_color(time, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(time, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(time, 372, 18);
+        lv_obj_set_size(time, 46, 22);
+    }
+}
+
+static void album_refresh(void)
+{
+    if (g_album_title_label) lv_label_set_text(g_album_title_label, g_album_name);
+    if (g_album_artist_label) lv_label_set_text(g_album_artist_label, g_album_artist);
+    if (g_album_count_label) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%d 首歌曲", g_album_track_count);
+        lv_label_set_text(g_album_count_label, buf);
+    }
+    int rep = g_album_track_count > 0 ? g_album_tracks[0] : -1;
+    col_art_bind(&g_album_art_slot, rep, 164, g_album_name);
+    album_build_rows();
+    if (g_album_scroll) lv_obj_scroll_to_y(g_album_scroll, 0, LV_ANIM_OFF);
+}
+
+static void album_detail_open(const char * album, const char * artist, int return_to)
+{
+    if (!g_album_page || g_home_transitioning) return;
+    bool from_home = return_to == ALBUM_RETURN_HOME;
+    lv_obj_t * old_page = from_home ? g_home_scroll : g_col_page;
+    bool transition = home_begin_single_transition(old_page);
+    snprintf(g_album_name, sizeof(g_album_name), "%s", album ? album : "");
+    snprintf(g_album_artist, sizeof(g_album_artist), "%s", artist ? artist : "");
+    g_album_return = return_to;
+    album_populate();
+    album_refresh();
+    shelf_ime_hide();
+    if (from_home) {
+        lv_obj_add_flag(g_home_scroll, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(g_col_page, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_add_flag(browse.page, LV_OBJ_FLAG_HIDDEN);
+    if (g_list_page) lv_obj_add_flag(g_list_page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
+    g_col_scroll_tick = 0;
+    if (transition)
+        home_finish_single_transition(g_album_page, 1, HOME_NAV_Y + 130, 300);
+    else if (g_home_nav_bar)
+        lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y + 130);
+    shelf_log("music UI: album %s", g_album_name);
+}
+
+static void album_detail_back(void)
+{
+    if (g_home_transitioning || !g_album_page ||
+        lv_obj_has_flag(g_album_page, LV_OBJ_FLAG_HIDDEN))
+        return;
+    bool transition = home_begin_single_transition(g_album_page);
+    lv_obj_add_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
+    if (g_album_return == ALBUM_RETURN_HOME) {
+        browse.tab = NAV_MUSIC;
+        browse.folder = -1;
+        for (int i = 0; i < NAV_COUNT; i++)
+            lv_obj_set_style_bg_opa(browse.pills[i],
+                                    i == NAV_MUSIC ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        browse_menu_visible(false);
+        lv_obj_add_flag(browse.page, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(g_home_scroll, LV_OBJ_FLAG_HIDDEN);
+        if (g_home_appbar_shown) lv_obj_remove_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+        if (transition)
+            home_finish_single_transition(g_home_scroll, -1, HOME_NAV_Y, 300);
+        else if (g_home_nav_bar)
+            lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y);
+    } else {
+        lv_obj_remove_flag(g_col_page, LV_OBJ_FLAG_HIDDEN);
+        if (transition)
+            home_finish_single_transition(g_col_page, -1, HOME_NAV_Y + 130, 300);
+        else if (g_home_nav_bar)
+            lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y + 130);
+    }
+}
+
+static void album_page_build(lv_obj_t * parent)
+{
+    g_album_page = ui_obj(parent, 0, 0, SHELF_W, SHELF_H);
+    light_page(g_album_page);
+    lv_obj_add_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
+
+    g_album_back = ui_obj(g_album_page, 16, 18, 48, 48);
+    lv_obj_remove_style_all(g_album_back);
+    light_surface(g_album_back, LIGHT_SURFACE, 24);
+    lv_obj_add_flag(g_album_back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_album_back, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_album_back, album_back_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    light_icon(g_album_back, "arrow_back", 12, 12, 24);
+    lv_obj_t * top = lv_label_create(g_album_page);
+    lv_label_set_text(top, "专辑");
+    set_font(top, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(top, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(top, 80, 30);
+
+    g_album_scroll = ui_obj(g_album_page, 0, 80, SHELF_W, SHELF_H - 80);
+    lv_obj_remove_style_all(g_album_scroll);
+    lv_obj_set_style_bg_opa(g_album_scroll, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g_album_scroll, 0, 0);
+    lv_obj_set_style_pad_all(g_album_scroll, 0, 0);
+    lv_obj_add_flag(g_album_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(g_album_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(g_album_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(g_album_scroll, LV_SCROLLBAR_MODE_OFF);
+
+    lv_obj_t * cover = ui_obj(g_album_scroll, 158, 12, 164, 164);
+    lv_obj_remove_style_all(cover);
+    lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(cover, 14, 0);
+    lv_obj_set_style_clip_corner(cover, true, 0);
+    lv_obj_clear_flag(cover, LV_OBJ_FLAG_CLICKABLE);
+    memset(&g_album_art_slot, 0, sizeof(g_album_art_slot));
+    g_album_art_slot.box = cover;
+    g_album_art_slot.track = -1;
+    g_album_art_slot.glyph = lv_label_create(cover);
+    lv_label_set_text(g_album_art_slot.glyph, "");
+    set_font(g_album_art_slot.glyph, g_font_40 ? g_font_40 : g_font_30);
+    lv_obj_set_style_text_color(g_album_art_slot.glyph, lv_color_white(), 0);
+    lv_obj_center(g_album_art_slot.glyph);
+
+    g_album_title_label = lv_label_create(g_album_scroll);
+    lv_label_set_text(g_album_title_label, "");
+    set_font(g_album_title_label, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(g_album_title_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(g_album_title_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(g_album_title_label, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_album_title_label, 30, 188);
+    lv_obj_set_size(g_album_title_label, 420, 34);
+
+    g_album_artist_label = lv_label_create(g_album_scroll);
+    lv_label_set_text(g_album_artist_label, "");
+    set_font(g_album_artist_label, g_font_14);
+    lv_obj_set_style_text_align(g_album_artist_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(g_album_artist_label, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_album_artist_label, 30, 228);
+    lv_obj_set_size(g_album_artist_label, 420, 24);
+
+    g_album_count_label = lv_label_create(g_album_scroll);
+    lv_label_set_text(g_album_count_label, "");
+    set_font(g_album_count_label, g_font_14);
+    lv_obj_set_style_text_align(g_album_count_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(g_album_count_label, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_album_count_label, 30, 254);
+    lv_obj_set_size(g_album_count_label, 420, 22);
+
+    g_album_play_all = ui_obj(g_album_scroll, 150, 286, 180, 44);
+    lv_obj_remove_style_all(g_album_play_all);
+    light_surface(g_album_play_all, LIGHT_PRIMARY, 22);
+    lv_obj_add_flag(g_album_play_all, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_album_play_all, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_album_play_all, lv_color_hex(0x5A457E), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(g_album_play_all, album_play_all_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * play_lbl = lv_label_create(g_album_play_all);
+    lv_label_set_text(play_lbl, "播放全部");
+    set_font(play_lbl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(play_lbl, lv_color_white(), 0);
+    lv_obj_center(play_lbl);
+
+    g_album_rows = ui_obj(g_album_scroll, 0, 346, SHELF_W, 1);
+    lv_obj_remove_style_all(g_album_rows);
+    lv_obj_set_style_bg_opa(g_album_rows, LV_OPA_TRANSP, 0);
+    lv_obj_clear_flag(g_album_rows, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_album_rows, LV_OBJ_FLAG_SCROLLABLE);
+    g_col_scroll_tick = 0;
+}
+
+static void open_artist_albums_from_home(const char * artist)
+{
+    if (!g_col_page || g_home_transitioning) return;
+    bool transition = home_begin_single_transition(g_home_scroll);
+    browse.tab = NAV_ARTISTS;
+    browse.folder = -1;
+    for (int i = 0; i < NAV_COUNT; i++)
+        lv_obj_set_style_bg_opa(browse.pills[i], i == NAV_ARTISTS ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    browse_menu_visible(false);
+    if (g_list_page) lv_obj_add_flag(g_list_page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(browse.page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_home_scroll, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+    if (g_album_page) lv_obj_add_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
+    snprintf(g_col_artist, sizeof(g_col_artist), "%s", artist ? artist : "");
+    g_col_back_to_home = true;
+    col_open_mode(COL_MODE_ALBUMS);
+    if (transition)
+        home_finish_single_transition(g_col_page, 1, HOME_NAV_Y + 130, 300);
+    else if (g_home_nav_bar)
+        lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y + 130);
+}
+
+static void return_home_from_artist_albums(void)
+{
+    if (g_home_transitioning) return;
+    bool transition = home_begin_single_transition(g_col_page);
+    lv_obj_add_flag(g_col_page, LV_OBJ_FLAG_HIDDEN);
+    if (g_album_page) lv_obj_add_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
+    g_col_back_to_home = false;
+    browse.tab = NAV_MUSIC;
+    browse.folder = -1;
+    for (int i = 0; i < NAV_COUNT; i++)
+        lv_obj_set_style_bg_opa(browse.pills[i], i == NAV_MUSIC ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_remove_flag(g_home_scroll, LV_OBJ_FLAG_HIDDEN);
+    if (g_home_appbar_shown) lv_obj_remove_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+    if (transition)
+        home_finish_single_transition(g_home_scroll, -1, HOME_NAV_Y, 300);
     else if (g_home_nav_bar)
         lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y);
 }
@@ -3839,9 +4433,23 @@ static void col_reset(void)
     col_cover_cache_reset();
 }
 
+static void browse_menu_visible(bool show)
+{
+    if (browse.menu) {
+        lv_obj_t * btn = lv_obj_get_parent(browse.menu);
+        if (btn) {
+            if (show) lv_obj_remove_flag(btn, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(btn, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (browse.search)
+        lv_obj_set_style_pad_left(browse.search, show ? 54 : 24, 0);
+}
+
 static void browse_select(int tab)
 {
     if (g_home_transitioning) return;
+    g_col_back_to_home = false;
     int old_tab = browse.tab;
     if ((old_tab == NAV_ARTISTS || old_tab == NAV_LIBRARY) &&
         g_col_page && !lv_obj_has_flag(g_col_page, LV_OBJ_FLAG_HIDDEN))
@@ -3854,6 +4462,7 @@ static void browse_select(int tab)
                       home_begin_tab_transition(old_tab);
     browse.tab = tab;
     browse.folder = -1;
+    browse_menu_visible(false);
     for (int i = 0; i < NAV_COUNT; i++)
         lv_obj_set_style_bg_opa(browse.pills[i], i == tab ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     if (g_col_page) lv_obj_add_flag(g_col_page, LV_OBJ_FLAG_HIDDEN);
@@ -3910,14 +4519,8 @@ static void browse_nav_cb(lv_event_t * e)
 
 static void browse_menu_cb(lv_event_t * e)
 {
-    if (!browse_groups() && browse.tab != NAV_LIBRARY) {
-        browse_select(browse.tab);
-        return;
-    }
-    g_home_suppress_transition = true;
-    browse_select(NAV_MUSIC);
-    g_home_suppress_transition = false;
-    home_library_cb(e);
+    (void) e;
+    if (!browse_groups()) browse_select(browse.tab);
 }
 
 static void browse_click_cb(lv_event_t * e)
@@ -3946,6 +4549,7 @@ static void browse_click_cb(lv_event_t * e)
         lv_label_set_text(browse.title, slash && slash[1] ? slash + 1 : path);
     }
     shelf_icon_set(browse.menu, "arrow_back");
+    browse_menu_visible(true);
     lv_textarea_set_placeholder_text(browse.search, "搜索歌曲");
     if (*lv_textarea_get_text(browse.search)) lv_textarea_set_text(browse.search, "");
     else browse_filter();
@@ -3973,10 +4577,12 @@ static void browse_build(lv_obj_t * parent)
     lv_obj_set_size(browse.title, 424, 64);
     lv_label_set_long_mode(browse.title, LV_LABEL_LONG_MODE_DOTS);
     browse.search = light_search(browse.page, 166, "", 64, browse_search_cb);
+    lv_obj_set_style_pad_left(browse.search, 24, 0);
     lv_obj_t * menu = ui_obj(browse.page, 26, 175, 48, 48);
     lv_obj_add_flag(menu, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(menu, browse_menu_cb, LV_EVENT_SHORT_CLICKED, NULL);
     browse.menu = light_icon(menu, "menu", 12, 12, 24);
+    lv_obj_add_flag(menu, LV_OBJ_FLAG_HIDDEN);
     browse.empty = browse_label(browse.page, 20, 376, 440, g_font_18, LIGHT_MUTED);
     lv_obj_set_style_text_align(browse.empty, LV_TEXT_ALIGN_CENTER, 0);
     browse.list = ui_obj(browse.page, 22, 252, 436, SHELF_H - 252);
@@ -4061,10 +4667,10 @@ static void build_home_page_light(lv_obj_t * parent)
     g_home_hero_heading = home_light_heading(g_home_scroll, 28, 205, "上一次播放");
     home_light_build_hero(g_home_scroll);
 
-    g_artist_heading = home_light_heading(g_home_scroll, 26, 487, "艺人");
+    g_artist_heading = home_light_heading(g_home_scroll, 26, 487, "爱听艺人");
     g_home_artists_row = home_light_hscroll(g_home_scroll, 26, 532, 408, 154);
 
-    g_album_heading = home_light_heading(g_home_scroll, 26, 701, "专辑");
+    g_album_heading = home_light_heading(g_home_scroll, 26, 701, "最近播放");
     g_home_albums_row = home_light_hscroll(g_home_scroll, 26, 753, 454, 185);
 
     lv_obj_t * spacer = ui_obj(g_home_scroll, 0, 938, 1, 262);
@@ -4075,6 +4681,7 @@ static void build_home_page_light(lv_obj_t * parent)
     col_build(g_home_page);
     home_light_build_nav(g_home_page);
     home_light_build_appbar(g_home_page);
+    album_page_build(g_home_page);
     g_home_appbar_shown = false;
     g_home_hero_cover_key[0] = '\0';
     lv_obj_scroll_to_y(g_home_scroll, 0, LV_ANIM_OFF);
@@ -4094,10 +4701,10 @@ static void home_build_library_rows(void)
 
     if (g_home_artist_count == 0) {
         lv_obj_t * l = lv_label_create(g_home_artists_row);
-        lv_label_set_text(l, "暂无艺人");
+        lv_label_set_text(l, "这里将展示你播放最多的艺人。");
         set_font(l, g_font_14);
         lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(l, 8, 40);
+        lv_obj_center(l);
     }
     for (int i = 0; i < g_home_artist_count; i++) {
         lv_obj_t * card = ui_obj(g_home_artists_row, i * 140, 0, 128, 154);
@@ -4115,7 +4722,7 @@ static void home_build_library_rows(void)
         lv_obj_set_style_bg_grad_color(av, lv_color_hex(c2), 0);
         lv_obj_set_style_bg_grad_dir(av, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(av, LV_OPA_COVER, 0);
-        art_requests[art_count++] = (art_request_t) {av, artist_tracks[i], 128};
+        art_requests[art_count++] = (art_request_t) {av, artist_tracks[i], 128, 128};
         lv_obj_t * glyph = lv_label_create(av);
         char g[8];
         first_glyph(g_home_artist_names[i], g);
@@ -4135,10 +4742,10 @@ static void home_build_library_rows(void)
 
     if (g_home_album_count == 0) {
         lv_obj_t * l = lv_label_create(g_home_albums_row);
-        lv_label_set_text(l, "暂无专辑");
+        lv_label_set_text(l, "这里将展示你播放最多的专辑。");
         set_font(l, g_font_14);
         lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(l, 8, 40);
+        lv_obj_center(l);
     }
     for (int i = 0; i < g_home_album_count; i++) {
         lv_obj_t * card = ui_obj(g_home_albums_row, i * 168, 0, 156, 185);
@@ -4147,7 +4754,7 @@ static void home_build_library_rows(void)
         lv_obj_set_style_opa(card, 190, LV_STATE_PRESSED);
         lv_obj_add_event_cb(card, home_album_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
-        const char * caption = showing_recent ? g_tracks[album_tracks[i]].title : g_home_album_names[i];
+        const char * caption = g_home_album_names[i];
         uint32_t c1 = name_color(caption, 1);
         uint32_t c2 = mix_color(c1, 0x101018, 60);
         lv_obj_t * cover = ui_obj(card, 0, 0, 156, 156);
@@ -4157,7 +4764,7 @@ static void home_build_library_rows(void)
         lv_obj_set_style_bg_grad_color(cover, lv_color_hex(c2), 0);
         lv_obj_set_style_bg_grad_dir(cover, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
-        art_requests[art_count++] = (art_request_t) {cover, album_tracks[i], 156};
+        art_requests[art_count++] = (art_request_t) {cover, album_tracks[i], 128, 156};
         lv_obj_t * glyph = lv_label_create(cover);
         char g[8];
         first_glyph(caption, g);
@@ -4589,7 +5196,6 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
             singer_name(id, name);
             liked = artist_favorite(name, false);
         }
-        if (playing && remember_track(id)) home_build_library_rows();
         shelf_icon_set(g_home_like, liked ? "thumb_up_fill" : "thumb_up");
         lv_obj_set_style_opa(g_home_like, id < 0 || !g_tracks[id].artist[0] ? LV_OPA_50 : LV_OPA_COVER, 0);
         uint32_t c1 = name_color(title, 7);
@@ -6156,6 +6762,22 @@ void shelf_music_ui_reset(void)
     g_album_heading = NULL;
     g_home_artists_row = NULL;
     g_home_albums_row = NULL;
+    g_album_page = NULL;
+    g_album_scroll = NULL;
+    g_album_rows = NULL;
+    g_album_list = NULL;
+    g_album_title_label = NULL;
+    g_album_artist_label = NULL;
+    g_album_count_label = NULL;
+    g_album_play_all = NULL;
+    g_album_back = NULL;
+    memset(&g_album_art_slot, 0, sizeof(g_album_art_slot));
+    free(g_album_tracks);
+    g_album_tracks = NULL;
+    g_album_track_count = 0;
+    g_album_name[0] = '\0';
+    g_album_artist[0] = '\0';
+    g_col_back_to_home = false;
     g_home_appbar_shown = false;
     g_home_hero_heading_cache[0] = '\0';
     g_home_hero_cover_key[0] = '\0';

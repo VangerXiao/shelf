@@ -97,6 +97,15 @@ typedef struct {
 } daemon_t;
 
 typedef struct {
+    char path[SHELF_PATH_LEN];
+    unsigned int count;
+} play_count_entry_t;
+
+static play_count_entry_t * g_play_counts;
+static int g_play_count_used, g_play_count_cap;
+static bool g_play_counts_loaded;
+
+typedef struct {
     int type; /* 1 wav, 2 flac, 3 mp3, 4 aac, 5 m4a, 6 opus, 7 vorbis, 8 aiff, 9 alac */
     drwav wav;
     drflac * flac;
@@ -946,6 +955,85 @@ static void apply_fade_frames(int16_t * out, uint32_t frames, uint32_t fade_fram
     }
 }
 
+static void play_counts_path(char * out, size_t size)
+{
+    shelf_path(out, size, "/data/play_counts");
+}
+
+static void play_counts_load(void)
+{
+    if (g_play_counts_loaded) return;
+    g_play_counts_loaded = true;
+    char path[SHELF_PATH_LEN];
+    play_counts_path(path, sizeof(path));
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[SHELF_PATH_LEN + 64];
+    while (fgets(line, sizeof(line), f)) {
+        char * tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = '\0';
+        unsigned long count = strtoul(line, NULL, 10);
+        if (count == 0) continue;
+        char * p = tab + 1;
+        p[strcspn(p, "\r\n")] = '\0';
+        if (!*p) continue;
+        if (g_play_count_used == g_play_count_cap) {
+            int ncap = g_play_count_cap ? g_play_count_cap * 2 : 64;
+            play_count_entry_t * grown = (play_count_entry_t *) realloc(
+                g_play_counts, (size_t) ncap * sizeof(*grown));
+            if (!grown) break;
+            g_play_counts = grown;
+            g_play_count_cap = ncap;
+        }
+        play_count_entry_t * e = &g_play_counts[g_play_count_used++];
+        snprintf(e->path, sizeof(e->path), "%s", p);
+        e->count = count > UINT_MAX ? UINT_MAX : (unsigned int) count;
+    }
+    fclose(f);
+}
+
+static void play_counts_save(void)
+{
+    char dir[SHELF_PATH_LEN], path[SHELF_PATH_LEN], tmp[SHELF_PATH_LEN + 8];
+    shelf_path(dir, sizeof(dir), "/data");
+    (void) mkdir(dir, 0755);
+    play_counts_path(path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return;
+    for (int i = 0; i < g_play_count_used; i++) {
+        if (g_play_counts[i].count == 0) continue;
+        fprintf(f, "%u\t%s\n", g_play_counts[i].count, g_play_counts[i].path);
+    }
+    fclose(f);
+    rename(tmp, path);
+}
+
+static void play_count_add(const char * path)
+{
+    if (!path || !path[0]) return;
+    play_counts_load();
+    for (int i = 0; i < g_play_count_used; i++) {
+        if (strcmp(g_play_counts[i].path, path) != 0) continue;
+        if (g_play_counts[i].count < UINT_MAX) g_play_counts[i].count++;
+        play_counts_save();
+        return;
+    }
+    if (g_play_count_used == g_play_count_cap) {
+        int ncap = g_play_count_cap ? g_play_count_cap * 2 : 64;
+        play_count_entry_t * grown = (play_count_entry_t *) realloc(
+            g_play_counts, (size_t) ncap * sizeof(*grown));
+        if (!grown) return;
+        g_play_counts = grown;
+        g_play_count_cap = ncap;
+    }
+    play_count_entry_t * e = &g_play_counts[g_play_count_used++];
+    snprintf(e->path, sizeof(e->path), "%s", path);
+    e->count = 1;
+    play_counts_save();
+}
+
 static int play_from(daemon_t * d, int index, int generation)
 {
     if (index < 0 || index >= d->total) return TRACK_FAILED;
@@ -961,6 +1049,8 @@ static int play_from(daemon_t * d, int index, int generation)
     segment_t seg = track_segment(&d->tracks[index], dec.rate, dec.total_frames);
     uint64_t duration_ms = seg.duration_ms;
     uint64_t start_offset_frames = 0;
+    uint64_t played_frames = 0;
+    bool count_added = false;
     pthread_mutex_lock(&d->lock);
     if (d->resume_pending && index == d->track && !d->quit && d->generation == generation) {
         uint64_t rms = d->resume_ms;
@@ -1171,6 +1261,8 @@ static int play_from(daemon_t * d, int index, int generation)
             seg = nseg;
             index = next;
             pos_frames = 0;
+            played_frames = 0;
+            count_added = false;
             duration_ms = ndur;
             fade_frames = fade_frames_for(dec.rate);
             fade_in_left = fade_frames;
@@ -1199,6 +1291,13 @@ static int play_from(daemon_t * d, int index, int generation)
         if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
             result = TRACK_FAILED;
             break;
+        }
+        if (!count_added && dec.rate > 0) {
+            played_frames += frames;
+            if (played_frames >= (uint64_t) dec.rate * 30ull) {
+                count_added = true;
+                play_count_add(d->tracks[index].path);
+            }
         }
         pos_frames += frames;
 
