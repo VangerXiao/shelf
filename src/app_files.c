@@ -432,7 +432,8 @@ static void refresh_dir(void)
     }
     struct dirent * ent;
     while ((ent = readdir(d)) != NULL && g_entry_count < FILE_MAX_ENTRIES) {
-        if (ent->d_name[0] == '.') continue;
+        if (ent->d_name[0] == '.' && strcasecmp(ent->d_name, ".Firmware") != 0)
+            continue;
         char path[800];
         snprintf(path, sizeof(path), "%s/%s", g_dir, ent->d_name);
         struct stat st;

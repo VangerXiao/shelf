@@ -21,13 +21,21 @@ DBUS_DIR := third_party/dbus
 DBUS_CONFIG_DIR := third_party/dbus_vendor_config
 JPEG_DIR := third_party/jpeg
 JPEG_CONFIG_DIR := third_party/jpeg_vendor_config
+CPYMO_DIR := third_party/cpymo
+CPYMO_INC := -I$(CPYMO_DIR)/cpymo -I$(CPYMO_DIR)/cpymo-backends/include \
+	-I$(CPYMO_DIR)/endianness.h -I$(CPYMO_DIR)/stb
+ONS_DIR := third_party/onscripter
+ONS_INC := -Isrc/emu/ons_shim -I$(ONS_DIR) -Isrc -Ithird_party/dr_libs \
+	-Ithird_party/stb_vorbis -I$(CPYMO_DIR)/stb
 FAAD2_INC := -I$(FAAD2_DIR)/include -I$(FAAD2_DIR)/libfaad
 OPUS_INC := -I$(OPUS_DIR)/include -I$(OPUS_DIR)/celt -I$(OPUS_DIR)/silk -I$(OPUS_DIR)/silk/fixed
 OPUSFILE_INC := -I$(OPUSFILE_DIR)/include -I$(OPUS_DIR)/include -I$(OGG_DIR)/include -I$(OGG_CONFIG_DIR)
 
 HOST_CC ?= gcc
+HOST_CXX ?= g++
 CROSS ?= /opt/compas-tc/mipsel-linux-musl-cross/bin/mipsel-linux-musl-
 TARGET_CC := $(CROSS)gcc
+TARGET_CXX := $(CROSS)g++
 TARGET_STRIP := $(CROSS)strip
 
 BUILD_HOST := build_host
@@ -51,6 +59,45 @@ TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_A
 
 HOST_LDFLAGS := -lpthread -lm
 TARGET_LDFLAGS := -static -no-pie -lpthread -lm
+
+# PyMO (CPyMO) foreground helper: no SDL, no FFmpeg. Audio is decoded with
+# dr_libs and streamed to shelf-audiod; video commands are skipped.
+CPYMO_SRCS := $(filter-out $(CPYMO_DIR)/cpymo/cpymo_audio.c,$(sort $(wildcard $(CPYMO_DIR)/cpymo/*.c)))
+CPYMO_HOST_OBJS := $(patsubst $(CPYMO_DIR)/cpymo/%.c,$(BUILD_HOST)/cpymo/%.o,$(CPYMO_SRCS))
+CPYMO_TARGET_OBJS := $(patsubst $(CPYMO_DIR)/cpymo/%.c,$(BUILD_TARGET)/cpymo/%.o,$(CPYMO_SRCS))
+CPYMO_COMMON_FLAGS := -w -DDISABLE_MOVIE -DDISABLE_FFMPEG_AUDIO -DCPYMO_BACKLOG_MAX_RECORDS=16 \
+	$(CPYMO_INC)
+CPYMO_HOST_CFLAGS := -O2 -g $(CPYMO_COMMON_FLAGS)
+CPYMO_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) $(CPYMO_COMMON_FLAGS)
+PYMO_HOST_CFLAGS := -O2 -g -Wall $(CPYMO_COMMON_FLAGS) -Isrc -Ithird_party/dr_libs
+PYMO_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -Wall $(CPYMO_COMMON_FLAGS) -Isrc -Ithird_party/dr_libs
+PYMO_SRCS := src/emu/pymo_main.c src/emu/pymo_backend.c src/emu/pymo_audio.c src/emu/pymo_stb.c
+PYMO_HOST_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(PYMO_SRCS)) $(BUILD_HOST)/shelf_audioc.o
+PYMO_TARGET_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(PYMO_SRCS)) $(BUILD_TARGET)/shelf_audioc.o
+
+# ONScripter (ONS) foreground helper: ONScripter core compiled against a small
+# SDL/TTF/IMG/Mixer shim backed by the R1 framebuffer, evdev and shelf-audiod.
+ONS_CORE_SRCS := $(addprefix $(ONS_DIR)/, \
+	ONScripter.cpp ONScripter_animation.cpp ONScripter_command.cpp \
+	ONScripter_effect.cpp ONScripter_effect_breakup.cpp \
+	ONScripter_effect_cascade.cpp ONScripter_event.cpp \
+	ONScripter_file.cpp ONScripter_file2.cpp ONScripter_image.cpp \
+	ONScripter_lut.cpp ONScripter_rmenu.cpp ONScripter_sound.cpp \
+	ONScripter_text.cpp AnimationInfo.cpp FontInfo.cpp DirtyRect.cpp \
+	Encoding.cpp resize_image.cpp DirectReader.cpp SarReader.cpp \
+	NsaReader.cpp ScriptHandler.cpp ScriptParser.cpp \
+	ScriptParser_command.cpp ons_encoding.cpp)
+ONS_HOST_OBJS = $(patsubst $(ONS_DIR)/%.cpp,$(BUILD_HOST)/onscripter/%.o,$(ONS_CORE_SRCS)) \
+	$(BUILD_HOST)/emu/ons_main.o $(BUILD_HOST)/emu/ons_sdl.o \
+	$(STB_VORBIS_OBJ_HOST) $(BUILD_HOST)/shelf_audioc.o
+ONS_TARGET_OBJS = $(patsubst $(ONS_DIR)/%.cpp,$(BUILD_TARGET)/onscripter/%.o,$(ONS_CORE_SRCS)) \
+	$(BUILD_TARGET)/emu/ons_main.o $(BUILD_TARGET)/emu/ons_sdl.o \
+	$(STB_VORBIS_OBJ_TARGET) $(BUILD_TARGET)/shelf_audioc.o
+ONS_COMMON_FLAGS := -w -DLINUX -DBPP16 -DPDA_WIDTH=640 $(ONS_INC)
+ONS_HOST_CXXFLAGS := -O2 -g $(ONS_COMMON_FLAGS)
+ONS_TARGET_CXXFLAGS := $(TARGET_ARCH_CFLAGS) -O2 -g $(ONS_COMMON_FLAGS)
+ONS_HOST_CFLAGS := -O2 -g -w -Isrc -I$(ONS_DIR) $(ONS_INC)
+ONS_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -O2 -g -w -Isrc -I$(ONS_DIR) $(ONS_INC)
 
 # Third-party codec build flags (target only). The allocator overrides make
 # libogg/libopusfile use the same bounded allocator as the Opus wrapper.
@@ -104,7 +151,8 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c src/shelf_icon.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
-	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c
+	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c \
+	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
@@ -172,8 +220,8 @@ TARGET_SRC_DEPS := $(patsubst src/%.c,$(BUILD_TARGET)/%.d,$(sort $(TARGET_UI_SRC
 
 all: host target
 
-host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd $(BUILD_HOST)/shelf-video
-target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd $(BUILD_TARGET)/shelf-video
+host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd $(BUILD_HOST)/shelf-video $(BUILD_HOST)/shelf-pymo $(BUILD_HOST)/shelf-ons
+target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd $(BUILD_TARGET)/shelf-video $(BUILD_TARGET)/shelf-pymo $(BUILD_TARGET)/shelf-ons
 test-daemon: $(BUILD_TARGET)/shelf-audiod_test $(BUILD_TARGET)/shelf-musicd_test
 video-test: $(BUILD_HOST)/video_test $(BUILD_TARGET)/video_test
 
@@ -261,6 +309,22 @@ $(BUILD_TARGET)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_HOST)/cpymo/%.o: $(CPYMO_DIR)/cpymo/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(CPYMO_HOST_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/cpymo/%.o: $(CPYMO_DIR)/cpymo/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(CPYMO_TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/emu/%.o: src/emu/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(PYMO_HOST_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/emu/%.o: src/emu/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(PYMO_TARGET_CFLAGS) -c $< -o $@
+
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_CJSON)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
@@ -296,6 +360,42 @@ $(BUILD_HOST)/shelf-video: $(HOST_VIDEO_PLAYER_OBJS) $(MPEG2_HOST_OBJS)
 
 $(BUILD_TARGET)/shelf-video: $(TARGET_VIDEO_PLAYER_OBJS) $(MPEG2_TARGET_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_HOST)/shelf-pymo: $(PYMO_HOST_OBJS) $(CPYMO_HOST_OBJS)
+	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-pymo: $(PYMO_TARGET_OBJS) $(CPYMO_TARGET_OBJS)
+	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+
+$(BUILD_HOST)/onscripter/%.o: $(ONS_DIR)/%.cpp
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(ONS_HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/onscripter/%.o: $(ONS_DIR)/%.cpp
+	@mkdir -p $(dir $@)
+	$(TARGET_CXX) $(ONS_TARGET_CXXFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/emu/ons_main.o: src/emu/ons_main.cpp
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(ONS_HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/emu/ons_main.o: src/emu/ons_main.cpp
+	@mkdir -p $(dir $@)
+	$(TARGET_CXX) $(ONS_TARGET_CXXFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/emu/ons_sdl.o: src/emu/ons_sdl.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(ONS_HOST_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/emu/ons_sdl.o: src/emu/ons_sdl.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(ONS_TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/shelf-ons: $(ONS_HOST_OBJS)
+	$(HOST_CXX) -o $@ $^ $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-ons: $(ONS_TARGET_OBJS)
+	$(TARGET_CXX) -o $@ $^ $(TARGET_LDFLAGS)
 
 clean:
 	rm -rf $(BUILD_HOST) $(BUILD_TARGET)
