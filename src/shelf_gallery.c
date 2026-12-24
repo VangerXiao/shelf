@@ -705,7 +705,8 @@ static void view_press_cb(lv_event_t * e)
         }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (!g_view_drag_active) return;
-        bool commit = code == LV_EVENT_RELEASED && abs(g_view_drag_dx) >= 100;
+        bool commit = code == LV_EVENT_RELEASED &&
+                      g_view_drag_dx * g_view_drag_dir <= -100;
         view_drag_end(commit);
     }
 }
