@@ -20,7 +20,7 @@ void shelf_wps_load(void)
 {
     if (g_loaded) return;
     g_loaded = true;
-    g_selected = 0;
+    g_selected = 1;
     char path[512];
     shelf_path(path, sizeof(path), "/wps_ui.cfg");
     FILE * f = fopen(path, "r");

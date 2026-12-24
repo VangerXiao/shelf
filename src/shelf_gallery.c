@@ -561,6 +561,7 @@ static void view_drag_swap_to_alt(void)
         int y = (SHELF_H - g_view_h) / 2;
         if (x < 0) x = 0;
         if (y < 0) y = 0;
+        lv_image_set_src(g_view_img, &g_view_dsc);
         lv_obj_set_pos(g_view_img, x, y);
         lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
     }

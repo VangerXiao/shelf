@@ -17,6 +17,8 @@
 #define PYMO_MAX_ITEMS 64
 #define PYMO_NAME_MAX 192
 #define PYMO_PATH_MAX 768
+#define PYMO_VIEW_GAMES 0
+#define PYMO_VIEW_SETTINGS 1
 
 typedef struct {
     char name[PYMO_NAME_MAX];
@@ -26,9 +28,15 @@ typedef struct {
 } pymo_item_t;
 
 static lv_obj_t * g_parent;
+static lv_obj_t * g_content;
 static lv_obj_t * g_list;
+static lv_obj_t * g_rows;
 static lv_obj_t * g_status;
 static lv_obj_t * g_empty;
+static lv_obj_t * g_bar;
+static lv_obj_t * g_bar_pills[2];
+static lv_obj_t * g_play_btn;
+static int g_view = PYMO_VIEW_GAMES;
 static pymo_item_t g_items[PYMO_MAX_ITEMS];
 static int g_count;
 
@@ -51,6 +59,51 @@ static void set_status(const char * text)
 {
     if (g_status) lv_label_set_text(g_status, text ? text : "");
 }
+
+static void pymo_last_file(char * out, size_t cap)
+{
+    shelf_path(out, cap, "/data/pymo/last.txt");
+}
+
+static bool pymo_read_last(char * out, size_t cap)
+{
+    char file[768];
+    pymo_last_file(file, sizeof(file));
+    FILE * f = fopen(file, "r");
+    if (!f) return false;
+    if (!fgets(out, (int) cap, f)) {
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    char * nl = strpbrk(out, "\r\n");
+    if (nl) *nl = '\0';
+    if (!out[0] || !shelf_pymo_is_game_dir(out)) return false;
+    return true;
+}
+
+static void pymo_remember(const char * path)
+{
+    if (!path || !path[0]) return;
+    char dir[768], file[800];
+    shelf_path(dir, sizeof(dir), "/data/pymo");
+    mkdir(dir, 0777);
+    pymo_last_file(file, sizeof(file));
+    FILE * f = fopen(file, "w");
+    if (!f) return;
+    fprintf(f, "%s\n", path);
+    fclose(f);
+}
+
+static void pymo_forget(void)
+{
+    char file[768];
+    pymo_last_file(file, sizeof(file));
+    unlink(file);
+}
+
+static void pymo_render(void);
+static void pymo_update_play_btn(void);
 
 static void clean_name(const char * dir, char * out, size_t cap)
 {
@@ -175,14 +228,17 @@ static void row_clicked_cb(lv_event_t * e)
     char msg[256];
     snprintf(msg, sizeof(msg), "正在启动：%s", g_items[idx].name);
     set_status(msg);
+    pymo_remember(g_items[idx].path);
+    pymo_update_play_btn();
     lv_refr_now(NULL);
     bool ok = shelf_pymo_launch(g_items[idx].path);
     set_status(ok ? "游戏已退出" : "无法启动 PyMO 模拟器（请确认已安装 shelf-pymo）");
+    pymo_update_play_btn();
 }
 
 static void rebuild_list(void)
 {
-    if (!g_list) return;
+    if (!g_list || !g_rows) return;
     g_count = 0;
     if (access("/card", F_OK) == 0) scan_base("/card");
     const char * env = getenv("SHELF_ROOT");
@@ -194,11 +250,11 @@ static void rebuild_list(void)
     if (g_count > 1)
         qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
 
-    lv_obj_clean(g_list);
+    lv_obj_clean(g_rows);
     for (int i = 0; i < g_count; i++) {
         pymo_item_t * it = &g_items[i];
         int y = i * 78;
-        lv_obj_t * row = v_obj(g_list, 0, y, 448, 70);
+        lv_obj_t * row = v_obj(g_rows, 0, y, 436, 70);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
@@ -234,79 +290,222 @@ static void rebuild_list(void)
     }
     if (g_count == 0 && g_empty) {
         lv_label_set_text(g_empty,
-                          "还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再点右上角刷新");
+                          "还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
         lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_empty);
     } else if (g_empty) {
         lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_t * spacer = v_obj(g_list, 0, g_count * 78 + 24, 1, 40);
+    lv_obj_t * spacer = v_obj(g_rows, 0, g_count * 78 + 24, 1, 40);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
-
-    char st[64];
-    snprintf(st, sizeof(st), "%d 个 PyMO 游戏", g_count);
-    set_status(st);
+    lv_obj_set_height(g_rows, g_count * 78 + 80);
 }
 
-static void refresh_cb(lv_event_t * e)
+static void pymo_update_play_btn(void)
+{
+    if (!g_play_btn) return;
+    char last[PYMO_PATH_MAX];
+    bool show = g_view == PYMO_VIEW_GAMES && pymo_read_last(last, sizeof(last));
+    if (show) lv_obj_remove_flag(g_play_btn, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(g_play_btn, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pymo_play_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    rebuild_list();
+    char last[PYMO_PATH_MAX];
+    if (!pymo_read_last(last, sizeof(last))) {
+        pymo_update_play_btn();
+        return;
+    }
+    lv_refr_now(NULL);
+    shelf_pymo_launch(last);
+    pymo_update_play_btn();
+}
+
+static void pymo_bar_refresh(void)
+{
+    if (!g_bar) return;
+    int selected = g_view == PYMO_VIEW_SETTINGS ? 1 : 0;
+    for (int i = 0; i < 2; i++) {
+        if (g_bar_pills[i])
+            lv_obj_set_style_bg_opa(g_bar_pills[i],
+                                    i == selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    lv_obj_move_foreground(g_bar);
+}
+
+static void pymo_bar_clicked_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int view = (int) (intptr_t) lv_event_get_user_data(e);
+    if (view < 0 || view > 1 || view == g_view) return;
+    g_view = view;
+    pymo_render();
+}
+
+static void pymo_bar_build(lv_obj_t * parent)
+{
+    g_bar = v_obj(parent, 120, 676, 240, 80);
+    light_surface(g_bar, LIGHT_SURFACE, 40);
+    lv_obj_set_style_shadow_width(g_bar, 16, 0);
+    lv_obj_set_style_shadow_color(g_bar, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_bar, 22, 0);
+    lv_obj_set_style_shadow_ofs_y(g_bar, 4, 0);
+    static const char * const icons[2] = {"play_arrow_fill", "settings"};
+    static const char * const labels[2] = {"游戏", "设置"};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t * item = v_obj(g_bar, 8 + i * 112, 0, 112, 80);
+        lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(item, pymo_bar_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * pill = v_obj(item, 24, 12, 64, 32);
+        lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+        light_surface(pill, LIGHT_SELECTED, 16);
+        lv_obj_set_style_bg_opa(pill, i == 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        light_icon(pill, icons[i], 20, 4, 24);
+        g_bar_pills[i] = pill;
+        lv_obj_t * label = lv_label_create(item);
+        lv_label_set_text(label, labels[i]);
+        set_font(label, g_font_12);
+        lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(label, 0, 48);
+        lv_obj_set_size(label, 112, 18);
+    }
+}
+
+static void pymo_play_build(lv_obj_t * parent)
+{
+    g_play_btn = v_obj(parent, 400, 596, 64, 64);
+    lv_obj_add_flag(g_play_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_play_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_play_btn, lv_color_hex(0x7A5CFF), 0);
+    lv_obj_set_style_bg_opa(g_play_btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_play_btn, 32, 0);
+    lv_obj_set_style_shadow_width(g_play_btn, 14, 0);
+    lv_obj_set_style_shadow_color(g_play_btn, lv_color_hex(0x7A5CFF), 0);
+    lv_obj_set_style_shadow_opa(g_play_btn, 90, 0);
+    lv_obj_add_event_cb(g_play_btn, pymo_play_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * icon = shelf_icon_create(g_play_btn, "play_arrow_fill", 20, 20, 24);
+    lv_obj_set_style_image_recolor(icon, lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_add_flag(g_play_btn, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pymo_rescan_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_view = PYMO_VIEW_GAMES;
+    pymo_render();
+}
+
+static void pymo_clear_last_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    pymo_forget();
+    pymo_update_play_btn();
+    pymo_render();
+}
+
+static void pymo_render(void)
+{
+    if (!g_content) return;
+    lv_obj_clean(g_content);
+    g_list = NULL;
+    g_rows = NULL;
+    g_empty = NULL;
+    if (g_view == PYMO_VIEW_SETTINGS) {
+        g_list = v_obj(g_content, 0, 0, SHELF_W, SHELF_H);
+        lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
+        light_title(g_list, "PyMO 设置", 77);
+
+        lv_obj_t * rescan = v_obj(g_list, 22, 227, 436, 77);
+        light_surface(rescan, 0xFAF9FC, 24);
+        lv_obj_add_flag(rescan, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(rescan, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(rescan, pymo_rescan_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * rl = lv_label_create(rescan);
+        lv_label_set_text(rl, "重新扫描游戏");
+        set_font(rl, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(rl, 18, 20);
+
+        char last[PYMO_PATH_MAX];
+        bool has_last = pymo_read_last(last, sizeof(last));
+        if (has_last) {
+            lv_obj_t * clear = v_obj(g_list, 22, 320, 436, 77);
+            light_surface(clear, 0xFAF9FC, 24);
+            lv_obj_add_flag(clear, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(clear, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            lv_obj_add_event_cb(clear, pymo_clear_last_cb, LV_EVENT_SHORT_CLICKED, NULL);
+            lv_obj_t * cl = lv_label_create(clear);
+            lv_label_set_text(cl, "清除上次游戏");
+            set_font(cl, g_font_24 ? g_font_24 : g_font_18);
+            lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
+            lv_obj_set_pos(cl, 18, 20);
+        }
+
+        lv_obj_t * note = lv_label_create(g_list);
+        lv_label_set_text(note, "重新扫描会按 Games 目录刷新游戏列表。\n清除上次游戏后，游戏页右侧的快速恢复按钮会隐藏。");
+        set_font(note, g_font_14);
+        lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(note, 30, has_last ? 426 : 330);
+        lv_obj_set_size(note, 420, 90);
+        lv_obj_t * spacer = v_obj(g_list, 0, 560, 1, 80);
+        lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        g_list = v_obj(g_content, 22, 0, 436, SHELF_H);
+        lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_t * title = light_title(g_list, "PyMO", 77);
+        lv_obj_set_x(title, 6);
+        g_rows = v_obj(g_list, 0, 150, 436, 1);
+        lv_obj_set_style_bg_opa(g_rows, LV_OPA_TRANSP, 0);
+        lv_obj_clear_flag(g_rows, LV_OBJ_FLAG_CLICKABLE);
+        g_empty = lv_label_create(g_list);
+        set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_empty, 0, 360);
+        lv_obj_set_size(g_empty, 436, 140);
+        lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
+        rebuild_list();
+    }
+    pymo_bar_refresh();
+    pymo_update_play_btn();
 }
 
 static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
     g_parent = parent;
+    g_content = NULL;
     g_list = NULL;
+    g_rows = NULL;
     g_status = NULL;
     g_empty = NULL;
+    g_bar = NULL;
+    g_play_btn = NULL;
+    g_view = PYMO_VIEW_GAMES;
+    memset(g_bar_pills, 0, sizeof(g_bar_pills));
 
     light_page(parent);
-    light_title(parent, "PyMO", 52);
-
-    lv_obj_t * refresh = v_obj(parent, 360, 62, 102, 40);
-    lv_obj_add_flag(refresh, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(refresh, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(refresh, lv_color_hex(0x7A5CFF), 0);
-    lv_obj_set_style_bg_opa(refresh, 230, 0);
-    lv_obj_set_style_radius(refresh, 14, 0);
-    lv_obj_add_event_cb(refresh, refresh_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * rl = lv_label_create(refresh);
-    lv_label_set_text(rl, "刷新");
-    set_font(rl, g_font_14);
-    lv_obj_set_style_text_color(rl, lv_color_white(), 0);
-    lv_obj_center(rl);
-
-    g_status = lv_label_create(parent);
-    lv_label_set_text(g_status, "");
-    set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_status, 28, 130);
-    lv_obj_set_size(g_status, 430, 20);
-
-    g_list = lv_obj_create(parent);
-    lv_obj_remove_style_all(g_list);
-    lv_obj_set_pos(g_list, 16, 164);
-    lv_obj_set_size(g_list, 448, SHELF_H - 164 - 56);
-    lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(g_list, 0, 0);
-    lv_obj_set_style_pad_all(g_list, 0, 0);
-    lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
-
-    g_empty = lv_label_create(parent);
-    set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_empty, 16, 164 + 150);
-    lv_obj_set_size(g_empty, 448, 140);
-    lv_label_set_text(g_empty, "");
-    lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-
-    rebuild_list();
+    g_content = v_obj(parent, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_clear_flag(g_content, LV_OBJ_FLAG_CLICKABLE);
+    pymo_play_build(parent);
+    pymo_render();
+    pymo_bar_build(parent);
+    pymo_bar_refresh();
+    pymo_update_play_btn();
 }
 
 static void app_tick(void)
@@ -317,9 +516,14 @@ static void app_destroy(void)
 {
     shelf_ime_hide();
     g_parent = NULL;
+    g_content = NULL;
     g_list = NULL;
+    g_rows = NULL;
     g_status = NULL;
     g_empty = NULL;
+    g_bar = NULL;
+    g_play_btn = NULL;
+    memset(g_bar_pills, 0, sizeof(g_bar_pills));
     g_count = 0;
 }
 

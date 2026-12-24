@@ -27,7 +27,9 @@ static uint16_t frame[W * H];
 static uint32_t fake_tick;
 static int g_fake_ptr_x;
 static int g_fake_ptr_y;
+static int g_fake_ptr_stop_x;
 static int g_fake_ptr_stop_y;
+static int g_fake_ptr_auto_dx;
 static int g_fake_ptr_auto_dy;
 static bool g_fake_ptr_down;
 static lv_indev_t * g_fake_ptr;
@@ -41,6 +43,14 @@ static void fake_ptr_read(lv_indev_t * indev, lv_indev_data_t * data)
             (g_fake_ptr_auto_dy > 0 && g_fake_ptr_y >= g_fake_ptr_stop_y)) {
             g_fake_ptr_y = g_fake_ptr_stop_y;
             g_fake_ptr_auto_dy = 0;
+        }
+    }
+    if (g_fake_ptr_down && g_fake_ptr_auto_dx) {
+        g_fake_ptr_x += g_fake_ptr_auto_dx;
+        if ((g_fake_ptr_auto_dx < 0 && g_fake_ptr_x <= g_fake_ptr_stop_x) ||
+            (g_fake_ptr_auto_dx > 0 && g_fake_ptr_x >= g_fake_ptr_stop_x)) {
+            g_fake_ptr_x = g_fake_ptr_stop_x;
+            g_fake_ptr_auto_dx = 0;
         }
     }
     data->point.x = g_fake_ptr_x;
@@ -80,12 +90,55 @@ static void fake_swipe_up(int x, int from_y, int to_y)
     g_fake_ptr_x = x;
     g_fake_ptr_y = from_y;
     g_fake_ptr_stop_y = to_y;
+    g_fake_ptr_auto_dx = 0;
     g_fake_ptr_auto_dy = from_y > to_y ? -8 : 8;
     g_fake_ptr_down = true;
     advance(400);
     g_fake_ptr_auto_dy = 0;
     g_fake_ptr_down = false;
     advance(50);
+}
+
+static void fake_drag(int x0, int y0, int x1, int y1)
+{
+    if (!g_fake_ptr) {
+        g_fake_ptr = lv_indev_create();
+        lv_indev_set_type(g_fake_ptr, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
+        lv_indev_set_display(g_fake_ptr, lv_display_get_default());
+    }
+    g_fake_ptr_x = x0;
+    g_fake_ptr_y = y0;
+    g_fake_ptr_stop_x = x1;
+    g_fake_ptr_stop_y = y1;
+    g_fake_ptr_auto_dx = x0 < x1 ? 8 : -8;
+    g_fake_ptr_auto_dy = y0 < y1 ? 8 : -8;
+    g_fake_ptr_down = true;
+    advance(500);
+    g_fake_ptr_auto_dx = 0;
+    g_fake_ptr_auto_dy = 0;
+    g_fake_ptr_down = false;
+    advance(400);
+}
+
+static void fake_drag_hold(int x0, int y0, int x1, int y1)
+{
+    if (!g_fake_ptr) {
+        g_fake_ptr = lv_indev_create();
+        lv_indev_set_type(g_fake_ptr, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
+        lv_indev_set_display(g_fake_ptr, lv_display_get_default());
+    }
+    g_fake_ptr_x = x0;
+    g_fake_ptr_y = y0;
+    g_fake_ptr_stop_x = x1;
+    g_fake_ptr_stop_y = y1;
+    g_fake_ptr_auto_dx = x0 < x1 ? 8 : -8;
+    g_fake_ptr_auto_dy = y0 < y1 ? 8 : -8;
+    g_fake_ptr_down = true;
+    advance(300);
+    g_fake_ptr_auto_dx = 0;
+    g_fake_ptr_auto_dy = 0;
 }
 
 static lv_obj_t * find_label(lv_obj_t * obj, const char * text)
@@ -701,7 +754,8 @@ int main(int argc, char ** argv)
         return 0;
     }
 
-    if (strcmp(only, "gallery-view") == 0 || strcmp(only, "gallery-info") == 0) {
+    if (strcmp(only, "gallery-view") == 0 || strcmp(only, "gallery-info") == 0 ||
+        strcmp(only, "gallery-swipe") == 0 || strcmp(only, "gallery-hold") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("photos");
@@ -719,6 +773,12 @@ int main(int argc, char ** argv)
             click_label("信息");
             advance(400);
             save(dir, "gallery_info.raw");
+        } else if (strcmp(only, "gallery-swipe") == 0) {
+            fake_drag(400, 400, 120, 400);
+            save(dir, "gallery_swipe.raw");
+        } else if (strcmp(only, "gallery-hold") == 0) {
+            fake_drag_hold(400, 400, 120, 400);
+            save(dir, "gallery_hold.raw");
         } else {
             save(dir, "gallery_view.raw");
         }
@@ -849,6 +909,15 @@ int main(int argc, char ** argv)
         shelf_preview_open_app("music");
         advance(700);
         save(dir, "app.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "ons") == 0 || strcmp(only, "pymo") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app(only);
+        advance(700);
+        save(dir, only[0] == 'o' ? "ons.raw" : "pymo.raw");
         return 0;
     }
 

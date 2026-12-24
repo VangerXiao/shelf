@@ -399,6 +399,13 @@ static bool g_wps_open;
 static bool g_wps_lyrics_mode;
 static int g_wps_layout;
 static int g_wps_last_state = -1;
+static int g_wps_lyrics_start = -1;
+static int g_wps_lyrics_active = -2;
+static int g_wps_lyrics_next_start;
+static int g_wps_lyrics_next_active;
+static int g_wps_lyrics_anim_dir;
+static bool g_wps_lyrics_animating;
+static char g_wps_lyrics_track_key[800];
 
 static lv_obj_t * g_queue_sheet;
 static lv_obj_t * g_queue_list;
@@ -6136,7 +6143,7 @@ static void wps_cover_anim_exec(void * var, int32_t v)
 static void wps_cover_target(bool lyrics, int * x, int * y, int * w, int * h)
 {
     if (lyrics) {
-        *x = 346; *y = 86; *w = 92; *h = 92;
+        *x = 24; *y = 86; *w = 92; *h = 92;
         return;
     }
     if (g_wps_layout == 1) {
@@ -6217,12 +6224,12 @@ static void wps_apply_layout(void)
     wps_cover_target(g_wps_lyrics_mode, &x, &y, &w, &h);
     wps_cover_move(x, y, w, h, false);
     if (g_wps_lyrics_mode) {
-        lv_obj_set_pos(g_wps_title, 24, 112);
-        lv_obj_set_size(g_wps_title, 300, 30);
+        lv_obj_set_pos(g_wps_title, 132, 92);
+        lv_obj_set_size(g_wps_title, 324, 30);
         lv_obj_set_style_text_align(g_wps_title, LV_TEXT_ALIGN_LEFT, 0);
         set_font(g_wps_title, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_pos(g_wps_artist, 24, 146);
-        lv_obj_set_size(g_wps_artist, 300, 20);
+        lv_obj_set_pos(g_wps_artist, 132, 128);
+        lv_obj_set_size(g_wps_artist, 324, 20);
         lv_obj_set_style_text_align(g_wps_artist, LV_TEXT_ALIGN_LEFT, 0);
     } else {
         int ty = g_wps_layout == 1 ? 486 : (g_wps_layout == 2 ? 344 : 468);
@@ -6346,6 +6353,9 @@ static void wps_close_cb(lv_event_t * e)
 static void wps_build(void)
 {
     if (g_wps_root) return;
+    g_wps_lyrics_start = -1;
+    g_wps_lyrics_active = -2;
+    g_wps_lyrics_track_key[0] = '\0';
     g_wps_root = ui_obj(g_parent_page, 0, 0, SHELF_W, SHELF_H);
     lv_obj_add_flag(g_wps_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_wps_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -6517,11 +6527,92 @@ static void wps_build(void)
     wps_apply_layout();
 }
 
+static void wps_lyrics_apply(int start, int active, bool set_y)
+{
+    for (int i = 0; i < LYRIC_SLOTS; i++) {
+        lv_obj_t * lbl = g_wps_lyrics_labels[i];
+        if (!lbl) continue;
+        int idx = start + i;
+        if (idx < 0 || idx >= g_lyrics.count) {
+            lv_obj_add_flag(lbl, LV_OBJ_FLAG_HIDDEN);
+            if (set_y) lv_obj_set_y(lbl, 6 + i * 48);
+            continue;
+        }
+        lv_obj_remove_flag(lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(lbl, g_lyrics.lines[idx].text);
+        if (set_y) lv_obj_set_y(lbl, 6 + i * 48);
+        bool cur = idx == active;
+        set_font(lbl, cur && g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(lbl, cur ? lv_color_white() : lv_color_hex(0x9AA6B8), 0);
+        lv_obj_set_style_text_opa(lbl, cur ? LV_OPA_COVER : 180, 0);
+    }
+}
+
+static void wps_lyrics_anim_exec(void * var, int32_t v)
+{
+    (void) var;
+    for (int i = 0; i < LYRIC_SLOTS; i++) {
+        lv_obj_t * lbl = g_wps_lyrics_labels[i];
+        if (!lbl) continue;
+        lv_obj_set_y(lbl, 6 + i * 48 + g_wps_lyrics_anim_dir * 48 * v / 1000);
+    }
+}
+
+static void wps_lyrics_anim_done(lv_anim_t * a)
+{
+    (void) a;
+    if (g_wps_lyrics_anim_dir < 0) {
+        lv_obj_t * first = g_wps_lyrics_labels[0];
+        for (int i = 0; i < LYRIC_SLOTS - 1; i++)
+            g_wps_lyrics_labels[i] = g_wps_lyrics_labels[i + 1];
+        g_wps_lyrics_labels[LYRIC_SLOTS - 1] = first;
+    } else {
+        lv_obj_t * last = g_wps_lyrics_labels[LYRIC_SLOTS - 1];
+        for (int i = LYRIC_SLOTS - 1; i > 0; i--)
+            g_wps_lyrics_labels[i] = g_wps_lyrics_labels[i - 1];
+        g_wps_lyrics_labels[0] = last;
+    }
+    g_wps_lyrics_start = g_wps_lyrics_next_start;
+    g_wps_lyrics_active = g_wps_lyrics_next_active;
+    g_wps_lyrics_animating = false;
+    wps_lyrics_apply(g_wps_lyrics_start, g_wps_lyrics_active, true);
+}
+
+static void wps_lyrics_scroll_start(int new_start, int new_active)
+{
+    if (!g_wps_lyrics_panel || g_wps_lyrics_animating) return;
+    g_wps_lyrics_next_start = new_start;
+    g_wps_lyrics_next_active = new_active;
+    g_wps_lyrics_anim_dir = new_start > g_wps_lyrics_start ? -1 : 1;
+    g_wps_lyrics_animating = true;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_wps_lyrics_panel);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_time(&a, 220);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, wps_lyrics_anim_exec);
+    lv_anim_set_completed_cb(&a, wps_lyrics_anim_done);
+    lv_anim_start(&a);
+}
+
 static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
 {
     if (!g_wps_lyrics_panel) return;
+    if (strcmp(g_wps_lyrics_track_key, g_lyrics_track_key) != 0) {
+        snprintf(g_wps_lyrics_track_key, sizeof(g_wps_lyrics_track_key), "%s",
+                 g_lyrics_track_key);
+        lv_anim_delete(g_wps_lyrics_panel, wps_lyrics_anim_exec);
+        g_wps_lyrics_animating = false;
+        g_wps_lyrics_start = -1;
+        g_wps_lyrics_active = -2;
+    }
     bool stopped = !have_track || st->state == SHELF_AUDIO_STOPPED;
     if (stopped || g_lyrics.count == 0) {
+        lv_anim_delete(g_wps_lyrics_panel, wps_lyrics_anim_exec);
+        g_wps_lyrics_animating = false;
+        g_wps_lyrics_start = -1;
+        g_wps_lyrics_active = -2;
         for (int i = 0; i < LYRIC_SLOTS; i++) {
             if (g_wps_lyrics_labels[i])
                 lv_obj_add_flag(g_wps_lyrics_labels[i], LV_OBJ_FLAG_HIDDEN);
@@ -6540,21 +6631,15 @@ static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
     int max_start = g_lyrics.count - LYRIC_SLOTS;
     if (max_start < 0) max_start = 0;
     if (start > max_start) start = max_start;
-    for (int i = 0; i < LYRIC_SLOTS; i++) {
-        lv_obj_t * lbl = g_wps_lyrics_labels[i];
-        if (!lbl) continue;
-        int idx = start + i;
-        if (idx < 0 || idx >= g_lyrics.count) {
-            lv_obj_add_flag(lbl, LV_OBJ_FLAG_HIDDEN);
-            continue;
-        }
-        lv_obj_remove_flag(lbl, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(lbl, g_lyrics.lines[idx].text);
-        bool cur = idx == active;
-        set_font(lbl, cur && g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(lbl, cur ? lv_color_white() : lv_color_hex(0x9AA6B8), 0);
-        lv_obj_set_style_text_opa(lbl, cur ? LV_OPA_COVER : 180, 0);
+    if (g_wps_lyrics_animating) return;
+    if (g_wps_lyrics_start >= 0 && g_lyrics.count > LYRIC_SLOTS &&
+        (start == g_wps_lyrics_start + 1 || start == g_wps_lyrics_start - 1)) {
+        wps_lyrics_scroll_start(start, active);
+        return;
     }
+    g_wps_lyrics_start = start;
+    g_wps_lyrics_active = active;
+    wps_lyrics_apply(start, active, true);
 }
 
 static void wps_update(const shelf_audio_state_t * st, bool have_track)
