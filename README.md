@@ -1,3 +1,4 @@
+### This project is still in the prototype development stage and is currently unusable. Some parts that might not be under GPLv3 haven't had their full licenses listed yet. Please wait for me to organize the licenses when the project is finished. Really sorry about that.
 # Shelf
 
 A phone-style launcher / app shell for the HiBy R1, running on the stock 4.4.94
