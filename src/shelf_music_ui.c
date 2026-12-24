@@ -2456,6 +2456,7 @@ typedef struct {
     lv_obj_t * sub;
     col_art_slot_t art;
     int bound;
+    int slot_row;
 } col_card_t;
 
 typedef struct {
@@ -2466,6 +2467,7 @@ typedef struct {
     lv_obj_t * q_hires;
     col_art_slot_t art;
     int bound;
+    int slot_row;
 } col_row_t;
 
 static lv_obj_t * g_col_page;
@@ -2490,6 +2492,7 @@ static int g_col_count;
 static int g_col_filtered_count;
 static int g_col_mode = COL_MODE_ARTISTS;
 static int g_col_content_top = COL_HEADER_H;
+static int g_col_header_collapse = -1;
 typedef struct {
     int scroll;
     char query[64];
@@ -2895,6 +2898,8 @@ static void col_header_update(void)
     if (sy < 0) sy = 0;
     int collapse = sy;
     if (collapse > COL_COLLAPSE) collapse = COL_COLLAPSE;
+    if (collapse == g_col_header_collapse) return;
+    g_col_header_collapse = collapse;
     int title_y = 77 - collapse;
     int search_y = 166 - collapse;
     if (g_col_title) {
@@ -2909,20 +2914,21 @@ static void col_header_update(void)
         if (g_col_mode == COL_MODE_ALBUMS && menu_y < 18) menu_y = 18;
         lv_obj_set_y(g_col_menu, menu_y);
     }
-    if (g_col_header_bg) lv_obj_set_height(g_col_header_bg, search_y + 66);
 }
 
 static void col_bind_card(col_card_t * card, int display_index)
 {
     if (!card || !card->box) return;
     if (display_index < 0 || display_index >= g_col_filtered_count) {
-        lv_obj_add_flag(card->box, LV_OBJ_FLAG_HIDDEN);
+        if (!lv_obj_has_flag(card->box, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(card->box, LV_OBJ_FLAG_HIDDEN);
         card->bound = -1;
         return;
     }
     int idx = g_col_filtered[display_index];
     col_item_t * it = &g_col_items[idx];
-    lv_obj_remove_flag(card->box, LV_OBJ_FLAG_HIDDEN);
+    if (lv_obj_has_flag(card->box, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_remove_flag(card->box, LV_OBJ_FLAG_HIDDEN);
     if (card->bound != display_index) {
         card->bound = display_index;
         lv_label_set_text(card->title, it->name);
@@ -2937,13 +2943,15 @@ static void col_bind_row(col_row_t * row, int display_index)
 {
     if (!row || !row->box) return;
     if (display_index < 0 || display_index >= g_col_filtered_count) {
-        lv_obj_add_flag(row->box, LV_OBJ_FLAG_HIDDEN);
+        if (!lv_obj_has_flag(row->box, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(row->box, LV_OBJ_FLAG_HIDDEN);
         row->bound = -1;
         return;
     }
     int idx = g_col_filtered[display_index];
     col_item_t * it = &g_col_items[idx];
-    lv_obj_remove_flag(row->box, LV_OBJ_FLAG_HIDDEN);
+    if (lv_obj_has_flag(row->box, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_remove_flag(row->box, LV_OBJ_FLAG_HIDDEN);
     if (row->bound != display_index) {
         row->bound = display_index;
         lv_label_set_text(row->title, it->name);
@@ -2999,9 +3007,10 @@ static void col_render(void)
         for (int i = 0; i < COL_ROW_POOL; i++) {
             int row = first + ((i - first) % COL_ROW_POOL + COL_ROW_POOL) % COL_ROW_POOL;
             col_bind_row(&g_col_rows[i], row < count ? row : -1);
-            if (row < count) {
+            if (row < count && g_col_rows[i].slot_row != row) {
                 lv_obj_set_pos(g_col_rows[i].box, COL_CARD_X,
                                g_col_content_top + row * COL_ROW_STEP);
+                g_col_rows[i].slot_row = row;
             }
         }
         if (count > 0 && first < count) top = first;
@@ -3017,10 +3026,11 @@ static void col_render(void)
             int col = i % 2;
             int idx = row * 2 + col;
             col_bind_card(&g_col_cards[i], idx < count ? idx : -1);
-            if (idx < count) {
+            if (idx < count && g_col_cards[i].slot_row != row) {
                 lv_obj_set_pos(g_col_cards[i].box,
                                COL_CARD_X + col * (COL_CARD_W + COL_CARD_GAP),
                                g_col_content_top + row * COL_CARD_STEP);
+                g_col_cards[i].slot_row = row;
             }
         }
         if (count > 0 && first_row * 2 < count) top = first_row * 2;
@@ -3067,6 +3077,7 @@ static void col_filter(void)
         lv_obj_set_height(g_col_spacer, h);
     }
     g_col_index_current = -1;
+    g_col_header_collapse = -1;
     lv_obj_scroll_to_y(g_col_scroll, 0, LV_ANIM_OFF);
     col_header_update();
     col_render();
@@ -3095,6 +3106,7 @@ static void col_restore_state(int mode)
         g_col_search_ignore = false;
         col_filter();
     }
+    g_col_header_collapse = -1;
     lv_obj_scroll_to_y(g_col_scroll, s->scroll, LV_ANIM_OFF);
     col_header_update();
     col_render();
@@ -3361,6 +3373,7 @@ static void col_clear_pools(void)
         col_card_t * c = &g_col_cards[i];
         if (c->box) lv_obj_add_flag(c->box, LV_OBJ_FLAG_HIDDEN);
         c->bound = -1;
+        c->slot_row = -1;
         c->art.gen++;
         c->art.need = false;
         if (c->art.img) {
@@ -3374,6 +3387,7 @@ static void col_clear_pools(void)
         col_row_t * r = &g_col_rows[i];
         if (r->box) lv_obj_add_flag(r->box, LV_OBJ_FLAG_HIDDEN);
         r->bound = -1;
+        r->slot_row = -1;
         r->art.gen++;
         r->art.need = false;
         if (r->art.img) {
@@ -3524,6 +3538,7 @@ static void col_build(lv_obj_t * parent)
         lv_obj_set_pos(c->sub, 16, 206);
         lv_obj_set_size(c->sub, 164, 18);
         c->bound = -1;
+        c->slot_row = -1;
     }
 
     for (int i = 0; i < COL_ROW_POOL; i++) {
@@ -3568,6 +3583,7 @@ static void col_build(lv_obj_t * parent)
         lv_obj_set_size(r->q_hires, 48, 20);
         lv_obj_add_flag(r->q_hires, LV_OBJ_FLAG_HIDDEN);
         r->bound = -1;
+        r->slot_row = -1;
     }
 
     g_col_header_bg = ui_obj(g_col_page, 0, 0, SHELF_W, 232);
@@ -3718,6 +3734,7 @@ static void col_reset(void)
     g_col_artist[0] = '\0';
     g_col_search_ignore = false;
     g_col_content_top = COL_HEADER_H;
+    g_col_header_collapse = -1;
     memset(g_col_view_state, 0, sizeof(g_col_view_state));
 }
 
