@@ -105,10 +105,10 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
         if (nl) *nl = '\0';
         if (line[0] == '\0') continue;
 
-        char * field[9];
+        char * field[10];
         int nf = 0;
         char * p = line;
-        while (nf < 9) {
+        while (nf < 10) {
             field[nf++] = p;
             char * tab = strchr(p, '\t');
             if (!tab) break;
@@ -137,6 +137,7 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
         t->track = atoi(field[6]);
         if (nf > 7) snprintf(t->album_artist, sizeof(t->album_artist), "%s", field[7]);
         if (nf > 8) t->disc = atoi(field[8]);
+        if (nf > 9) t->sample_rate = (uint32_t) strtoul(field[9], NULL, 10);
         n++;
     }
     fclose(f);

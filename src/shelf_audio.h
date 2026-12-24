@@ -50,6 +50,7 @@ typedef struct {
     char album_artist[SHELF_ALBUM_ARTIST_LEN];
     uint64_t duration_ms;
     char format[8];
+    uint32_t sample_rate;
     int track;
     int disc;
 } shelf_audio_track_t;
