@@ -204,6 +204,18 @@ static void write_list(daemon_t * d)
     rename(SHELFD_LIST ".tmp", SHELFD_LIST);
 }
 
+static void write_queue_file(const char * path, const int * queue, int count)
+{
+    char tmp[SHELF_PATH_LEN + 8];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return;
+    for (int i = 0; i < count && queue; i++)
+        fprintf(f, "%d\n", queue[i]);
+    fclose(f);
+    rename(tmp, path);
+}
+
 static void write_queue(daemon_t * d)
 {
     int count, qpos;
@@ -214,12 +226,12 @@ static void write_queue(daemon_t * d)
     queue = d->queue;
     pthread_mutex_unlock(&d->lock);
     (void) qpos;
-    FILE * f = fopen(SHELFD_QUEUE ".tmp", "w");
-    if (!f) return;
-    for (int i = 0; i < count && queue; i++)
-        fprintf(f, "%d\n", queue[i]);
-    fclose(f);
-    rename(SHELFD_QUEUE ".tmp", SHELFD_QUEUE);
+    write_queue_file(SHELFD_QUEUE, queue, count);
+    if (count > 0) {
+        char path[SHELF_PATH_LEN];
+        shelf_path(path, sizeof(path), "/data/last_queue");
+        write_queue_file(path, queue, count);
+    }
 }
 
 static void write_state(daemon_t * d)
@@ -1264,6 +1276,59 @@ static bool queue_load_file_locked(daemon_t * d)
     return true;
 }
 
+/* Restore the last non-empty playback queue without automatically activating it
+ * at boot. A fresh boot still starts with no active queue; pressing play or
+ * opening WPS asks for this list explicitly. */
+static bool queue_load_saved_locked(daemon_t * d)
+{
+    if (d->queue_count > 0) return false;
+    char path[SHELF_PATH_LEN];
+    shelf_path(path, sizeof(path), "/data/last_queue");
+    int cap = 64, n = 0;
+    int * list = NULL;
+    FILE * f = fopen(path, "r");
+    if (f) {
+        list = (int *) malloc((size_t) cap * sizeof(int));
+        if (list) {
+            char line[64];
+            while (fgets(line, sizeof(line), f)) {
+                int idx = atoi(line);
+                if (idx < 0 || idx >= d->total) continue;
+                if (n == cap) {
+                    int ncap = cap * 2;
+                    int * grown = (int *) realloc(list, (size_t) ncap * sizeof(int));
+                    if (!grown) break;
+                    list = grown;
+                    cap = ncap;
+                }
+                list[n++] = idx;
+            }
+        }
+        fclose(f);
+    }
+    if (n > 0 && d->track >= 0 && queue_find_locked(d, d->track) < 0) {
+        free(list);
+        list = NULL;
+        n = 0;
+    }
+    if (n <= 0) {
+        if (d->total <= 0) {
+            free(list);
+            return false;
+        }
+        list = (int *) malloc((size_t) d->total * sizeof(int));
+        if (!list) return false;
+        for (int i = 0; i < d->total; i++) list[i] = i;
+        n = d->total;
+    }
+    free(d->queue);
+    d->queue = list;
+    d->queue_count = n;
+    int pos = queue_find_locked(d, d->track);
+    d->qpos = pos >= 0 ? pos : 0;
+    return true;
+}
+
 static void path_format_name(const char * path, char out[8])
 {
     const char * dot = path ? strrchr(path, '.') : NULL;
@@ -1380,6 +1445,11 @@ static void handle_command(daemon_t * d, char * line)
         }
     } else if (strcmp(line, "queue_load") == 0) {
         if (queue_load_file_locked(d)) {
+            save = true;
+            save_queue = true;
+        }
+    } else if (strcmp(line, "queue_restore") == 0) {
+        if (queue_load_saved_locked(d)) {
             save = true;
             save_queue = true;
         }

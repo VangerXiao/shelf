@@ -214,6 +214,7 @@ static lv_obj_t * g_home_mini_play;
 static lv_obj_t * g_home_mini_art;
 static lv_obj_t * g_home_appbar;
 static lv_obj_t * g_home_hero;
+static lv_obj_t * g_home_hero_heading;
 static lv_obj_t * g_home_hero_img;
 static lv_obj_t * g_home_hero_title;
 static lv_obj_t * g_home_hero_artist;
@@ -263,6 +264,7 @@ static lv_obj_t * g_album_heading;
 static int g_home_current = -1;
 static int g_home_playing = -1;
 static char g_home_title_cache[256];
+static char g_home_hero_heading_cache[32];
 static lv_obj_t * g_home_artists_row;
 static lv_obj_t * g_home_albums_row;
 static bool g_home_appbar_shown;
@@ -678,21 +680,33 @@ static void play_with_queue(int id)
     shelf_audio_command("play %d", id);
 }
 
+static void maybe_restore_last_queue(void)
+{
+    shelf_audio_state_t st;
+    memset(&st, 0, sizeof(st));
+    if (!shelf_audio_read_state(&st)) return;
+    if (st.queue > 0) return;
+    shelf_audio_command("queue_restore");
+}
+
 static void play_clicked_cb(lv_event_t * e)
 {
     (void) e;
+    maybe_restore_last_queue();
     shelf_audio_command("toggle");
 }
 
 static void prev_clicked_cb(lv_event_t * e)
 {
     (void) e;
+    maybe_restore_last_queue();
     shelf_audio_command("prev");
 }
 
 static void next_clicked_cb(lv_event_t * e)
 {
     (void) e;
+    maybe_restore_last_queue();
     shelf_audio_command("next");
 }
 
@@ -1763,12 +1777,14 @@ static void home_scroll_cb(lv_event_t * e)
 static void home_mini_play_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    maybe_restore_last_queue();
     shelf_audio_command("toggle");
 }
 
 static void home_mini_next_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    maybe_restore_last_queue();
     shelf_audio_command("next");
 }
 
@@ -2042,18 +2058,21 @@ static void home_bar_gesture_cb(lv_event_t * e)
 static void home_hero_toggle_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    maybe_restore_last_queue();
     shelf_audio_command("toggle");
 }
 
 static void home_hero_prev_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    maybe_restore_last_queue();
     shelf_audio_command("prev");
 }
 
 static void home_hero_next_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    maybe_restore_last_queue();
     shelf_audio_command("next");
 }
 
@@ -4035,7 +4054,7 @@ static void build_home_page_light(lv_obj_t * parent)
     lv_obj_add_event_cb(g_home_scroll, home_light_scroll_cb, LV_EVENT_SCROLL, NULL);
 
     light_title(g_home_scroll, "音乐", 77);
-    home_light_heading(g_home_scroll, 28, 205, "正在播放");
+    g_home_hero_heading = home_light_heading(g_home_scroll, 28, 205, "上一次播放");
     home_light_build_hero(g_home_scroll);
 
     g_artist_heading = home_light_heading(g_home_scroll, 26, 487, "艺人");
@@ -4532,6 +4551,12 @@ static void home_bar_update(const shelf_audio_state_t * st)
 static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
 {
     home_bar_update(st);
+    if (g_home_hero_heading) {
+        const char * heading = (st && st->state == SHELF_AUDIO_PLAYING) ?
+                               "正在播放" : "上一次播放";
+        set_label_if_changed(g_home_hero_heading, g_home_hero_heading_cache,
+                             sizeof(g_home_hero_heading_cache), heading);
+    }
     if (!g_home_hero || !g_home_hero_title || !g_home_hero_artist) return;
     const char * title = "暂无播放";
     const char * artist = "从曲库选择音乐";
@@ -4845,8 +4870,13 @@ static void wps_gesture_cb(lv_event_t * e)
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_LEFT) shelf_audio_command("next");
-    else if (dir == LV_DIR_RIGHT) shelf_audio_command("prev");
+    if (dir == LV_DIR_LEFT) {
+        maybe_restore_last_queue();
+        shelf_audio_command("next");
+    } else if (dir == LV_DIR_RIGHT) {
+        maybe_restore_last_queue();
+        shelf_audio_command("prev");
+    }
 }
 
 static void wps_press_cb(lv_event_t * e)
@@ -5193,6 +5223,7 @@ static void open_wps(void)
 {
     if (!g_wps_root) wps_build();
     if (!g_wps_root) return;
+    maybe_restore_last_queue();
     g_wps_open = true;
     g_wps_lyrics_mode = false;
     g_wps_layout = shelf_wps_get();
@@ -6084,6 +6115,7 @@ void shelf_music_ui_reset(void)
     g_home_mini_art = NULL;
     g_home_appbar = NULL;
     g_home_hero = NULL;
+    g_home_hero_heading = NULL;
     g_home_hero_img = NULL;
     g_home_hero_title = NULL;
     g_home_hero_artist = NULL;
@@ -6122,6 +6154,7 @@ void shelf_music_ui_reset(void)
     g_home_artists_row = NULL;
     g_home_albums_row = NULL;
     g_home_appbar_shown = false;
+    g_home_hero_heading_cache[0] = '\0';
     g_home_hero_cover_key[0] = '\0';
     g_home_hero_cover_src[0] = '\0';
     g_home_tracks_built = false;
