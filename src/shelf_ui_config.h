@@ -6,6 +6,7 @@
  * 1 = vertical (new page slides in from below) */
 #define SHELF_UI_TRANSITION_HORIZONTAL 0
 #define SHELF_UI_TRANSITION_VERTICAL 1
+#define SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH 2
 
 void shelf_ui_config_load(void);
 int shelf_ui_transition_style(void);

@@ -1,8 +1,6 @@
 #define _GNU_SOURCE
 #include "shelf_light.h"
 #include "shelf_app_api.h"
-#include "shelf_audio.h"
-#include "shelf_cover.h"
 #include "shelf_gallery.h"
 #include "shelf_image.h"
 #include "shelf_ui_config.h"
@@ -86,10 +84,19 @@ typedef struct {
     int sample_count;
 } gallery_folder_t;
 
+typedef struct {
+    char dir[GALLERY_PATH_MAX];
+    bool has_audio;
+    int count;
+    char (*bases)[GALLERY_NAME_MAX];
+} gallery_audio_cache_t;
+
 static gallery_item_t g_items[GALLERY_MAX_ITEMS];
 static int g_count;
 static gallery_folder_t g_folders[GALLERY_MAX_FOLDERS];
 static int g_folder_count;
+static gallery_audio_cache_t g_audio_cache[GALLERY_MAX_FOLDERS];
+static int g_audio_cache_count;
 static int g_visited_dirs;
 static int g_next_thumb;
 static int g_wall_indices[GALLERY_MAX_ITEMS];
@@ -101,6 +108,9 @@ static char g_root[512];
 static lv_obj_t * g_parent;
 static lv_obj_t * g_content;
 static lv_obj_t * g_title;
+static lv_obj_t * g_page_snap_img;
+static lv_draw_buf_t * g_page_snap_buf;
+static lv_image_dsc_t * g_page_snap_dsc;
 static lv_obj_t * g_grid;
 static lv_obj_t * g_empty;
 static lv_obj_t * g_bar;
@@ -109,8 +119,6 @@ static lv_obj_t * g_settings_switch;
 static lv_obj_t * g_settings_knob;
 static lv_timer_t * g_timer;
 
-static char (*g_cover_paths)[GALLERY_PATH_MAX];
-static int g_cover_count;
 static bool g_exclude_album_covers = true;
 static bool g_config_loaded;
 
@@ -184,6 +192,7 @@ static void gallery_config_save(void)
 static bool skip_dir_name(const char * name)
 {
     if (!name || name[0] == '.') return true;
+    if (g_exclude_album_covers && strcasecmp(name, "music") == 0) return true;
     static const char * const skip[] = {
         "apps", "assets", "data", "Videos", "videos",
         "video_thumbs", "System Volume Information", "$RECYCLE.BIN",
@@ -236,85 +245,59 @@ static bool is_cover_name(const char * name)
     return false;
 }
 
-static bool dir_has_audio(const char * dir)
+static void audio_cache_reset(void)
 {
-    DIR * d = opendir(dir);
-    if (!d) return false;
-    bool found = false;
-    struct dirent * ent;
-    while (!found && (ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-        if (is_audio_ext(ent->d_name)) found = true;
+    for (int i = 0; i < g_audio_cache_count; i++) {
+        free(g_audio_cache[i].bases);
+        memset(&g_audio_cache[i], 0, sizeof(g_audio_cache[i]));
     }
-    closedir(d);
-    return found;
+    g_audio_cache_count = 0;
 }
 
-static bool dir_has_same_audio(const char * dir, const char * image_name)
+static gallery_audio_cache_t * audio_cache_for(const char * dir)
 {
-    if (!dir || !image_name) return false;
-    char base[GALLERY_NAME_MAX];
-    snprintf(base, sizeof(base), "%s", image_name);
-    char * dot = strrchr(base, '.');
-    if (dot) *dot = '\0';
-    if (!base[0]) return false;
+    if (!dir || !dir[0]) return NULL;
+    for (int i = 0; i < g_audio_cache_count; i++)
+        if (strcmp(g_audio_cache[i].dir, dir) == 0) return &g_audio_cache[i];
+    if (g_audio_cache_count >= GALLERY_MAX_FOLDERS) return NULL;
+    gallery_audio_cache_t * c = &g_audio_cache[g_audio_cache_count++];
+    memset(c, 0, sizeof(*c));
+    snprintf(c->dir, sizeof(c->dir), "%s", dir);
     DIR * d = opendir(dir);
-    if (!d) return false;
-    bool found = false;
+    if (!d) return c;
     struct dirent * ent;
-    while (!found && (ent = readdir(d)) != NULL) {
+    while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.' || !is_audio_ext(ent->d_name)) continue;
-        char other[GALLERY_NAME_MAX];
-        snprintf(other, sizeof(other), "%s", ent->d_name);
-        char * odot = strrchr(other, '.');
-        if (odot) *odot = '\0';
-        if (strcasecmp(base, other) == 0) found = true;
+        c->has_audio = true;
+        char (*grown)[GALLERY_NAME_MAX] = realloc(
+            c->bases, (size_t) (c->count + 1) * sizeof(*grown));
+        if (!grown) break;
+        c->bases = grown;
+        char * name = c->bases[c->count++];
+        snprintf(name, GALLERY_NAME_MAX, "%s", ent->d_name);
+        char * dot = strrchr(name, '.');
+        if (dot) *dot = '\0';
     }
     closedir(d);
-    return found;
+    return c;
 }
 
 static bool is_album_cover(const char * path)
 {
     if (!g_exclude_album_covers) return false;
-    for (int i = 0; i < g_cover_count; i++)
-        if (strcmp(path, g_cover_paths[i]) == 0) return true;
     const char * name = base_of_path(path);
     char dir[GALLERY_PATH_MAX];
     dir_of_path(path, dir, sizeof(dir));
-    if (is_cover_name(name) && dir_has_audio(dir)) return true;
-    return dir_has_same_audio(dir, name);
-}
-
-static void build_cover_filter(void)
-{
-    g_cover_count = 0;
-    if (!g_exclude_album_covers) return;
-    shelf_audio_track_t * tracks = NULL;
-    int n = 0;
-    if (!shelf_audio_read_list(&tracks, &n) || !tracks || n <= 0) {
-        free(tracks);
-        return;
-    }
-    g_cover_paths = (char (*)[GALLERY_PATH_MAX]) calloc(
-        (size_t) n, sizeof(*g_cover_paths));
-    if (!g_cover_paths) {
-        free(tracks);
-        return;
-    }
-    for (int i = 0; i < n; i++) {
-        char found[GALLERY_PATH_MAX];
-        if (shelf_cover_find_file(tracks[i].path, found, sizeof(found)))
-            snprintf(g_cover_paths[g_cover_count++], GALLERY_PATH_MAX, "%s", found);
-    }
-    free(tracks);
-}
-
-static void free_cover_filter(void)
-{
-    free(g_cover_paths);
-    g_cover_paths = NULL;
-    g_cover_count = 0;
+    gallery_audio_cache_t * c = audio_cache_for(dir);
+    if (!c) return false;
+    if (is_cover_name(name) && c->has_audio) return true;
+    char base[GALLERY_NAME_MAX];
+    snprintf(base, sizeof(base), "%s", name);
+    char * dot = strrchr(base, '.');
+    if (dot) *dot = '\0';
+    for (int i = 0; i < c->count; i++)
+        if (strcasecmp(base, c->bases[i]) == 0) return true;
+    return false;
 }
 
 static void add_image(const char * path, const char * name, const struct stat * st)
@@ -409,15 +392,14 @@ static void gallery_scan(void)
     g_count = 0;
     g_visited_dirs = 0;
     g_folder_count = 0;
+    audio_cache_reset();
     if (access("/card", F_OK) == 0) {
         snprintf(g_root, sizeof(g_root), "/card");
     } else {
         const char * env = getenv("SHELF_ROOT");
         snprintf(g_root, sizeof(g_root), "%s", (env && env[0]) ? env : "/");
     }
-    build_cover_filter();
     scan_dir(g_root, 0);
-    free_cover_filter();
     if (g_count > 1)
         qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
     build_folders();
@@ -682,6 +664,62 @@ static void gallery_bar_slide(bool show, bool animate)
     }
 }
 
+static void gallery_page_snapshot_clear(void)
+{
+    if (g_page_snap_img) {
+        lv_obj_delete(g_page_snap_img);
+        g_page_snap_img = NULL;
+    }
+    if (g_page_snap_dsc) {
+        lv_image_cache_drop(g_page_snap_dsc);
+        free(g_page_snap_dsc);
+        g_page_snap_dsc = NULL;
+    }
+    if (g_page_snap_buf) {
+        lv_draw_buf_destroy(g_page_snap_buf);
+        g_page_snap_buf = NULL;
+    }
+}
+
+static bool gallery_page_snapshot_begin(void)
+{
+    gallery_page_snapshot_clear();
+    if (shelf_ui_transition_style() != SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH ||
+        !g_content)
+        return false;
+    lv_obj_set_x(g_content, 0);
+    lv_obj_set_y(g_content, 0);
+    lv_obj_set_style_bg_color(g_content, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_content, LV_OPA_COVER, 0);
+    lv_draw_buf_t * buf = lv_snapshot_take(g_content, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_style_bg_opa(g_content, LV_OPA_TRANSP, 0);
+    if (!buf) return false;
+    lv_image_dsc_t * dsc = (lv_image_dsc_t *) calloc(1, sizeof(*dsc));
+    if (!dsc) {
+        lv_draw_buf_destroy(buf);
+        return false;
+    }
+    dsc->header = buf->header;
+    dsc->header.flags = 0;
+    dsc->data_size = buf->data_size;
+    dsc->data = buf->data;
+    lv_obj_t * parent = lv_obj_get_parent(g_content);
+    lv_obj_t * img = lv_image_create(parent);
+    lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(img, 0, 0);
+    lv_obj_set_size(img, buf->header.w, buf->header.h);
+    lv_image_set_src(img, dsc);
+    g_page_snap_img = img;
+    g_page_snap_buf = buf;
+    g_page_snap_dsc = dsc;
+    return true;
+}
+
+static void gallery_page_snap_x_exec(void * var, int32_t value)
+{
+    lv_obj_set_x((lv_obj_t *) var, value);
+}
+
 static void gallery_page_x_exec(void * var, int32_t value)
 {
     lv_obj_set_x((lv_obj_t *) var, value);
@@ -713,6 +751,7 @@ static void gallery_page_done(lv_anim_t * a)
         lv_obj_set_style_translate_x(g_title, 0, 0);
         lv_obj_set_style_translate_y(g_title, 0, 0);
     }
+    gallery_page_snapshot_clear();
 }
 
 static void gallery_page_enter(void)
@@ -729,7 +768,39 @@ static void gallery_page_enter(void)
     lv_obj_set_x(g_content, 0);
     lv_obj_set_y(g_content, 0);
     int style = shelf_ui_transition_style();
-    if (style == SHELF_UI_TRANSITION_VERTICAL) {
+    if (style == SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH &&
+        g_page_snap_img) {
+        lv_obj_set_x(g_content, SHELF_W);
+        lv_obj_set_x(g_page_snap_img, 0);
+        lv_anim_t old;
+        lv_anim_init(&old);
+        lv_anim_set_var(&old, g_page_snap_img);
+        lv_anim_set_values(&old, 0, -SHELF_W);
+        lv_anim_set_time(&old, 340);
+        lv_anim_set_path_cb(&old, lv_anim_path_ease_in_out);
+        lv_anim_set_exec_cb(&old, gallery_page_snap_x_exec);
+        lv_anim_start(&old);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_content);
+        lv_anim_set_values(&a, SHELF_W, 0);
+        lv_anim_set_time(&a, 340);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        lv_anim_set_exec_cb(&a, gallery_page_x_exec);
+        lv_anim_set_completed_cb(&a, gallery_page_done);
+        lv_anim_start(&a);
+        if (g_title) {
+            lv_obj_set_style_translate_x(g_title, -36, 0);
+            lv_anim_t t;
+            lv_anim_init(&t);
+            lv_anim_set_var(&t, g_title);
+            lv_anim_set_values(&t, -36, 0);
+            lv_anim_set_time(&t, 340);
+            lv_anim_set_path_cb(&t, lv_anim_path_ease_in_out);
+            lv_anim_set_exec_cb(&t, gallery_title_x_exec);
+            lv_anim_start(&t);
+        }
+    } else if (style == SHELF_UI_TRANSITION_VERTICAL) {
         lv_obj_set_y(g_content, 64);
         lv_anim_t a;
         lv_anim_init(&a);
@@ -783,6 +854,7 @@ static void folder_clicked_cb(lv_event_t * e)
     if (idx < 0 || idx >= g_folder_count) return;
     g_view_folder = idx;
     g_view = GALLERY_VIEW_FOLDER;
+    gallery_page_snapshot_begin();
     gallery_render_view();
     gallery_page_enter();
     gallery_bar_slide(false, true);
@@ -793,6 +865,7 @@ static void gallery_back_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     g_view = GALLERY_VIEW_HOME;
     g_view_folder = -1;
+    gallery_page_snapshot_begin();
     gallery_render_view();
     gallery_page_enter();
     gallery_bar_slide(true, true);
@@ -1141,6 +1214,17 @@ static void app_destroy(void)
         g_timer = NULL;
     }
     gallery_zoom_cancel();
+    if (g_content) {
+        lv_anim_delete(g_content, gallery_page_x_exec);
+        lv_anim_delete(g_content, gallery_page_y_exec);
+    }
+    if (g_title) {
+        lv_anim_delete(g_title, gallery_title_x_exec);
+        lv_anim_delete(g_title, gallery_title_y_exec);
+    }
+    if (g_bar) lv_anim_delete(g_bar, gallery_bar_slide_exec);
+    gallery_page_snapshot_clear();
+    audio_cache_reset();
     free_thumbs();
     g_parent = NULL;
     g_content = NULL;
