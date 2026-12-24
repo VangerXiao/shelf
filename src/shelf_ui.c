@@ -431,13 +431,17 @@ static void start_close(void)
     trans_start(false, g_open_cell, g_open_app, x0, y0);
 }
 
+void shelf_ui_app_gesture(lv_dir_t dir)
+{
+    if (dir == LV_DIR_BOTTOM) shelf_drawer_open();
+    else if (dir == LV_DIR_TOP) start_close();
+}
+
 static void app_view_gesture_cb(lv_event_t * e)
 {
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_BOTTOM) shelf_drawer_open();
-    else if (dir == LV_DIR_TOP) start_close();
+    shelf_ui_app_gesture(lv_indev_get_gesture_dir(indev));
 }
 
 /* Short press: reboot into HiByOS. Long press: power off. Both hand the next

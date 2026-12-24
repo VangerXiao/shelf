@@ -65,6 +65,7 @@ uint32_t shelf_color_for_id(const char * id);
 /* UI. */
 void shelf_ui_init(lv_display_t * disp);
 void shelf_ui_open_app_index(int index);
+void shelf_ui_app_gesture(lv_dir_t dir);
 
 /* Logging (stderr is redirected to shelf.log on the device). */
 void shelf_log(const char * fmt, ...);
