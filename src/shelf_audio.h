@@ -39,6 +39,7 @@ typedef struct {
     char rgain[8];     /* off, track, album */
     int queue;         /* active playback queue length, 0 = use whole library */
     int qpos;          /* current position inside the queue */
+    bool played;       /* true once playback has started since this boot */
 } shelf_audio_state_t;
 
 /* One row of /tmp/shelfd.list. */

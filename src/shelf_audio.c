@@ -81,6 +81,7 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         else if (strcmp(key, "rgain") == 0) copy_line(out->rgain, sizeof(out->rgain), val);
         else if (strcmp(key, "queue") == 0) out->queue = atoi(val);
         else if (strcmp(key, "qpos") == 0) out->qpos = atoi(val);
+        else if (strcmp(key, "played") == 0) out->played = atoi(val) != 0;
     }
     fclose(f);
     if (!out->mode[0]) snprintf(out->mode, sizeof(out->mode), "repeat_all");

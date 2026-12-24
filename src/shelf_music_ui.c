@@ -2444,9 +2444,9 @@ static void browse_scroll_cb(lv_event_t * e)
 #define COL_ROW_STEP 96
 #define COL_ROW_POOL 8
 #define COL_INDEX_X 444
-#define COL_INDEX_Y 244
+#define COL_INDEX_Y 80
 #define COL_INDEX_W 36
-#define COL_INDEX_H 440
+#define COL_INDEX_H 604
 #define COL_QUALITY_LOSSLESS 1u
 #define COL_QUALITY_HIRES 2u
 
@@ -2525,6 +2525,7 @@ static char g_col_artist[192];
 static uint32_t g_col_mask;
 static int g_col_index_current = -1;
 static lv_timer_t * g_col_art_timer;
+static uint32_t g_col_scroll_tick;
 static bool g_col_search_ignore;
 
 static bool col_format_lossless(const char * format)
@@ -2827,6 +2828,7 @@ static void col_art_kick(void);
 
 static void col_art_tick(lv_timer_t * timer)
 {
+    if (lv_tick_get() - g_col_scroll_tick < 100) return;
     for (int i = 0; i < COL_CARD_POOL; i++) {
         if (!g_col_cards[i].box ||
             lv_obj_has_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN))
@@ -3559,6 +3561,7 @@ static void col_menu_cb(lv_event_t * e)
 static void col_scroll_cb(lv_event_t * e)
 {
     if (lv_event_get_code(e) != LV_EVENT_SCROLL) return;
+    g_col_scroll_tick = lv_tick_get();
     col_header_update();
     col_render();
 }
@@ -3689,6 +3692,7 @@ static void col_build(lv_obj_t * parent)
     lv_obj_set_size(g_col_title, 424, 64);
     lv_label_set_long_mode(g_col_title, LV_LABEL_LONG_MODE_DOTS);
     g_col_search = light_search(g_col_page, 166, "", 64, col_search_cb);
+    lv_obj_set_width(g_col_search, 420);
     lv_obj_set_style_shadow_width(g_col_search, 14, 0);
     lv_obj_set_style_shadow_color(g_col_search, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_shadow_opa(g_col_search, 26, 0);
@@ -3730,7 +3734,7 @@ static void col_open_mode(int mode)
     if (g_col_title) {
         lv_label_set_text(g_col_title, title);
         lv_obj_set_x(g_col_title, mode == COL_MODE_ALBUMS ? 80 : 28);
-        lv_obj_set_width(g_col_title, mode == COL_MODE_ALBUMS ? 372 : 424);
+        lv_obj_set_width(g_col_title, mode == COL_MODE_ALBUMS ? 360 : 412);
     }
     if (g_col_menu) lv_obj_set_x(g_col_menu, mode == COL_MODE_ALBUMS ? 16 : 26);
     if (g_col_menu_icon) shelf_icon_set(g_col_menu_icon, icon);
@@ -4552,8 +4556,7 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
 {
     home_bar_update(st);
     if (g_home_hero_heading) {
-        const char * heading = (st && st->state == SHELF_AUDIO_PLAYING) ?
-                               "正在播放" : "上一次播放";
+        const char * heading = (st && st->played) ? "正在播放" : "上一次播放";
         set_label_if_changed(g_home_hero_heading, g_home_hero_heading_cache,
                              sizeof(g_home_hero_heading_cache), heading);
     }

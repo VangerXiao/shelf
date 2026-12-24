@@ -49,6 +49,7 @@
 #endif
 
 #define PERIOD_SIZE 1024
+#define PLAYED_MARKER "/tmp/shelf-music-played"
 
 enum {
     MODE_SEQUENTIAL = 0,
@@ -81,6 +82,7 @@ typedef struct {
     int * queue;
     int queue_count;
     int qpos;
+    bool played_this_boot;
     uint64_t position_ms;
     uint64_t duration_ms;
     int resume_pending;
@@ -234,9 +236,49 @@ static void write_queue(daemon_t * d)
     }
 }
 
+static void service_boot_id(char * out, size_t size)
+{
+    if (!out || size < 2) return;
+    out[0] = '\0';
+    FILE * f = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (!f) return;
+    if (fgets(out, (int) size, f)) {
+        out[strcspn(out, "\r\n")] = '\0';
+    }
+    fclose(f);
+}
+
+static bool played_marker_valid(void)
+{
+    char boot[64], saved[64];
+    service_boot_id(boot, sizeof(boot));
+    if (!boot[0]) return access(PLAYED_MARKER, F_OK) == 0;
+    FILE * f = fopen(PLAYED_MARKER, "r");
+    if (!f) return false;
+    if (!fgets(saved, sizeof(saved), f)) {
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    saved[strcspn(saved, "\r\n")] = '\0';
+    return strcmp(boot, saved) == 0;
+}
+
+static void played_marker_write(void)
+{
+    char boot[64];
+    service_boot_id(boot, sizeof(boot));
+    if (!boot[0]) return;
+    FILE * f = fopen(PLAYED_MARKER, "w");
+    if (!f) return;
+    fprintf(f, "%s\n", boot);
+    fclose(f);
+}
+
 static void write_state(daemon_t * d)
 {
-    int state, track, total, scanning, mode, rgain, queue, qpos;
+    int state, track, total, scanning, mode, rgain, queue, qpos, played;
+    bool mark_played = false;
     uint64_t pos, duration;
     char title[256], error[256];
     char path[SHELF_PATH_LEN], artist[SHELF_ARTIST_LEN], album[SHELF_ALBUM_LEN];
@@ -255,6 +297,11 @@ static void write_state(daemon_t * d)
     rgain = d->rgain;
     queue = d->queue_count;
     qpos = d->qpos;
+    if (state == SHELF_AUDIO_PLAYING && !d->played_this_boot) {
+        d->played_this_boot = true;
+        mark_played = true;
+    }
+    played = d->played_this_boot ? 1 : 0;
     snprintf(title_copy, sizeof(title), "%s", d->title);
     snprintf(error_copy, sizeof(error), "%s", d->error);
     path[0] = '\0';
@@ -268,6 +315,7 @@ static void write_state(daemon_t * d)
         track_no = tr->tags.track;
     }
     pthread_mutex_unlock(&d->lock);
+    if (mark_played) played_marker_write();
 
     single_line(title);
     single_line(error);
@@ -295,6 +343,7 @@ static void write_state(daemon_t * d)
     fprintf(f, "rgain=%s\n", rgain_name(rgain));
     fprintf(f, "queue=%d\n", queue);
     fprintf(f, "qpos=%d\n", qpos);
+    fprintf(f, "played=%d\n", played);
     fclose(f);
     rename(SHELFD_STATE ".tmp", SHELFD_STATE);
 }
@@ -1635,6 +1684,7 @@ int main(void)
 
     daemon_t d;
     memset(&d, 0, sizeof(d));
+    d.played_this_boot = played_marker_valid();
     pthread_mutex_init(&d.lock, NULL);
     pthread_cond_init(&d.cond, NULL);
     d.state = SHELF_AUDIO_STOPPED;
