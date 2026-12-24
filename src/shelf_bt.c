@@ -20,9 +20,9 @@
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_bt_state_t g_st;
 static bool g_inited;
-static bool g_stack_prepared;
 static bool g_profile_sink;
 static bool g_bluealsa_managed;
+static char g_dac_softvol_pcm[256];
 static pthread_t g_monitor;
 static bool g_monitor_started;
 #ifdef HOST_PREVIEW
@@ -49,9 +49,12 @@ static void bt_ensure_dirs(void)
 {
     mkdir("/run", 0755);
     mkdir("/run/dbus", 0755);
+    mkdir("/var/run", 0755);
+    mkdir("/var/run/dbus", 0755);
     mkdir("/tmp", 0777);
     mkdir("/tmp/dbus", 0755);
     mkdir("/var/lib", 0755);
+    mkdir("/var/lib/dbus", 0755);
     mkdir("/usr/data", 0755);
     mkdir("/usr/data/bluetooth", 0755);
     mkdir("/opt/shelf/data", 0755);
@@ -63,27 +66,33 @@ static bool run_cmd(char *const argv[], char * out, size_t cap, int timeout_ms)
     return shelf_net_run(argv, out, cap, timeout_ms);
 }
 
-static void ensure_control_stack(void)
+static void ensure_single_dbus(void)
 {
-    bt_ensure_dirs();
-    shelf_net_prepare_wireless();
-    bt_store_pin_conf();
+    int count = shelf_proc_count("dbus-daemon");
+    if (count == 1 && shelf_bt_dbus_bus_reachable()) return;
+    if (count > 1 || (count == 1 && !shelf_bt_dbus_bus_reachable())) {
+        shelf_log("bt: restarting dbus-daemon (count=%d)", count);
+        shelf_proc_kill_all("dbus-daemon");
+        usleep(200000);
+    }
+    unlink("/var/run/messagebus.pid");
+    unlink("/run/messagebus.pid");
+    unlink("/run/dbus/pid");
+    unlink("/var/run/dbus/pid");
+    char out[256] = "";
+    char * argv[] = { (char *) "/usr/bin/dbus-daemon", (char *) "--system",
+                      (char *) "--fork", NULL };
+    bool ok = run_cmd(argv, out, sizeof(out), 3000);
+    shelf_log("bt: dbus-daemon %s [%s]", ok ? "ok" : "fail", out);
+    for (int i = 0; i < 15; i++) {
+        if (shelf_bt_dbus_bus_reachable()) break;
+        usleep(100000);
+    }
+}
 
-    if (shelf_proc_count("dbus-daemon") == 0) {
-        char out[256] = "";
-        char * argv[] = { (char *) "/usr/bin/dbus-daemon", (char *) "--system",
-                          (char *) "--fork", NULL };
-        bool ok = run_cmd(argv, out, sizeof(out), 3000);
-        shelf_log("bt: dbus-daemon %s [%s]", ok ? "ok" : "fail", out);
-        usleep(300000);
-    }
-    if (shelf_proc_count("bluetoothd") == 0) {
-        char * argv[] = { (char *) "/usr/libexec/bluetooth/bluetoothd",
-                          (char *) "-E", (char *) "-C", NULL };
-        shelf_net_spawn_daemon(argv);
-        usleep(400000);
-    }
-    if (shelf_proc_count("obexd") == 0) {
+static void ensure_aux_daemons(void)
+{
+    if (shelf_proc_count("obexd") == 0 && access("/usr/libexec/bluetooth/obexd", X_OK) == 0) {
         mkdir("/tmp/compas-obexd", 0700);
         char * argv[] = { (char *) "/usr/libexec/bluetooth/obexd",
                           (char *) "--system-bus", (char *) "--nodetach",
@@ -91,17 +100,20 @@ static void ensure_control_stack(void)
                           (char *) "--plugin=bluetooth,bip_avrcp", NULL };
         shelf_net_spawn_daemon(argv);
     }
-    if (shelf_proc_count("bt-agent") == 0) {
+    /* Prefer the built-in D-Bus Agent1 in shelf_bt_avrcp; only spawn external
+     * bt-agent as a fallback if the built-in agent is not registered. */
+    if (!shelf_bt_dbus_agent_registered() && shelf_proc_count("bt-agent") == 0 &&
+        access("/usr/bin/bt-agent", X_OK) == 0) {
         char pin[512];
         shelf_net_data_path("pin.conf", pin, sizeof(pin));
         char * argv[] = { (char *) "/usr/bin/bt-agent", (char *) "-c",
                           (char *) "NoInputNoOutput", (char *) "-p", pin, NULL };
         shelf_net_spawn_daemon(argv);
     }
-    shelf_log("bt: control stack dbus=%d bluetoothd=%d obexd=%d agent=%d",
+    shelf_log("bt: stack dbus=%d bluetoothd=%d obexd=%d builtin_agent=%d bt_agent=%d",
               shelf_proc_count("dbus-daemon"), shelf_proc_count("bluetoothd"),
-              shelf_proc_count("obexd"), shelf_proc_count("bt-agent"));
-    g_stack_prepared = true;
+              shelf_proc_count("obexd"), shelf_bt_dbus_agent_registered() ? 1 : 0,
+              shelf_proc_count("bt-agent"));
 }
 
 /* BlueALSA registers its A2DP endpoints on the adapter's org.bluez.Media1
@@ -112,7 +124,8 @@ static bool ensure_bluealsa(bool sink_profile)
                    g_profile_sink != sink_profile;
     if (restart) {
         shelf_proc_kill_all("bluealsad");
-        usleep(300000);
+        for (int i = 0; i < 20 && shelf_proc_count("bluealsad") > 0; i++)
+            usleep(50000);
         if (sink_profile) {
             char * argv[] = { (char *) "/usr/bin/bluealsad", (char *) "-p",
                               (char *) "a2dp-sink", (char *) "-c", (char *) "aptX",
@@ -126,20 +139,43 @@ static bool ensure_bluealsa(bool sink_profile)
         }
         g_profile_sink = sink_profile;
         g_bluealsa_managed = true;
-        usleep(700000);
+        g_dac_softvol_pcm[0] = '\0';
+        usleep(300000);
     }
-    for (int i = 0; i < 20; i++) {
-        if (shelf_proc_count("bluealsad") > 0) break;
-        usleep(50000);
+    bool ready = false;
+    for (int i = 0; i < 30; i++) {
+        if (shelf_proc_count("bluealsad") > 0) {
+            if (access("/usr/bin/bluealsactl", X_OK) == 0) {
+                char * pargv[] = { (char *) "/usr/bin/bluealsactl", (char *) "list-pcms", NULL };
+                if (run_cmd(pargv, NULL, 0, 800)) {
+                    ready = true;
+                    break;
+                }
+            } else {
+                ready = true;
+                break;
+            }
+        }
+        usleep(100000);
     }
-    bool alive = shelf_proc_count("bluealsad") > 0;
-    shelf_log("bt: bluealsad %s profile=%s alive=%d", restart ? "started" : "running",
-              sink_profile ? "sink" : "source", alive ? 1 : 0);
-    return alive;
+    shelf_log("bt: bluealsad %s profile=%s ready=%d", restart ? "started" : "running",
+              sink_profile ? "sink" : "source", ready ? 1 : 0);
+    return ready;
 }
 
 static bool bt_chip_up(void)
 {
+    bt_ensure_dirs();
+    bt_store_pin_conf();
+    shelf_net_prepare_wireless();
+    ensure_single_dbus();
+
+    if (access("/usr/sbin/rfkill", X_OK) == 0) {
+        char * rf[] = { (char *) "/usr/sbin/rfkill", (char *) "unblock",
+                        (char *) "bluetooth", NULL };
+        run_cmd(rf, NULL, 0, 3000);
+    }
+
     bool aic = shelf_net_variant_is_aic();
     if (access("/sys/class/bluetooth/hci0", F_OK) != 0) {
         if (aic) {
@@ -147,13 +183,17 @@ static bool bt_chip_up(void)
             char * argv[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_enable_aic.sh", NULL };
             bool ok = run_cmd(argv, out, sizeof(out), 30000);
             shelf_log("bt: aic chip script %s [%s]", ok ? "ok" : "fail", out);
+            if (!ok) {
+                char * dis[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_disable", NULL };
+                run_cmd(dis, NULL, 0, 8000);
+            }
         } else {
             char out[768] = "";
             char * argv[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_resume", NULL };
             bool ok = run_cmd(argv, out, sizeof(out), 30000);
             shelf_log("bt: bcm chip script %s [%s]", ok ? "ok" : "fail", out);
         }
-        for (int i = 0; i < 50; i++) {
+        for (int i = 0; i < 80; i++) {
             if (access("/sys/class/bluetooth/hci0", F_OK) == 0) break;
             usleep(100000);
         }
@@ -162,27 +202,61 @@ static bool bt_chip_up(void)
         shelf_log("bt: hci0 missing after chip bring-up");
         return false;
     }
-    char * on[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set", (char *) "Powered",
-                    (char *) "On", NULL };
-    char out[256] = "";
-    if (!run_cmd(on, out, sizeof(out), 4000)) {
-        shelf_log("bt: bt-adapter power on failed [%s], trying bluetoothctl", out);
-        char * alt[] = { (char *) "/usr/bin/bluetoothctl", (char *) "power", (char *) "on", NULL };
-        run_cmd(alt, out, sizeof(out), 4000);
+
+    /* Ensure single D-Bus and running bluetoothd AFTER vendor bring-up scripts
+     * (bt_resume/bt_enable_aic.sh may start or restart bluetoothd). */
+    ensure_single_dbus();
+    if (shelf_proc_count("bluetoothd") == 0) {
+        char * argv[] = { (char *) "/usr/libexec/bluetooth/bluetoothd",
+                          (char *) "-E", (char *) "-C", NULL };
+        shelf_net_spawn_daemon(argv);
     }
-    char * alias[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set", (char *) "Alias",
-                       (char *) "Shelf", NULL };
-    run_cmd(alias, NULL, 0, 2000);
-    char * pair[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set", (char *) "Pairable",
-                      (char *) "On", NULL };
-    run_cmd(pair, NULL, 0, 2000);
-    char list[384] = "";
-    char * adv[] = { (char *) "/usr/bin/bt-adapter", (char *) "-l", NULL };
-    bool adv_ok = run_cmd(adv, list, sizeof(list), 3000);
-    shelf_log("bt: adapter %s powered-reply=[%s] list=[%s]",
-              adv_ok ? "ok" : "maybe-down", out, list);
+
+    bool present = false, powered = false;
+    for (int i = 0; i < 40; i++) {
+        if (shelf_bt_dbus_adapter_state(&present, &powered) && present) break;
+        usleep(100000);
+    }
+
+    if (!powered) {
+        if (!shelf_bt_dbus_set_adapter_bool("Powered", true)) {
+            char out[256] = "";
+            if (access("/usr/bin/bt_enable", R_OK) == 0) {
+                char * en[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_enable", NULL };
+                run_cmd(en, out, sizeof(out), 6000);
+            } else {
+                char * on[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set",
+                                (char *) "Powered", (char *) "On", NULL };
+                if (!run_cmd(on, out, sizeof(out), 4000)) {
+                    char * alt[] = { (char *) "/usr/bin/bluetoothctl", (char *) "power",
+                                     (char *) "on", NULL };
+                    run_cmd(alt, out, sizeof(out), 4000);
+                }
+            }
+            shelf_log("bt: fallback power on [%s]", out);
+        }
+        for (int i = 0; i < 20; i++) {
+            if (shelf_bt_dbus_adapter_state(&present, &powered) && powered) break;
+            usleep(100000);
+        }
+    }
+
+    if (!shelf_bt_dbus_set_adapter_alias("Shelf")) {
+        char * alias[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set",
+                           (char *) "Alias", (char *) "Shelf", NULL };
+        run_cmd(alias, NULL, 0, 2000);
+    }
+    if (!shelf_bt_dbus_set_adapter_bool("Pairable", true)) {
+        char * pair[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set",
+                          (char *) "Pairable", (char *) "On", NULL };
+        run_cmd(pair, NULL, 0, 2000);
+    }
+
+    ensure_aux_daemons();
+    shelf_log("bt: adapter present=%d powered=%d", present ? 1 : 0, powered ? 1 : 0);
     return access("/sys/class/bluetooth/hci0", F_OK) == 0 &&
-           shelf_proc_count("bluetoothd") > 0;
+           shelf_proc_count("bluetoothd") > 0 &&
+           (!present || powered);
 }
 
 static void * bt_enable_thread(void * arg)
@@ -192,13 +266,14 @@ static void * bt_enable_thread(void * arg)
     pthread_mutex_lock(&g_lock);
     sink = g_st.dac_mode;
     pthread_mutex_unlock(&g_lock);
-    ensure_control_stack();
+    shelf_net_radio_lock();
     bool ok = bt_chip_up();
     bool audio_ok = ok && ensure_bluealsa(sink);
+    shelf_net_radio_unlock();
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = ok;
-    g_st.adapter_present = ok;
+    g_st.adapter_present = access("/sys/class/bluetooth/hci0", F_OK) == 0;
     if (ok) {
         shelf_net_write_file("/tmp/shelf-bt-enabled", "1\n");
         snprintf(g_st.message, sizeof(g_st.message), "%s",
@@ -220,29 +295,41 @@ static void stop_dac_route(void)
 static void * bt_disable_thread(void * arg)
 {
     (void) arg;
+    shelf_net_radio_lock();
     stop_dac_route();
-    char * off[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_disable", NULL };
-    run_cmd(off, NULL, 0, 12000);
-    if (shelf_net_variant_is_aic()) {
-        /* bt_disable already detached the controller on AIC. */
-    } else {
-        char * bt_off[] = { (char *) "/usr/bin/bt-adapter", (char *) "--set",
-                            (char *) "Powered", (char *) "Off", NULL };
-        run_cmd(bt_off, NULL, 0, 4000);
-    }
-    shelf_proc_kill_all("bluealsa-aplay");
-    shelf_proc_kill_all("obexd");
-    shelf_proc_kill_all("bluealsad");
-    shelf_proc_kill_all("bt-agent");
-    shelf_proc_kill_all("bluetoothd");
-    unlink("/tmp/shelf-bt-enabled");
-    g_profile_sink = false;
-    g_bluealsa_managed = false;
-    g_stack_prepared = false;
-    shelf_bt_avrcp_set_dac_target("");
     shelf_audioc_state_t ast;
     if (shelf_audioc_read_state(&ast) && strcmp(ast.output, "bluetooth") == 0)
         shelf_audioc_command("set_output internal");
+    shelf_bt_avrcp_set_dac_target("");
+    (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
+    if (shelf_net_variant_is_aic()) {
+        if (access("/usr/bin/bt_disable", R_OK) == 0) {
+            char * off[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_disable", NULL };
+            run_cmd(off, NULL, 0, 12000);
+        }
+        shelf_proc_kill_all("bluealsa-aplay");
+        shelf_proc_kill_all("obexd");
+        shelf_proc_kill_all("bluealsad");
+        shelf_proc_kill_all("bt-agent");
+        shelf_proc_kill_all("bluetoothd");
+    } else {
+        /* On Broadcom, keep bluetoothd alive and power down the adapter cleanly
+         * via D-Bus / bt_disable so re-enabling works reliably without re-flashing. */
+        bool pwr_off = shelf_bt_dbus_set_adapter_bool("Powered", false);
+        if (!pwr_off && access("/usr/bin/bt_disable", R_OK) == 0) {
+            char * off[] = { (char *) "/bin/sh", (char *) "/usr/bin/bt_disable", NULL };
+            run_cmd(off, NULL, 0, 12000);
+        }
+        shelf_proc_kill_all("bluealsa-aplay");
+        shelf_proc_kill_all("obexd");
+        shelf_proc_kill_all("bluealsad");
+    }
+    unlink("/tmp/shelf-bt-enabled");
+    g_profile_sink = false;
+    g_bluealsa_managed = false;
+    g_dac_softvol_pcm[0] = '\0';
+    shelf_net_radio_unlock();
+
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = false;
@@ -342,6 +429,50 @@ static void parse_connected(const char * text, bool * connected, char * mac, cha
     }
 }
 
+typedef struct {
+    bool connected;
+    char mac[18];
+    char name[65];
+} dbus_conn_probe_t;
+
+static void dbus_conn_probe_cb(const char * mac, const char * name,
+                               bool paired, bool connected, int rssi, void * user)
+{
+    (void) paired; (void) rssi;
+    dbus_conn_probe_t * p = (dbus_conn_probe_t *) user;
+    if (!connected) return;
+    if (!p->connected) {
+        p->connected = true;
+        snprintf(p->mac, sizeof(p->mac), "%s", mac ? mac : "");
+        snprintf(p->name, sizeof(p->name), "%s", name ? name : "");
+    }
+}
+
+static bool query_connected_device(bool * connected, char mac[18], char name[65])
+{
+    if (connected) *connected = false;
+    if (mac) mac[0] = '\0';
+    if (name) name[0] = '\0';
+
+    dbus_conn_probe_t probe;
+    memset(&probe, 0, sizeof(probe));
+    if (shelf_bt_dbus_list_devices(dbus_conn_probe_cb, &probe, true)) {
+        if (connected) *connected = probe.connected;
+        if (mac) snprintf(mac, 18, "%s", probe.mac);
+        if (name) snprintf(name, 65, "%s", probe.name);
+        return true;
+    }
+
+    char conn_out[512] = "";
+    char * cargv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "devices",
+                       (char *) "Connected", NULL };
+    if (run_cmd(cargv, conn_out, sizeof(conn_out), 800)) {
+        parse_connected(conn_out, connected, mac, name);
+        return true;
+    }
+    return false;
+}
+
 static void monitor_poll_once(void)
 {
     bool enabled, dac_mode;
@@ -353,17 +484,13 @@ static void monitor_poll_once(void)
 
     bool connected = false;
     char cmac[18] = "", cname[65] = "";
-    char conn_out[512] = "";
-    char * cargv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "devices",
-                       (char *) "Connected", NULL };
-    if (run_cmd(cargv, conn_out, sizeof(conn_out), 800)) {
-        parse_connected(conn_out, &connected, cmac, cname);
-    }
+    (void) query_connected_device(&connected, cmac, cname);
 
     bool audio_connected = false;
     char audio_mac[18] = "";
     bool dac_receiving = false;
     char dac_mac[18] = "";
+    char dac_pcm_path[256] = "";
     if (shelf_proc_count("bluealsad") > 0) {
         char pcm_out[2048] = "";
         char * pargv[] = { (char *) "/usr/bin/bluealsactl", (char *) "list-pcms", NULL };
@@ -376,16 +503,32 @@ static void monitor_poll_once(void)
                 if (len >= sizeof(buf)) len = sizeof(buf) - 1;
                 memcpy(buf, line, len);
                 buf[len] = '\0';
+                while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == ' '))
+                    buf[--len] = '\0';
                 if (strstr(buf, "/a2dpsrc/sink")) {
                     audio_connected = true;
                     if (!audio_mac[0]) mac_from_path(buf, audio_mac, sizeof(audio_mac));
                 } else if (strstr(buf, "/a2dpsnk/source")) {
                     dac_receiving = true;
                     if (!dac_mac[0]) mac_from_path(buf, dac_mac, sizeof(dac_mac));
+                    if (!dac_pcm_path[0]) snprintf(dac_pcm_path, sizeof(dac_pcm_path), "%s", buf);
                 }
                 line = end ? end + 1 : NULL;
             }
         }
+    }
+    if (dac_mode && dac_receiving && dac_pcm_path[0] &&
+        strcmp(dac_pcm_path, g_dac_softvol_pcm) != 0) {
+        /* Enable BlueALSA software volume on the sink PCM so phone volume
+         * controls work on R1 (which lacks an ALSA "Master" control). */
+        char * sv[] = { (char *) "/usr/bin/bluealsactl", (char *) "soft-volume",
+                        dac_pcm_path, (char *) "on", NULL };
+        if (run_cmd(sv, NULL, 0, 1200)) {
+            snprintf(g_dac_softvol_pcm, sizeof(g_dac_softvol_pcm), "%s", dac_pcm_path);
+            shelf_log("bt: enabled soft-volume on %s", dac_pcm_path);
+        }
+    } else if (!dac_receiving) {
+        g_dac_softvol_pcm[0] = '\0';
     }
     if (dac_receiving && dac_mac[0] && cmac[0] && strcasecmp(cmac, dac_mac) == 0 && cname[0])
         snprintf(audio_mac, sizeof(audio_mac), "%s", dac_mac);
@@ -425,7 +568,7 @@ static void monitor_poll_once(void)
     snprintf(g_st.conn_name, sizeof(g_st.conn_name), "%s", cname);
     snprintf(g_st.dac_mac, sizeof(g_st.dac_mac), "%s", dac_mac);
     for (int i = 0; i < g_st.dev_count; i++) {
-        bool c = strcasecmp(g_st.devs[i].mac, cmac) == 0;
+        bool c = connected && strcasecmp(g_st.devs[i].mac, cmac) == 0;
         if (g_st.devs[i].connected != c) {
             g_st.devs[i].connected = c;
             changed = true;
@@ -747,8 +890,9 @@ static void * bt_scan_thread(void * arg)
     char paired[4096] = "";
     char conn[2048] = "";
     if (!dbus_ok) {
-        char * scan[] = { (char *) "/usr/bin/bluetoothctl", (char *) "--timeout",
-                          (char *) "7", (char *) "scan", (char *) "on", NULL };
+        char * scan[] = { (char *) "/bin/sh", (char *) "-c",
+                          (char *) "(printf 'scan bredr\\n'; sleep 7; printf 'scan off\\nquit\\n') | /usr/bin/bluetoothctl",
+                          NULL };
         run_cmd(scan, out, sizeof(out), 10000);
         char * pl[] = { (char *) "/usr/bin/bt-device", (char *) "-l", NULL };
         run_cmd(pl, paired, sizeof(paired), 3000);
@@ -758,8 +902,10 @@ static void * bt_scan_thread(void * arg)
     }
 
     pthread_mutex_lock(&g_lock);
-    for (int i = 0; i < old_count; i++)
-        merge_device(old[i].mac, old[i].name, old[i].paired, old[i].connected, old[i].rssi);
+    for (int i = 0; i < old_count; i++) {
+        if (old[i].paired || old[i].connected)
+            merge_device(old[i].mac, old[i].name, old[i].paired, old[i].connected, old[i].rssi);
+    }
     if (!dbus_ok) {
         parse_scan_output(out);
         parse_paired_list(paired);
@@ -804,13 +950,9 @@ void shelf_bt_scan(void)
 
 static void refresh_connected_from_cmd(void)
 {
-    char conn[2048] = "";
-    char * cl[] = { (char *) "/usr/bin/bluetoothctl", (char *) "devices",
-                    (char *) "Connected", NULL };
-    run_cmd(cl, conn, sizeof(conn), 2000);
     bool connected = false;
     char mac[18] = "", name[65] = "";
-    parse_connected(conn, &connected, mac, name);
+    (void) query_connected_device(&connected, mac, name);
     pthread_mutex_lock(&g_lock);
     g_st.connected = connected;
     if (connected) {
@@ -832,49 +974,92 @@ static void refresh_connected_from_cmd(void)
 static void * bt_action_thread(void * arg)
 {
     char * mac = (char *) arg;
-    bool connected = false, paired = false;
+    bool connected = false, paired = false, tx_pref = false;
     pthread_mutex_lock(&g_lock);
     int idx = dev_index_by_mac(mac);
     if (idx >= 0) {
         connected = g_st.devs[idx].connected;
         paired = g_st.devs[idx].paired;
     }
+    tx_pref = g_st.transmit_enabled;
     pthread_mutex_unlock(&g_lock);
 
     char out[1024] = "";
+    bool was_disconnect = connected;
     if (connected) {
-        char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "disconnect", mac, NULL };
-        run_cmd(argv, out, sizeof(out), 6000);
-    } else {
-        if (!paired) {
-            set_message("正在配对…");
-            char * pair[] = { (char *) "/usr/bin/bluetoothctl", (char *) "pair", mac, NULL };
-            run_cmd(pair, out, sizeof(out), 25000);
+        set_message("正在断开…");
+        if (!shelf_bt_dbus_device_disconnect(mac)) {
+            char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "disconnect", mac, NULL };
+            run_cmd(argv, out, sizeof(out), 6000);
         }
-        set_message("正在连接…");
-        char * trust[] = { (char *) "/usr/bin/bluetoothctl", (char *) "trust", mac, NULL };
-        run_cmd(trust, out, sizeof(out), 3000);
-        char * conn[] = { (char *) "/usr/bin/bluetoothctl", (char *) "connect", mac, NULL };
-        bool ok = run_cmd(conn, out, sizeof(out), 20000);
+    } else {
+        /* A2DP headsets expect BlueALSA's a2dp-source SDP endpoint to be live
+         * before pairing/connecting. */
+        ensure_bluealsa(false);
+
+        bool known_paired = false, known_conn = false;
+        if (!shelf_bt_dbus_device_known(mac, &known_paired, &known_conn)) {
+            set_message("正在搜索设备…");
+            shelf_log("bt: %s missing from BlueZ cache, rediscovering via BR/EDR", mac);
+            (void) shelf_bt_dbus_rediscover_device(mac, 8000);
+        } else {
+            paired = paired || known_paired;
+        }
+
+        set_message(paired ? "正在连接…" : "正在配对并连接…");
+        bool ok = shelf_bt_dbus_device_pair_and_connect(mac, paired);
         if (!ok) {
-            char * alt[] = { (char *) "/usr/bin/bt-device", (char *) "-c", mac, NULL };
-            ok = run_cmd(alt, out, sizeof(out), 20000);
+            if (!paired) {
+                char * pair[] = { (char *) "/usr/bin/bluetoothctl", (char *) "pair", mac, NULL };
+                run_cmd(pair, out, sizeof(out), 25000);
+            }
+            char * trust[] = { (char *) "/usr/bin/bluetoothctl", (char *) "trust", mac, NULL };
+            run_cmd(trust, out, sizeof(out), 3000);
+            char * conn[] = { (char *) "/usr/bin/bluetoothctl", (char *) "connect", mac, NULL };
+            ok = run_cmd(conn, out, sizeof(out), 20000);
+            if (!ok && access("/usr/bin/bt-device", X_OK) == 0) {
+                char * alt[] = { (char *) "/usr/bin/bt-device", (char *) "-c", mac, NULL };
+                ok = run_cmd(alt, out, sizeof(out), 20000);
+            }
         }
         (void) ok;
     }
+
     usleep(500000);
+    bool real_paired = paired, real_conn = false;
+    bool known_after = shelf_bt_dbus_device_known(mac, &real_paired, &real_conn);
     refresh_connected_from_cmd();
+
+    if (!was_disconnect && (real_conn || (g_st.connected && strcasecmp(g_st.conn_mac, mac) == 0))) {
+        /* Wait briefly for BlueALSA to expose /a2dpsrc/sink so output switch succeeds. */
+        for (int w = 0; w < 10; w++) {
+            monitor_poll_once();
+            pthread_mutex_lock(&g_lock);
+            bool audio_up = g_st.audio_connected;
+            pthread_mutex_unlock(&g_lock);
+            if (audio_up) break;
+            usleep(200000);
+        }
+        if (tx_pref) shelf_audioc_command("set_output bluetooth");
+    }
+
     pthread_mutex_lock(&g_lock);
-    bool now_connected = g_st.connected && strcasecmp(g_st.conn_mac, mac) == 0;
+    bool now_connected = known_after ? real_conn
+                                     : (g_st.connected && strcasecmp(g_st.conn_mac, mac) == 0);
     int i = dev_index_by_mac(mac);
     if (i >= 0) {
-        g_st.devs[i].paired = true;
+        if (known_after) g_st.devs[i].paired = real_paired;
+        else if (now_connected) g_st.devs[i].paired = true;
         g_st.devs[i].connected = now_connected;
-        if (now_connected)
+        if (was_disconnect) {
+            snprintf(g_st.message, sizeof(g_st.message), "%s",
+                     now_connected ? "断开失败" : "已断开连接");
+        } else if (now_connected) {
             snprintf(g_st.message, sizeof(g_st.message), "已连接 %s",
                      g_st.devs[i].name[0] ? g_st.devs[i].name : mac);
-        else
-            snprintf(g_st.message, sizeof(g_st.message), "操作完成");
+        } else {
+            snprintf(g_st.message, sizeof(g_st.message), "连接失败，请确认设备处于可配对/开机状态");
+        }
     }
     g_st.busy = false;
     g_st.seq++;
@@ -919,14 +1104,22 @@ void shelf_bt_device_action(const char * mac)
 static void * bt_remove_thread(void * arg)
 {
     char * mac = (char *) arg;
-    char out[512] = "";
-    char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "remove", mac, NULL };
-    run_cmd(argv, out, sizeof(out), 5000);
+    if (!shelf_bt_dbus_device_remove(mac)) {
+        char out[512] = "";
+        char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "remove", mac, NULL };
+        run_cmd(argv, out, sizeof(out), 5000);
+    }
     pthread_mutex_lock(&g_lock);
     int idx = dev_index_by_mac(mac);
     if (idx >= 0) {
         for (int i = idx; i + 1 < g_st.dev_count; i++) g_st.devs[i] = g_st.devs[i + 1];
         g_st.dev_count--;
+    }
+    if (strcasecmp(g_st.conn_mac, mac) == 0) {
+        g_st.connected = false;
+        g_st.audio_connected = false;
+        g_st.conn_mac[0] = '\0';
+        g_st.conn_name[0] = '\0';
     }
     g_st.busy = false;
     snprintf(g_st.message, sizeof(g_st.message), "已移除设备");
@@ -960,38 +1153,58 @@ void shelf_bt_remove_device(const char * mac)
 static void * bt_dac_thread(void * arg)
 {
     bool enable = (int) (intptr_t) arg != 0;
+    shelf_net_radio_lock();
     if (enable) {
         shelf_audio_command("stop");
         usleep(400000);
-        ensure_control_stack();
         bool chip_ok = bt_chip_up();
         bool blue_ok = chip_ok && ensure_bluealsa(true);
         shelf_proc_kill_all("bluealsa-aplay");
-        char * pwr[] = { (char *) "/usr/bin/bluetoothctl", (char *) "power", (char *) "on", NULL };
-        run_cmd(pwr, NULL, 0, 3000);
-        char * pair[] = { (char *) "/usr/bin/bluetoothctl", (char *) "pairable", (char *) "on", NULL };
-        run_cmd(pair, NULL, 0, 3000);
-        char * disc[] = { (char *) "/usr/bin/bluetoothctl", (char *) "discoverable", (char *) "on", NULL };
-        run_cmd(disc, NULL, 0, 3000);
-        char * alias[] = { (char *) "/usr/bin/bluetoothctl", (char *) "system-alias",
-                           (char *) "Shelf BT DAC", NULL };
-        run_cmd(alias, NULL, 0, 2000);
+        if (!shelf_bt_dbus_set_adapter_bool("Powered", true)) {
+            char * pwr[] = { (char *) "/usr/bin/bluetoothctl", (char *) "power", (char *) "on", NULL };
+            run_cmd(pwr, NULL, 0, 3000);
+        }
+        if (!shelf_bt_dbus_set_adapter_bool("Pairable", true)) {
+            char * pair[] = { (char *) "/usr/bin/bluetoothctl", (char *) "pairable", (char *) "on", NULL };
+            run_cmd(pair, NULL, 0, 3000);
+        }
+        if (!shelf_bt_dbus_set_adapter_bool("Discoverable", true)) {
+            char * disc[] = { (char *) "/usr/bin/bluetoothctl", (char *) "discoverable", (char *) "on", NULL };
+            run_cmd(disc, NULL, 0, 3000);
+        }
+        if (!shelf_bt_dbus_set_adapter_alias("Shelf BT DAC")) {
+            char * alias[] = { (char *) "/usr/bin/bluetoothctl", (char *) "system-alias",
+                               (char *) "Shelf BT DAC", NULL };
+            run_cmd(alias, NULL, 0, 2000);
+        }
+        /* BlueALSA 5 bluealsa-aplay has no --volume=software flag (passing it
+         * exits immediately); soft-volume is applied via bluealsactl once the
+         * sink PCM appears. */
         char * aplay[] = { (char *) "/usr/bin/bluealsa-aplay",
                            (char *) "--pcm-buffer-time=200000",
                            (char *) "--pcm-period-time=50000",
-                           (char *) "--volume=software",
                            (char *) "00:00:00:00:00:00", NULL };
         bool aplay_ok = blue_ok && shelf_net_spawn_daemon(aplay);
+        if (aplay_ok) {
+            usleep(300000);
+            aplay_ok = shelf_proc_count("bluealsa-aplay") > 0;
+        }
         bool ok = chip_ok && blue_ok && aplay_ok;
-        usleep(500000);
+        if (!ok && chip_ok) {
+            stop_dac_route();
+            (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
+            (void) shelf_bt_dbus_set_adapter_alias("Shelf");
+            (void) ensure_bluealsa(false);
+        }
         char sdp[2048] = "";
         char * sdpargv[] = { (char *) "/usr/bin/sdptool", (char *) "browse", (char *) "local", NULL };
         bool sdp_ok = run_cmd(sdpargv, sdp, sizeof(sdp), 3000);
         shelf_log("bt: dac sdp ok=%d sink=%d source=%d avrcp=%d",
                   sdp_ok ? 1 : 0, strstr(sdp, "A2DP Sink") != NULL,
                   strstr(sdp, "A2DP Source") != NULL, strstr(sdp, "AVRCP") != NULL);
+        shelf_net_radio_unlock();
         pthread_mutex_lock(&g_lock);
-        g_st.dac_mode = true;
+        g_st.dac_mode = ok;
         g_st.dac_receiving = false;
         g_st.audio_connected = false;
         snprintf(g_st.message, sizeof(g_st.message),
@@ -999,18 +1212,20 @@ static void * bt_dac_thread(void * arg)
         g_st.busy = false;
         g_st.seq++;
         pthread_mutex_unlock(&g_lock);
-        shelf_log("bt: dac mode enabled chip=%s bluealsa=%s aplay=%s",
+        shelf_log("bt: dac mode %s chip=%s bluealsa=%s aplay=%s",
+                  ok ? "enabled" : "failed",
                   chip_ok ? "ok" : "fail", blue_ok ? "ok" : "fail", aplay_ok ? "ok" : "fail");
     } else {
         stop_dac_route();
-        ensure_control_stack();
         bt_chip_up();
         ensure_bluealsa(false);
-        char * disc[] = { (char *) "/usr/bin/bluetoothctl", (char *) "discoverable", (char *) "off", NULL };
-        run_cmd(disc, NULL, 0, 3000);
-        char * pair[] = { (char *) "/usr/bin/bluetoothctl", (char *) "pairable", (char *) "off", NULL };
-        run_cmd(pair, NULL, 0, 3000);
+        if (!shelf_bt_dbus_set_adapter_bool("Discoverable", false)) {
+            char * disc[] = { (char *) "/usr/bin/bluetoothctl", (char *) "discoverable", (char *) "off", NULL };
+            run_cmd(disc, NULL, 0, 3000);
+        }
+        (void) shelf_bt_dbus_set_adapter_alias("Shelf");
         shelf_bt_avrcp_set_dac_target("");
+        shelf_net_radio_unlock();
         pthread_mutex_lock(&g_lock);
         g_st.dac_mode = false;
         g_st.dac_receiving = false;

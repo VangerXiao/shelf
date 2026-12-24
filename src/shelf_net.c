@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,19 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+static pthread_mutex_t g_radio_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_prepare_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void shelf_net_radio_lock(void)
+{
+    pthread_mutex_lock(&g_radio_mu);
+}
+
+void shelf_net_radio_unlock(void)
+{
+    pthread_mutex_unlock(&g_radio_mu);
+}
 
 static uint64_t now_ms(void)
 {
@@ -75,8 +89,9 @@ bool shelf_net_run(char *const argv[], char * out, size_t out_cap, int timeout_m
     if (out && out_cap) out[0] = '\0';
     if (!argv || !argv[0]) return false;
     static unsigned run_serial;
+    unsigned seq = __atomic_fetch_add(&run_serial, 1u, __ATOMIC_RELAXED);
     char path[96];
-    snprintf(path, sizeof(path), "/tmp/shelf-net-run-%d-%u.log", (int) getpid(), run_serial++);
+    snprintf(path, sizeof(path), "/tmp/shelf-net-run-%d-%u.log", (int) getpid(), seq);
     int logfd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (logfd < 0) return false;
     pid_t pid = fork();
@@ -172,6 +187,21 @@ bool shelf_net_spawn_daemon(char *const argv[])
     _exit(127);
 }
 
+static bool proc_is_zombie(pid_t pid)
+{
+    char path[64], statbuf[128];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int) pid);
+    FILE * f = fopen(path, "r");
+    if (!f) return true;
+    bool ok = fgets(statbuf, sizeof(statbuf), f) != NULL;
+    fclose(f);
+    if (!ok) return true;
+    /* Format: "pid (comm) state ..." — comm may contain spaces or ')', so use strrchr. */
+    const char * rp = strrchr(statbuf, ')');
+    if (!rp || rp[1] != ' ') return false;
+    return rp[2] == 'Z' || rp[2] == 'X';
+}
+
 static bool comm_matches(pid_t pid, const char * name)
 {
     char path[64], comm[64];
@@ -183,7 +213,8 @@ static bool comm_matches(pid_t pid, const char * name)
     if (!ok) return false;
     char * nl = strpbrk(comm, "\r\n");
     if (nl) *nl = '\0';
-    return strcmp(comm, name) == 0;
+    if (strcmp(comm, name) != 0) return false;
+    return !proc_is_zombie(pid);
 }
 
 static int scan_proc(const char * name, pid_t * pids, int max)
@@ -222,10 +253,11 @@ void shelf_proc_kill_all(const char * comm_name)
         usleep(50000);
         bool any = false;
         for (int i = 0; i < n; i++)
-            if (kill(pids[i], 0) == 0) any = true;
+            if (kill(pids[i], 0) == 0 && !proc_is_zombie(pids[i])) any = true;
         if (!any) return;
     }
-    for (int i = 0; i < n; i++) kill(pids[i], SIGKILL);
+    for (int i = 0; i < n; i++)
+        if (!proc_is_zombie(pids[i])) kill(pids[i], SIGKILL);
     usleep(50000);
 }
 
@@ -245,11 +277,18 @@ bool shelf_net_variant_is_aic(void)
 void shelf_net_prepare_wireless(void)
 {
     if (access("/sys", F_OK) != 0) return;
+    pthread_mutex_lock(&g_prepare_mu);
     mkdir("/run", 0755);
     mkdir("/run/wpa_supplicant", 0777);
     chmod("/run/wpa_supplicant", 0777);
     mkdir("/run/dbus", 0755);
     chmod("/run/dbus", 0755);
+    mkdir("/var/run", 0755);
+    mkdir("/var/run/wpa_supplicant", 0777);
+    chmod("/var/run/wpa_supplicant", 0777);
+    mkdir("/var/run/dbus", 0755);
+    chmod("/var/run/dbus", 0755);
+
     bool aic = shelf_net_variant_is_aic();
     shelf_net_write_file("/run/r1_wireless_type", aic ? "aic\n" : "bcm\n");
     if (aic) {
@@ -257,9 +296,10 @@ void shelf_net_prepare_wireless(void)
         bool loaded = access("/sys/module/aic8800_bsp", F_OK) == 0 &&
                       access("/sys/module/aic8800_btlpm", F_OK) == 0;
         if (!loaded && access("/module_driver/aic8800_bsp.r1", R_OK) == 0) {
+            /* Firmware download on AIC8800 takes ~7-10s; do not kill early. */
             char * argv[] = { (char *) "/bin/sh", (char *) "-c",
                               (char *) "cd /module_driver && sh ./aic8800_bsp.r1", NULL };
-            shelf_net_run(argv, NULL, 0, 3000);
+            shelf_net_run(argv, NULL, 0, 20000);
             for (int i = 0; i < 160; i++) {
                 if (access("/sys/module/aic8800_bsp", F_OK) == 0 &&
                     access("/sys/module/aic8800_btlpm", F_OK) == 0) {
@@ -287,7 +327,7 @@ void shelf_net_prepare_wireless(void)
             char * argv[] = { (char *) "/bin/sh", (char *) "-c",
                               (char *) "cd /module_driver && sh ./cywdhd.r1", NULL };
             char out[256] = "";
-            bool ok = shelf_net_run(argv, out, sizeof(out), 5000);
+            bool ok = shelf_net_run(argv, out, sizeof(out), 15000);
             for (int i = 0; i < 100; i++) {
                 if (access("/sys/class/net/wlan0", F_OK) == 0) break;
                 usleep(100000);
@@ -298,4 +338,5 @@ void shelf_net_prepare_wireless(void)
         shelf_log("net: bcm wlan0=%s",
                   access("/sys/class/net/wlan0", F_OK) == 0 ? "yes" : "no");
     }
+    pthread_mutex_unlock(&g_prepare_mu);
 }

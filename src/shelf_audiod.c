@@ -129,18 +129,12 @@ static void apply_volume(void)
 
 /* ---- Bluetooth output via BlueALSA's ALSA plugin (aplay child) ---- */
 
+static void bt_output_close(void);
+
 static bool bt_output_open(unsigned int rate)
 {
     if (rate == 0) return false;
-    if (g.bt_active) {
-        close(g.bt_fd);
-        g.bt_fd = -1;
-        if (g.bt_pid > 0) {
-            kill(g.bt_pid, SIGTERM);
-            waitpid(g.bt_pid, NULL, WNOHANG);
-        }
-        g.bt_active = false;
-    }
+    if (g.bt_active) bt_output_close();
     int p[2];
     if (pipe(p) != 0) return false;
     pid_t pid = fork();
@@ -162,8 +156,10 @@ static bool bt_output_open(unsigned int rate)
         close(p[1]);
         char rbuf[16];
         snprintf(rbuf, sizeof(rbuf), "%u", rate);
+        /* Use plug:bluealsa so alsa-lib converts sample rates when the track
+         * rate differs from the negotiated A2DP transport rate. */
         char * argv[] = {
-            (char *) "/usr/bin/aplay", (char *) "-q", (char *) "-D", (char *) "bluealsa",
+            (char *) "/usr/bin/aplay", (char *) "-q", (char *) "-D", (char *) "plug:bluealsa",
             (char *) "-t", (char *) "raw", (char *) "-f", (char *) "S16_LE",
             (char *) "-r", rbuf, (char *) "-c", (char *) "2",
             (char *) "--period-time=100000", NULL
@@ -172,6 +168,16 @@ static bool bt_output_open(unsigned int rate)
         _exit(127);
     }
     close(p[0]);
+    /* Catch immediate open/exec failures (e.g. no bluealsa PCM) before
+     * claiming the stream opened successfully. */
+    usleep(40000);
+    int st = 0;
+    pid_t w = waitpid(pid, &st, WNOHANG);
+    if (w == pid) {
+        close(p[1]);
+        shelf_log("output: Bluetooth aplay exited immediately (status=0x%x)", st);
+        return false;
+    }
     int flags = fcntl(p[1], F_GETFL, 0);
     if (flags >= 0) fcntl(p[1], F_SETFL, flags | O_NONBLOCK);
     g.bt_fd = p[1];
@@ -220,7 +226,8 @@ static int bt_output_write(const int16_t * pcm, uint32_t frames)
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             if (monotonic_ms() >= deadline) return -1;
             struct pollfd pf = { .fd = g.bt_fd, .events = POLLOUT };
-            poll(&pf, 1, 20);
+            int pr = poll(&pf, 1, 20);
+            if (pr > 0 && (pf.revents & (POLLERR | POLLHUP))) return -1;
             continue;
         }
         return -1;

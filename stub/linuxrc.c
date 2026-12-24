@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,14 +114,44 @@ int main(void)
         log_line("run tmpfs mount failed: %d", errno);
     mkdir("/run/dbus", 0755);
     mkdir("/run/wpa_supplicant", 0777);
+    chmod("/run/wpa_supplicant", 0777);
     mkdir("/tmp/dbus", 0755);
     mkdir("/tmp/mnt", 0755);
     mkdir("/tmp/wpa_supplicant", 0777);
+    chmod("/tmp/wpa_supplicant", 0777);
+
+    /* Keep /var/run and /run pointing at the same writable tmpfs so tools
+     * using /var/run/dbus or /var/run/wpa_supplicant share sockets with Shelf. */
+    {
+        struct stat st_run, st_vrun;
+        bool same = stat("/run", &st_run) == 0 && stat("/var/run", &st_vrun) == 0 &&
+                    st_run.st_dev == st_vrun.st_dev && st_run.st_ino == st_vrun.st_ino;
+        if (!same) {
+            mkdir("/var", 0755);
+            mkdir("/var/run", 0755);
+            if (mount("/run", "/var/run", NULL, MS_BIND, NULL) == 0)
+                log_line("/var/run bound to /run");
+            else
+                log_line("/var/run bind failed: %d", errno);
+        }
+        mkdir("/var/run/dbus", 0755);
+        mkdir("/var/run/wpa_supplicant", 0777);
+        chmod("/var/run/wpa_supplicant", 0777);
+    }
 
     /* Stable machine-id for the system D-Bus (not security sensitive). */
     const char * mid = "/tmp/dbus/machine-id";
     if (access(mid, R_OK) != 0) {
         int fd = open(mid, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            (void) write(fd, "0123456789abcdef0123456789abcdef\n", 33);
+            close(fd);
+        }
+    }
+    if (access("/var/lib/dbus/machine-id", R_OK) != 0) {
+        mkdir("/var/lib", 0755);
+        mkdir("/var/lib/dbus", 0755);
+        int fd = open("/var/lib/dbus/machine-id", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             (void) write(fd, "0123456789abcdef0123456789abcdef\n", 33);
             close(fd);
@@ -138,6 +169,16 @@ int main(void)
         log_line("data bound to card");
     else
         log_line("data bind failed: %d", errno);
+    {
+        struct stat st_ud, st_d;
+        bool same = stat("/usr/data", &st_ud) == 0 && stat("/data", &st_d) == 0 &&
+                    st_ud.st_dev == st_d.st_dev && st_ud.st_ino == st_d.st_ino;
+        if (!same) {
+            mkdir("/data", 0755);
+            if (mount("/opt/shelf/data", "/data", NULL, MS_BIND, NULL) == 0)
+                log_line("/data bound to card");
+        }
+    }
     mkdir("/usr/data/bluetooth", 0755);
     mkdir("/usr/data/dbus", 0755);
     mkdir("/usr/data/wifi", 0755);
@@ -189,8 +230,25 @@ int main(void)
         for (;;) pause();
     }
 
+    /* Reap all exited children (including reparented daemons such as
+     * wpa_supplicant, udhcpc, bluetoothd, bluealsad) while waiting for the UI
+     * process so killed daemons never linger as zombies in /proc. */
     int status = 0;
-    if (waitpid(pid, &status, 0) > 0)
+    bool ui_exited = false;
+    for (;;) {
+        int wstatus = 0;
+        pid_t w = waitpid(-1, &wstatus, 0);
+        if (w == pid) {
+            status = wstatus;
+            ui_exited = true;
+            break;
+        }
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+    }
+    if (ui_exited)
         log_line("shelf exited: status=0x%x", status);
     else
         log_line("waitpid failed: %d", errno);

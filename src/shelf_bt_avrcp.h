@@ -35,6 +35,20 @@ typedef void (*shelf_bt_scan_cb_t)(const char * mac, const char * name,
  * Device1 object (including paired/cached devices) via cb. */
 bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user);
 
+/* Direct D-Bus helpers so shelf_bt does not depend on bluez-tools or
+ * BlueZ-version-specific bluetoothctl subcommands. */
+bool shelf_bt_dbus_bus_reachable(void);
+bool shelf_bt_dbus_adapter_state(bool * present, bool * powered);
+bool shelf_bt_dbus_set_adapter_bool(const char * prop, bool value);
+bool shelf_bt_dbus_set_adapter_alias(const char * alias);
+bool shelf_bt_dbus_list_devices(shelf_bt_scan_cb_t cb, void * user, bool include_le_unpaired);
+bool shelf_bt_dbus_device_known(const char * mac, bool * paired, bool * connected);
+bool shelf_bt_dbus_rediscover_device(const char * mac, int timeout_ms);
+bool shelf_bt_dbus_device_pair_and_connect(const char * mac, bool already_paired);
+bool shelf_bt_dbus_device_disconnect(const char * mac);
+bool shelf_bt_dbus_device_remove(const char * mac);
+bool shelf_bt_dbus_agent_registered(void);
+
 /* Target-side transport actions coming from MPRIS methods or BlueZ's AVRCP
  * uinput node. Posting deduplicates a single headset button press that may
  * arrive through both paths. */
