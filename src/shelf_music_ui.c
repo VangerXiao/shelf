@@ -3529,6 +3529,14 @@ static void col_header_update(void)
         if (g_col_mode == COL_MODE_ALBUMS && menu_y < 18) menu_y = 18;
         lv_obj_set_y(g_col_menu, menu_y);
     }
+    if (g_col_toolbar) {
+        lv_obj_set_y(g_col_toolbar, 80 - collapse);
+        bool lib = g_col_mode == COL_MODE_LIBRARY ||
+                   g_col_mode == COL_MODE_LIB_ALBUMS ||
+                   g_col_mode == COL_MODE_LIB_YEARS;
+        if (collapse >= 120) lv_obj_add_flag(g_col_toolbar, LV_OBJ_FLAG_HIDDEN);
+        else if (lib) lv_obj_remove_flag(g_col_toolbar, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void col_bind_card(col_card_t * card, int display_index)
@@ -4239,6 +4247,73 @@ static void col_locate_update(const shelf_audio_state_t * st)
     }
 }
 
+static void col_scroll_anim_exec(void * var, int32_t value)
+{
+    lv_obj_scroll_to_y((lv_obj_t *) var, value, LV_ANIM_OFF);
+}
+
+static void col_scroll_ease_to(int target)
+{
+    if (!g_col_scroll) return;
+    if (target < 0) target = 0;
+    lv_anim_delete(g_col_scroll, col_scroll_anim_exec);
+    int current = (int) lv_obj_get_scroll_y(g_col_scroll);
+    if (current < 0) current = 0;
+    if (current == target) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_col_scroll);
+    lv_anim_set_values(&a, current, target);
+    lv_anim_set_time(&a, 360);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_exec_cb(&a, col_scroll_anim_exec);
+    lv_anim_start(&a);
+}
+
+static void col_locate_clear_search(void)
+{
+    if (!g_col_search) return;
+    const char * text = lv_textarea_get_text(g_col_search);
+    if (!text || !text[0]) return;
+    g_col_search_ignore = true;
+    lv_textarea_set_text(g_col_search, "");
+    g_col_search_ignore = false;
+    col_filter();
+}
+
+static int col_locate_album_display(void)
+{
+    shelf_audio_state_t st;
+    if (!shelf_audio_read_state(&st) || st.track < 0 ||
+        st.track >= g_track_count)
+        return -1;
+    const char * album = track_album_name(&g_tracks[st.track]);
+    const char * artist = track_album_artist(&g_tracks[st.track]);
+    for (int i = 0; i < g_col_filtered_count; i++) {
+        const col_item_t * it = &g_col_items[g_col_filtered[i]];
+        if (strcasecmp(it->name, album) == 0 &&
+            strcasecmp(it->sub, artist) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static int col_locate_year_target(int display_index)
+{
+    if (!g_col_year_rows || display_index < 0) return -1;
+    for (int i = 0; i < g_col_year_row_count; i++) {
+        const col_year_row_t * r = &g_col_year_rows[i];
+        if (r->header) continue;
+        if (r->a != display_index && r->b != display_index) continue;
+        int year = r->year;
+        for (int j = i; j >= 0; j--) {
+            if (g_col_year_rows[j].header && g_col_year_rows[j].year == year)
+                return g_col_content_top + g_col_year_rows[j].y - 100;
+        }
+    }
+    return -1;
+}
+
 static void col_locate_button_cb(lv_event_t * e)
 {
     (void) e;
@@ -4246,26 +4321,42 @@ static void col_locate_button_cb(lv_event_t * e)
     if (!shelf_audio_read_state(&st) || st.track < 0 ||
         st.track >= g_track_count)
         return;
-    if (g_col_mode != COL_MODE_LIBRARY) col_lib_switch(0);
-    if (g_col_search && lv_textarea_get_text(g_col_search) &&
-        lv_textarea_get_text(g_col_search)[0]) {
-        g_col_search_ignore = true;
-        lv_textarea_set_text(g_col_search, "");
-        g_col_search_ignore = false;
-        col_filter();
-    }
-    int row = -1;
-    for (int i = 0; i < g_col_filtered_count; i++) {
-        if (g_col_items[g_col_filtered[i]].track == st.track) {
-            row = i;
-            break;
+    shelf_ime_hide();
+    if (g_col_mode == COL_MODE_LIBRARY) {
+        int row = -1;
+        for (int i = 0; i < g_col_filtered_count; i++) {
+            if (g_col_items[g_col_filtered[i]].track == st.track) {
+                row = i;
+                break;
+            }
+        }
+        if (row < 0) {
+            col_locate_clear_search();
+            for (int i = 0; i < g_col_filtered_count; i++) {
+                if (g_col_items[g_col_filtered[i]].track == st.track) {
+                    row = i;
+                    break;
+                }
+            }
+        }
+        if (row < 0) return;
+        col_scroll_ease_to(g_col_content_top + row * COL_ROW_STEP - 100);
+    } else if (g_col_mode == COL_MODE_LIB_ALBUMS ||
+               g_col_mode == COL_MODE_LIB_YEARS) {
+        int display = col_locate_album_display();
+        if (display < 0) {
+            col_locate_clear_search();
+            display = col_locate_album_display();
+        }
+        if (display < 0) return;
+        if (g_col_mode == COL_MODE_LIB_ALBUMS) {
+            int row = display / 2;
+            col_scroll_ease_to(g_col_content_top + row * COL_CARD_STEP - 100);
+        } else {
+            int y = col_locate_year_target(display);
+            if (y >= 0) col_scroll_ease_to(y);
         }
     }
-    if (row < 0) return;
-    shelf_ime_hide();
-    int y = g_col_content_top + row * COL_ROW_STEP - 110;
-    if (y < 0) y = 0;
-    lv_obj_scroll_to_y(g_col_scroll, y, LV_ANIM_ON);
 }
 
 static void col_toolbar_build(void)
@@ -4442,7 +4533,7 @@ static void col_build(lv_obj_t * parent)
     for (int i = 0; i < COL_ROW_POOL; i++) {
         col_row_t * r = &g_col_rows[i];
         r->box = ui_obj(g_col_scroll, 0, 0, COL_ROW_W, COL_ROW_H);
-        light_surface(r->box, 0xEADDFF, 24);
+        light_surface(r->box, 0xF8F4FF, 24);
         lv_obj_set_style_bg_color(r->box, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
         lv_obj_add_flag(r->box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_event_cb(r->box, col_row_cb, LV_EVENT_SHORT_CLICKED,
@@ -4728,7 +4819,9 @@ static void album_build_rows(void)
         const shelf_audio_track_t * t = &g_tracks[id];
         lv_obj_t * row = ui_obj(g_album_rows, 14, i * 100, 440, 93);
         lv_obj_remove_style_all(row);
-        light_surface(row, 0xEADDFF, 24);
+        lv_obj_set_pos(row, 14, i * 100);
+        lv_obj_set_size(row, 440, 93);
+        light_surface(row, 0xF8F4FF, 24);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
@@ -4737,6 +4830,8 @@ static void album_build_rows(void)
 
         lv_obj_t * cover = ui_obj(row, 16, 14, 64, 64);
         lv_obj_remove_style_all(cover);
+        lv_obj_set_pos(cover, 16, 14);
+        lv_obj_set_size(cover, 64, 64);
         lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(cover, 17, 0);
         lv_obj_set_style_clip_corner(cover, true, 0);
@@ -4874,6 +4969,8 @@ static void album_page_build(lv_obj_t * parent)
 
     g_album_scroll = ui_obj(g_album_page, 0, 0, SHELF_W, SHELF_H);
     lv_obj_remove_style_all(g_album_scroll);
+    lv_obj_set_pos(g_album_scroll, 0, 0);
+    lv_obj_set_size(g_album_scroll, SHELF_W, SHELF_H);
     lv_obj_set_style_bg_opa(g_album_scroll, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_album_scroll, 0, 0);
     lv_obj_set_style_pad_all(g_album_scroll, 0, 0);
@@ -4884,6 +4981,8 @@ static void album_page_build(lv_obj_t * parent)
 
     lv_obj_t * cover = ui_obj(g_album_scroll, 0, 0, SHELF_W, 400);
     lv_obj_remove_style_all(cover);
+    lv_obj_set_pos(cover, 0, 0);
+    lv_obj_set_size(cover, SHELF_W, 400);
     lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(cover, 18, 0);
     lv_obj_set_style_clip_corner(cover, true, 0);
@@ -4907,12 +5006,16 @@ static void album_page_build(lv_obj_t * parent)
 
     g_album_rows = ui_obj(g_album_scroll, 0, 478, SHELF_W, 1);
     lv_obj_remove_style_all(g_album_rows);
+    lv_obj_set_pos(g_album_rows, 0, 478);
+    lv_obj_set_size(g_album_rows, SHELF_W, 1);
     lv_obj_set_style_bg_opa(g_album_rows, LV_OPA_TRANSP, 0);
     lv_obj_clear_flag(g_album_rows, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_album_rows, LV_OBJ_FLAG_SCROLLABLE);
 
     g_album_back = ui_obj(g_album_page, 16, 20, 48, 48);
     lv_obj_remove_style_all(g_album_back);
+    lv_obj_set_pos(g_album_back, 16, 20);
+    lv_obj_set_size(g_album_back, 48, 48);
     light_surface(g_album_back, LIGHT_SURFACE, 24);
     lv_obj_set_style_bg_opa(g_album_back, 190, 0);
     lv_obj_add_flag(g_album_back, LV_OBJ_FLAG_CLICKABLE);

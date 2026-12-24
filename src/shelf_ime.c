@@ -85,6 +85,7 @@ static void show_anim_done(lv_anim_t * a)
 {
     (void) a;
     g_animating = false;
+    if (!g_open && g_root) lv_obj_add_flag(g_root, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void animate_to(bool open)
@@ -154,8 +155,9 @@ void shelf_ime_hide(void)
     if (g_cand_panel) lv_obj_add_flag(g_cand_panel, LV_OBJ_FLAG_HIDDEN);
     if (g_kb_en) lv_keyboard_set_textarea(g_kb_en, NULL);
     if (g_kb_cn) lv_keyboard_set_textarea(g_kb_cn, NULL);
-    lv_obj_add_flag(g_root, LV_OBJ_FLAG_HIDDEN);
     g_target = NULL;
+    if (lv_obj_has_flag(g_root, LV_OBJ_FLAG_HIDDEN)) return;
+    animate_to(false);
 }
 
 bool shelf_ime_is_open(void)
