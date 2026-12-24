@@ -5,6 +5,7 @@
 #include "shelf_audioc.h"
 #include "shelf_artist.h"
 #include "shelf_database.h"
+#include "shelf_ui_config.h"
 #include "shelf_bt.h"
 #include "shelf_cover.h"
 #include "shelf_eq_ui.h"
@@ -44,6 +45,8 @@ enum {
     PAGE_FX_MENU,
     PAGE_AUDIO_MENU,
     PAGE_DATABASE,
+    PAGE_DEVELOPER,
+    PAGE_UI_TRANSITION,
     PAGE_GROUP_AUDIO,
     PAGE_GROUP_MUSIC,
     PAGE_GROUP_CONNECT,
@@ -104,6 +107,8 @@ static lv_obj_t * g_db_scroll;
 static lv_obj_t * g_settings_title;
 static lv_obj_t * g_settings_search_icon;
 static lv_obj_t * g_page_title;
+static lv_obj_t * g_transition_rows[2];
+static lv_obj_t * g_transition_marks[2];
 static int g_settings_collapse = -1;
 static bool g_db_sep_open;
 #define DB_SEP_HEIGHT 152
@@ -128,6 +133,8 @@ static void build_eq_menu_page(void);
 static void build_fx_menu_page(void);
 static void build_audio_menu_page(void);
 static void build_database_page(void);
+static void build_developer_page(void);
+static void build_ui_transition_page(void);
 static void build_group_page(int group_index);
 
 static lv_obj_t * g_wifi_toggle_lbl;
@@ -210,44 +217,91 @@ static void page_scroll_exec(void * var, int32_t value)
     lv_obj_set_y((lv_obj_t *) var, value);
 }
 
+static void page_hscroll_exec(void * var, int32_t value)
+{
+    lv_obj_set_x((lv_obj_t *) var, value);
+}
+
 static void page_title_scroll_exec(void * var, int32_t value)
 {
     lv_obj_set_style_translate_y((lv_obj_t *) var, value, 0);
 }
 
+static void page_title_hscroll_exec(void * var, int32_t value)
+{
+    lv_obj_set_style_translate_x((lv_obj_t *) var, value, 0);
+}
+
 static void page_scroll_done(lv_anim_t * a)
 {
     (void) a;
+    lv_obj_set_x(g_root, 0);
     lv_obj_set_y(g_root, 0);
-    if (g_page_title) lv_obj_set_style_translate_y(g_page_title, 0, 0);
+    if (g_page_title) {
+        lv_obj_set_style_translate_x(g_page_title, 0, 0);
+        lv_obj_set_style_translate_y(g_page_title, 0, 0);
+    }
 }
 
 static void page_scroll_in(void)
 {
     lv_anim_delete(g_root, page_scroll_exec);
+    lv_anim_delete(g_root, page_hscroll_exec);
     lv_obj_set_style_opa(g_root, LV_OPA_COVER, 0);
-    lv_obj_set_y(g_root, 64);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, g_root);
-    lv_anim_set_values(&a, 64, 0);
-    lv_anim_set_duration(&a, 280);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&a, page_scroll_exec);
-    lv_anim_set_completed_cb(&a, page_scroll_done);
-    lv_anim_start(&a);
+    lv_obj_set_x(g_root, 0);
+    lv_obj_set_y(g_root, 0);
+    if (g_page_title) {
+        lv_anim_delete(g_page_title, page_title_scroll_exec);
+        lv_anim_delete(g_page_title, page_title_hscroll_exec);
+        lv_obj_set_style_translate_x(g_page_title, 0, 0);
+        lv_obj_set_style_translate_y(g_page_title, 0, 0);
+    }
 
-    if (!g_page_title) return;
-    lv_anim_delete(g_page_title, page_title_scroll_exec);
-    lv_obj_set_style_translate_y(g_page_title, -28, 0);
-    lv_anim_t t;
-    lv_anim_init(&t);
-    lv_anim_set_var(&t, g_page_title);
-    lv_anim_set_values(&t, -28, 0);
-    lv_anim_set_duration(&t, 280);
-    lv_anim_set_path_cb(&t, lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&t, page_title_scroll_exec);
-    lv_anim_start(&t);
+    if (shelf_ui_transition_style() == SHELF_UI_TRANSITION_VERTICAL) {
+        lv_obj_set_y(g_root, 64);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_root);
+        lv_anim_set_values(&a, 64, 0);
+        lv_anim_set_duration(&a, 280);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, page_scroll_exec);
+        lv_anim_set_completed_cb(&a, page_scroll_done);
+        lv_anim_start(&a);
+        if (g_page_title) {
+            lv_obj_set_style_translate_y(g_page_title, -28, 0);
+            lv_anim_t t;
+            lv_anim_init(&t);
+            lv_anim_set_var(&t, g_page_title);
+            lv_anim_set_values(&t, -28, 0);
+            lv_anim_set_duration(&t, 280);
+            lv_anim_set_path_cb(&t, lv_anim_path_ease_out);
+            lv_anim_set_exec_cb(&t, page_title_scroll_exec);
+            lv_anim_start(&t);
+        }
+    } else {
+        lv_obj_set_x(g_root, 64);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_root);
+        lv_anim_set_values(&a, 64, 0);
+        lv_anim_set_duration(&a, 280);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, page_hscroll_exec);
+        lv_anim_set_completed_cb(&a, page_scroll_done);
+        lv_anim_start(&a);
+        if (g_page_title) {
+            lv_obj_set_style_translate_x(g_page_title, -28, 0);
+            lv_anim_t t;
+            lv_anim_init(&t);
+            lv_anim_set_var(&t, g_page_title);
+            lv_anim_set_values(&t, -28, 0);
+            lv_anim_set_duration(&t, 280);
+            lv_anim_set_path_cb(&t, lv_anim_path_ease_out);
+            lv_anim_set_exec_cb(&t, page_title_hscroll_exec);
+            lv_anim_start(&t);
+        }
+    }
 }
 
 static void switch_page_async(void * user_data)
@@ -262,8 +316,11 @@ static void switch_page_async(void * user_data)
     shelf_eq_ui_reset();
     shelf_fx_ui_reset();
     lv_anim_delete(g_root, page_scroll_exec);
-    lv_anim_delete(g_root, page_title_scroll_exec);
-    if (g_page_title) lv_anim_delete(g_page_title, page_title_scroll_exec);
+    lv_anim_delete(g_root, page_hscroll_exec);
+    if (g_page_title) {
+        lv_anim_delete(g_page_title, page_title_scroll_exec);
+        lv_anim_delete(g_page_title, page_title_hscroll_exec);
+    }
     lv_obj_clean(g_root);
     g_volume_slider = NULL;
     g_volume_value = NULL;
@@ -356,6 +413,8 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_FX_MENU) build_fx_menu_page();
     else if (g_page == PAGE_AUDIO_MENU) build_audio_menu_page();
     else if (g_page == PAGE_DATABASE) build_database_page();
+    else if (g_page == PAGE_DEVELOPER) build_developer_page();
+    else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
     else build_root_page();
     page_scroll_in();
@@ -389,7 +448,7 @@ static void row_cb(lv_event_t * e)
         page = PAGE_FX;
     }
     if (g_page == PAGE_EQ_MENU || g_page == PAGE_FX_MENU ||
-        g_page == PAGE_AUDIO_MENU)
+        g_page == PAGE_AUDIO_MENU || g_page == PAGE_DEVELOPER)
         g_back_page = g_page;
     else
         g_back_page = is_group_page(g_page) ? g_page : PAGE_ROOT;
@@ -571,6 +630,8 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_DB, "surround_sound", "音质增强", "交叉馈送 / 声场", PAGE_FX_MENU, "交叉馈送 立体声宽度 哈斯环绕 感知型低音增强 声学抗疲劳"},
     {SETTINGS_COLOR_DB, "speaker", "音频设置", "音频输出", PAGE_AUDIO_MENU, "音频设置 音频输出 音量"},
     {SETTINGS_COLOR_DB, "database", "数据库", "排序 / 搜索 / 分词", PAGE_DATABASE, "数据库 排序 搜索 分词 拼音"},
+    {SETTINGS_COLOR_SYSTEM, "settings", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 选项"},
+    {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -889,14 +950,14 @@ static void build_root_page(void)
                    SETTINGS_COLOR_DB, PAGE_DATABASE, true);
     y += 84 + 16;
 
-    static const int extra[7] = {5, 6, 7, 8, 9, 12, 13};
-    lv_obj_t * b4 = build_main_block(g_root_groups, y, 7);
-    for (int i = 0; i < 7; i++) {
+    static const int extra[8] = {5, 6, 7, 8, 9, 12, 13, 18};
+    lv_obj_t * b4 = build_main_block(g_root_groups, y, 8);
+    for (int i = 0; i < 8; i++) {
         const setting_item_t * it = &g_setting_items[extra[i]];
         build_main_row(b4, i * 84, it->title, NULL, it->icon, it->color,
-                       it->page, i == 6);
+                       it->page, i == 7);
     }
-    y += 588 + 12;
+    y += 672 + 12;
     lv_obj_set_height(g_root_groups, y);
     lv_obj_update_layout(g_set_scroll);
 }
@@ -1337,6 +1398,89 @@ static void build_database_page(void)
     g_db_sep_box = db_sep_build(g_db_scroll, 891);
 }
 
+static void transition_style_refresh(void)
+{
+    int style = shelf_ui_transition_style();
+    for (int i = 0; i < 2; i++) {
+        if (g_transition_rows[i]) {
+            lv_obj_set_style_bg_opa(g_transition_rows[i],
+                                    i == style ? 80 : 0, 0);
+        }
+        if (g_transition_marks[i]) {
+            if (i == style) lv_obj_remove_flag(g_transition_marks[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(g_transition_marks[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+static void transition_choice_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int style = (int) (intptr_t) lv_event_get_user_data(e);
+    shelf_ui_set_transition_style(style);
+    transition_style_refresh();
+}
+
+static void build_transition_choice(lv_obj_t * card, int y, const char * title,
+                                    const char * icon, int style, bool last)
+{
+    lv_obj_t * row = ui_obj(card, 0, y, 448, 84);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), 0);
+    lv_obj_set_style_bg_opa(row, 0, 0);
+    lv_obj_add_event_cb(row, transition_choice_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) style);
+    lv_obj_t * ic = ui_obj(row, 16, 18, 48, 48);
+    lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(ic, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_bg_opa(ic, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ic, 24, 0);
+    shelf_icon_create(ic, icon, 12, 12, 24);
+    lv_obj_t * t = lv_label_create(row);
+    lv_label_set_text(t, title);
+    set_font(t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(t, 80, 30);
+    lv_obj_t * mark = lv_label_create(row);
+    lv_label_set_text(mark, "使用中");
+    set_font(mark, g_font_14);
+    lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_text_align(mark, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(mark, 320, 30);
+    lv_obj_set_size(mark, 96, 24);
+    lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
+    g_transition_rows[style] = row;
+    g_transition_marks[style] = mark;
+    if (!last) {
+        lv_obj_t * line = ui_obj(row, 80, 83, 352, 1);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(line, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_bg_opa(line, 26, 0);
+    }
+}
+
+static void build_developer_page(void)
+{
+    build_header("开发者选项", "");
+    lv_obj_t * b = build_main_block(g_root, 140, 1);
+    build_main_row(b, 0, "界面动画过渡", NULL, "swap_horiz",
+                   SETTINGS_COLOR_DB, PAGE_UI_TRANSITION, true);
+}
+
+static void build_ui_transition_page(void)
+{
+    build_header("界面动画过渡", "");
+    g_transition_rows[0] = NULL;
+    g_transition_rows[1] = NULL;
+    g_transition_marks[0] = NULL;
+    g_transition_marks[1] = NULL;
+    lv_obj_t * b = build_main_block(g_root, 140, 2);
+    build_transition_choice(b, 0, "横向过渡", "swap_horiz", 0, false);
+    build_transition_choice(b, 84, "纵向过渡", "more_vert", 1, true);
+    transition_style_refresh();
+}
+
 static void build_play_page(void)
 {
     build_header("播放", "ReplayGain 音量平衡");
@@ -1423,6 +1567,7 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     g_last_refresh = lv_tick_get();
 
     light_page(parent);
+    shelf_ui_config_load();
     g_root = lv_obj_create(parent);
     lv_obj_remove_style_all(g_root);
     lv_obj_set_pos(g_root, 0, 0);
