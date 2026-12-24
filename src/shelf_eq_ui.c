@@ -16,6 +16,8 @@ static shelf_eq_config_t g_cfg;
 static lv_obj_t * g_preset_label;
 static lv_obj_t * g_eq_switch;
 static lv_obj_t * g_eq_knob;
+static lv_obj_t * g_eq_lower;
+static lv_obj_t * g_eq_parent;
 static lv_obj_t * g_sliders[EQ_BANDS];
 static lv_obj_t * g_value_labels[EQ_BANDS];
 static bool g_syncing;
@@ -60,6 +62,19 @@ static void update_toggle_label(void)
     if (g_eq_knob) lv_obj_set_x(g_eq_knob, g_cfg.enabled ? 23 : 3);
 }
 
+static void eq_apply_expanded(bool expanded)
+{
+    if (g_eq_lower) {
+        if (expanded) lv_obj_remove_flag(g_eq_lower, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_eq_lower, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_eq_parent) {
+        lv_obj_set_height(g_eq_parent, expanded ? 900 : 230);
+        lv_obj_t * scroll = lv_obj_get_parent(g_eq_parent);
+        if (scroll) lv_obj_update_layout(scroll);
+    }
+}
+
 static void apply_config_to_widgets(void)
 {
     g_syncing = true;
@@ -79,6 +94,7 @@ static void toggle_cb(lv_event_t * e)
     g_cfg.enabled = !g_cfg.enabled;
     shelf_audioc_command("eq %s", g_cfg.enabled ? "on" : "off");
     update_toggle_label();
+    eq_apply_expanded(g_cfg.enabled);
 }
 
 static void preset_arrow_cb(lv_event_t * e)
@@ -134,9 +150,9 @@ static const char * short_frequency(int hz)
     }
 }
 
-static void build_band_column(lv_obj_t * parent, int band, int x)
+static void build_band_column(lv_obj_t * parent, int band, int x, int y)
 {
-    lv_obj_t * col = ui_obj(parent, x, 310, 42, 330);
+    lv_obj_t * col = ui_obj(parent, x, y, 42, 330);
     lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
 
     lv_obj_t * s = lv_slider_create(col);
@@ -207,7 +223,11 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_set_style_shadow_color(g_eq_knob, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_shadow_opa(g_eq_knob, 30, 0);
 
-    lv_obj_t * preset = ui_obj(parent, 22, 230, 436, 64);
+    lv_obj_t * lower = ui_obj(parent, 0, 230, SHELF_W, 560);
+    g_eq_lower = lower;
+    g_eq_parent = parent;
+
+    lv_obj_t * preset = ui_obj(lower, 22, 0, 436, 64);
     lv_obj_set_style_bg_color(preset, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(preset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(preset, 24, 0);
@@ -244,9 +264,9 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_set_pos(g_preset_label, 84, 27);
 
     for (int i = 0; i < EQ_BANDS; i++)
-        build_band_column(parent, i, 30 + i * 42);
+        build_band_column(lower, i, 30 + i * 42, 80);
 
-    lv_obj_t * reset = ui_obj(parent, 160, 670, 160, 44);
+    lv_obj_t * reset = ui_obj(lower, 160, 440, 160, 44);
     lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(reset, lv_color_hex(LIGHT_SURFACE), 0);
@@ -259,6 +279,8 @@ static void build_panel(lv_obj_t * parent)
     set_font(rlabel, g_font_14);
     lv_obj_set_style_text_color(rlabel, lv_color_hex(LIGHT_INK), 0);
     lv_obj_align(rlabel, LV_ALIGN_CENTER, 0, 0);
+    ui_obj(lower, 0, 510, 1, 40);
+    eq_apply_expanded(g_cfg.enabled);
 }
 
 void shelf_eq_ui_build_panel(lv_obj_t * parent)
@@ -276,6 +298,8 @@ void shelf_eq_ui_reset(void)
     g_preset_label = NULL;
     g_eq_switch = NULL;
     g_eq_knob = NULL;
+    g_eq_lower = NULL;
+    g_eq_parent = NULL;
     g_syncing = false;
     memset(g_sliders, 0, sizeof(g_sliders));
     memset(g_value_labels, 0, sizeof(g_value_labels));

@@ -1115,7 +1115,7 @@ static void build_root_page(void)
 static void build_eq_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("均衡器");
-    shelf_eq_ui_build_panel(build_db_scroll_body(sc, 87, 720));
+    shelf_eq_ui_build_panel(build_db_scroll_body(sc, 87, 900));
 }
 
 static void build_group_page(int group_index)
@@ -1163,23 +1163,8 @@ static void build_fx_effect_page(int id)
         "淡入淡出", "交叉馈送", "立体声宽度", "哈斯环绕",
         "感知型低音增强", "声学抗疲劳",
     };
-    static const char * const descriptions[6] = {
-        "歌曲开始/结束与暂停恢复平滑过渡",
-        "把左声道经过低通滤波与轻微延迟后的信号混入右声道，减少头中效应。",
-        "0% 单声道 · 100% 原始 · 200% 加宽",
-        "延时对侧信号扩展声场",
-        "提取低频并生成谐波，小单元也有低频感",
-        "削减 3 kHz / 8.5 kHz 刺激能量",
-    };
     if (id < 0 || id >= 6) return;
     lv_obj_t * sc = build_db_scroll_page(titles[id]);
-    lv_obj_t * desc = lv_label_create(sc);
-    lv_label_set_text(desc, descriptions[id]);
-    set_font(desc, g_font_14);
-    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(desc, 32, 149);
-    lv_obj_set_size(desc, 424, 60);
     shelf_fx_ui_build_effect(build_db_scroll_body(sc, 227, 430), id);
 }
 
@@ -1305,8 +1290,8 @@ static void build_fx_menu_page(void)
 
 static void build_audio_menu_page(void)
 {
-    build_header("音频设置", "输出与路由");
-    lv_obj_t * b = build_main_block(g_root, 140, 1);
+    lv_obj_t * sc = build_db_scroll_page("音频设置");
+    lv_obj_t * b = build_main_block(sc, 227, 1);
     build_main_row(b, 0, "音频输出", "音量与输出路由", "speaker",
                    SETTINGS_COLOR_DB, PAGE_AUDIO, true);
 }
