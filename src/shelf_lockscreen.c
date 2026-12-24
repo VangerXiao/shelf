@@ -21,6 +21,8 @@ static bool g_ls_inited;
 static bool g_ls_enabled = true;
 static shelf_battery_state_t g_ls_bst;
 static bool g_ls_have_bst;
+static bool g_ls_dragging;
+static int g_ls_drag_start_y;
 
 static lv_obj_t * ls_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -165,6 +167,7 @@ static void show_immediate(bool show)
     if (!g_ls_root) return;
     if (show) {
         lv_anim_delete(g_ls_root, anim_y_cb);
+        g_ls_dragging = false;
         lv_obj_set_y(g_ls_root, 0);
         lv_obj_remove_flag(g_ls_root, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_ls_root);
@@ -172,6 +175,7 @@ static void show_immediate(bool show)
         update_labels();
     } else {
         lv_anim_delete(g_ls_root, anim_y_cb);
+        g_ls_dragging = false;
         lv_obj_set_y(g_ls_root, 0);
         lv_obj_add_flag(g_ls_root, LV_OBJ_FLAG_HIDDEN);
         g_ls_visible = false;
@@ -184,14 +188,29 @@ static void begin_unlock(void)
     g_ls_locked = false;
     if (!g_ls_root) return;
     lv_anim_delete(g_ls_root, anim_y_cb);
+    int y = (int) lv_obj_get_y(g_ls_root);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_ls_root);
-    lv_anim_set_values(&a, 0, -SHELF_H);
+    lv_anim_set_values(&a, y, -SHELF_H);
     lv_anim_set_duration(&a, 220);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
     lv_anim_set_exec_cb(&a, anim_y_cb);
     lv_anim_set_completed_cb(&a, unlock_anim_done);
+    lv_anim_start(&a);
+}
+
+static void lock_snap_back(void)
+{
+    if (!g_ls_root) return;
+    lv_anim_delete(g_ls_root, anim_y_cb);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_ls_root);
+    lv_anim_set_values(&a, (int) lv_obj_get_y(g_ls_root), 0);
+    lv_anim_set_duration(&a, 180);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, anim_y_cb);
     lv_anim_start(&a);
 }
 
@@ -201,12 +220,30 @@ static void unlock_clicked_cb(lv_event_t * e)
     begin_unlock();
 }
 
-static void lock_gesture_cb(lv_event_t * e)
+static void lock_drag_cb(lv_event_t * e)
 {
+    lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t * indev = lv_event_get_indev(e);
-    if (!indev) return;
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP)
-        begin_unlock();
+    if (!indev || !g_ls_root) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (code == LV_EVENT_PRESSED) {
+        g_ls_dragging = true;
+        g_ls_drag_start_y = p.y;
+        lv_anim_delete(g_ls_root, anim_y_cb);
+    } else if (code == LV_EVENT_PRESSING) {
+        if (!g_ls_dragging) return;
+        int dy = p.y - g_ls_drag_start_y;
+        if (dy > 0) dy = 0;
+        if (dy < -SHELF_H) dy = -SHELF_H;
+        lv_obj_set_y(g_ls_root, dy);
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!g_ls_dragging) return;
+        g_ls_dragging = false;
+        int y = (int) lv_obj_get_y(g_ls_root);
+        if (y <= -160) begin_unlock();
+        else lock_snap_back();
+    }
 }
 
 static void lock_backdrop_cb(lv_event_t * e)
@@ -246,7 +283,10 @@ void shelf_lockscreen_init(void)
     lv_obj_set_style_bg_grad_color(g_ls_root, lv_color_hex(0x05070F), 0);
     lv_obj_set_style_bg_grad_dir(g_ls_root, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(g_ls_root, LV_OPA_COVER, 0);
-    lv_obj_add_event_cb(g_ls_root, lock_gesture_cb, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(g_ls_root, lock_drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g_ls_root, lock_drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(g_ls_root, lock_drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(g_ls_root, lock_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(g_ls_root, lock_backdrop_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * glow1 = ls_obj(g_ls_root, -170, -160, 460, 460);
@@ -314,6 +354,10 @@ void shelf_lockscreen_init(void)
     lv_obj_set_style_border_opa(g_ls_hint, 36, 0);
     lv_obj_set_style_radius(g_ls_hint, 27, 0);
     lv_obj_add_event_cb(g_ls_hint, unlock_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_t * hl = lv_label_create(g_ls_hint);
     lv_label_set_text(hl, "上滑解锁");
     set_font(hl, g_font_14);

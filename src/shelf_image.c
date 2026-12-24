@@ -5,6 +5,12 @@
 #include "libs/lodepng/lodepng.h"
 #include "libs/tjpgd/tjpgd.h"
 
+#ifndef HOST_PREVIEW
+#include <stdio.h>
+#include <setjmp.h>
+#include <jpeglib.h>
+#endif
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,14 +122,20 @@ static bool probe_jpeg(FILE * f, shelf_image_info_t * info)
                 info->height = rd16be(sb + 1);
                 info->width = rd16be(sb + 3);
             }
-            if (marker == 0xC0) {
+            if (marker == 0xC0 || marker == 0xC2) {
                 info->supported = info->width > 0 && info->height > 0 &&
                                   info->width <= IMG_MAX_DIM && info->height <= IMG_MAX_DIM;
                 if (!info->supported) snprintf(info->note, sizeof(info->note), "JPEG 尺寸无效");
+#ifdef HOST_PREVIEW
+                if (marker == 0xC2) {
+                    info->supported = false;
+                    snprintf(info->note, sizeof(info->note), "主机预览不支持渐进式 JPEG");
+                }
+#endif
             } else {
                 info->supported = false;
                 snprintf(info->note, sizeof(info->note),
-                         info->progressive ? "不支持渐进式 JPEG" : "仅支持 Baseline JPEG");
+                         "仅支持 Baseline/渐进式 JPEG");
             }
             return info->width > 0 && info->height > 0;
         } else {
@@ -260,6 +272,97 @@ static int jpeg_out(JDEC * jd, void * bitmap, JRECT * rect)
     }
     return 1;
 }
+
+#ifndef HOST_PREVIEW
+typedef struct {
+    struct jpeg_error_mgr pub;
+    jmp_buf jump;
+    struct jpeg_decompress_struct cinfo;
+} shelf_jpeg_ctx_t;
+
+static void shelf_jpeg_error_exit(j_common_ptr cinfo)
+{
+    shelf_jpeg_ctx_t * ctx = (shelf_jpeg_ctx_t *) cinfo->err;
+    longjmp(ctx->jump, 1);
+}
+
+static bool decode_jpeg_progressive(const char * path, uint8_t ** out,
+                                    int * out_w, int * out_h)
+{
+    *out = NULL;
+    *out_w = *out_h = 0;
+    FILE * f = fopen(path, "rb");
+    if (!f) return false;
+    shelf_jpeg_ctx_t * ctx = (shelf_jpeg_ctx_t *) calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        fclose(f);
+        return false;
+    }
+    uint8_t * volatile rgb = NULL;
+    volatile bool created = false;
+    if (setjmp(ctx->jump)) {
+        free(rgb);
+        if (created) jpeg_destroy_decompress(&ctx->cinfo);
+        fclose(f);
+        free(ctx);
+        return false;
+    }
+    ctx->cinfo.err = jpeg_std_error(&ctx->pub);
+    ctx->pub.error_exit = shelf_jpeg_error_exit;
+    jpeg_create_decompress(&ctx->cinfo);
+    created = true;
+    jpeg_stdio_src(&ctx->cinfo, f);
+    jpeg_read_header(&ctx->cinfo, TRUE);
+    ctx->cinfo.out_color_space = JCS_RGB;
+    uint64_t px = (uint64_t) ctx->cinfo.image_width *
+                  (uint64_t) ctx->cinfo.image_height;
+    unsigned denom = 1;
+    while (denom < 8 && px / ((uint64_t) denom * denom) > IMG_MAX_JPEG_PIXELS)
+        denom <<= 1;
+    ctx->cinfo.scale_num = 1;
+    ctx->cinfo.scale_denom = denom;
+    jpeg_start_decompress(&ctx->cinfo);
+    int sw = (int) ctx->cinfo.output_width;
+    int sh = (int) ctx->cinfo.output_height;
+    if (sw <= 0 || sh <= 0 || sw > IMG_MAX_DIM || sh > IMG_MAX_DIM ||
+        (uint64_t) sw * (uint64_t) sh > (uint64_t) IMG_MAX_JPEG_PIXELS * 4) {
+        jpeg_destroy_decompress(&ctx->cinfo);
+        created = false;
+        fclose(f);
+        free(ctx);
+        return false;
+    }
+    rgb = (uint8_t *) malloc((size_t) sw * (size_t) sh * 3u);
+    if (!rgb) {
+        jpeg_destroy_decompress(&ctx->cinfo);
+        created = false;
+        fclose(f);
+        free(ctx);
+        return false;
+    }
+    while (ctx->cinfo.output_scanline < ctx->cinfo.output_height) {
+        JSAMPROW row = rgb + (size_t) ctx->cinfo.output_scanline *
+                             (size_t) sw * 3u;
+        if (jpeg_read_scanlines(&ctx->cinfo, &row, 1) != 1) {
+            free(rgb);
+            jpeg_destroy_decompress(&ctx->cinfo);
+            created = false;
+            fclose(f);
+            free(ctx);
+            return false;
+        }
+    }
+    jpeg_finish_decompress(&ctx->cinfo);
+    jpeg_destroy_decompress(&ctx->cinfo);
+    created = false;
+    fclose(f);
+    free(ctx);
+    *out = rgb;
+    *out_w = sw;
+    *out_h = sh;
+    return true;
+}
+#endif
 
 static bool decode_jpeg_rgb(const char * path, int box_w, int box_h,
                             uint8_t ** out_rgb, int * out_w, int * out_h)
@@ -528,7 +631,15 @@ bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
     bool ok = false;
     lv_draw_buf_t * png_buf = NULL;
     if (info.format == SHELF_IMAGE_FMT_JPEG) {
-        ok = decode_jpeg_rgb(path, box_w, box_h, &src, &sw, &sh);
+        if (info.progressive) {
+#ifndef HOST_PREVIEW
+            ok = decode_jpeg_progressive(path, &src, &sw, &sh);
+#else
+            ok = false;
+#endif
+        } else {
+            ok = decode_jpeg_rgb(path, box_w, box_h, &src, &sw, &sh);
+        }
         comp = 3;
     } else if (info.format == SHELF_IMAGE_FMT_PNG) {
         ok = decode_png_rgb(path, &info, &src, &sw, &sh, &comp, &png_buf);

@@ -177,12 +177,12 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
 
 static void build_panel(lv_obj_t * parent)
 {
-    lv_obj_t * toggle = ui_obj(parent, 20, 140, 440, 64);
+    lv_obj_t * toggle = ui_obj(parent, 22, 140, 436, 64);
     lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(toggle, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(toggle, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(toggle, 20, 0);
+    lv_obj_set_style_radius(toggle, 24, 0);
     lv_obj_add_event_cb(toggle, toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * tlabel = lv_label_create(toggle);
@@ -195,10 +195,10 @@ static void build_panel(lv_obj_t * parent)
     set_font(g_toggle_label, g_font_14);
     lv_obj_align(g_toggle_label, LV_ALIGN_RIGHT_MID, -18, 0);
 
-    lv_obj_t * preset = ui_obj(parent, 20, 212, 440, 64);
-    lv_obj_set_style_bg_color(preset, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_t * preset = ui_obj(parent, 22, 212, 436, 64);
+    lv_obj_set_style_bg_color(preset, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(preset, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(preset, 20, 0);
+    lv_obj_set_style_radius(preset, 24, 0);
 
     lv_obj_t * left = ui_obj(preset, 8, 8, 48, 48);
     lv_obj_add_flag(left, LV_OBJ_FLAG_CLICKABLE);

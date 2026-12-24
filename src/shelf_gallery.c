@@ -34,6 +34,11 @@ static bool g_view_chrome = true;
 static bool g_view_ok;
 static bool g_view_return_valid;
 static bool g_view_closing;
+static bool g_view_switching;
+static int g_view_swipe_target;
+static int g_view_swipe_dir;
+static int g_view_swipe_x0;
+static int g_view_swipe_x1;
 static int g_view_return_x;
 static int g_view_return_y;
 static int g_view_return_w;
@@ -371,6 +376,7 @@ static void view_load_index(int index)
 }
 
 static void view_close(void);
+static void view_swipe_exec(void * var, int32_t v);
 
 static void view_return_zoom_exec(void * var, int32_t v)
 {
@@ -393,8 +399,10 @@ static void view_return_zoom_done(lv_anim_t * a)
 static void view_close(void)
 {
     if (g_view_img) lv_anim_delete(g_view_img, view_return_zoom_exec);
+    if (g_view_img) lv_anim_delete(g_view_img, view_swipe_exec);
     g_view_return_valid = false;
     g_view_closing = false;
+    g_view_switching = false;
     close_view_menu();
     if (g_view_info) {
         lv_obj_delete(g_view_info);
@@ -415,6 +423,7 @@ static void view_close(void)
 static void view_start_return_zoom(void)
 {
     if (g_view_closing) return;
+    if (g_view_switching) return;
     if (!g_view_return_valid || !g_view_img || !g_view_ok ||
         g_view_return_w <= 0 || g_view_return_h <= 0) {
         view_close();
@@ -453,18 +462,79 @@ static void view_back_cb(lv_event_t * e)
     view_start_return_zoom();
 }
 
+static void view_swipe_exec(void * var, int32_t v)
+{
+    lv_obj_t * img = (lv_obj_t *) var;
+    if (!img) return;
+    lv_obj_set_x(img, g_view_swipe_x0 +
+                     (g_view_swipe_x1 - g_view_swipe_x0) * v / 1000);
+}
+
+static void view_swipe_in_done(lv_anim_t * a)
+{
+    (void) a;
+    if (g_view_img) lv_obj_set_x(g_view_img, g_view_swipe_x1);
+    g_view_switching = false;
+}
+
+static void view_swipe_out_done(lv_anim_t * a)
+{
+    (void) a;
+    if (!g_view_root || !g_view_img) {
+        g_view_switching = false;
+        return;
+    }
+    view_load_index(g_view_swipe_target);
+    if (!g_view_img || !g_view_ok || lv_obj_has_flag(g_view_img, LV_OBJ_FLAG_HIDDEN)) {
+        g_view_switching = false;
+        return;
+    }
+    int base = (int) lv_obj_get_x(g_view_img);
+    g_view_swipe_x0 = base + g_view_swipe_dir * SHELF_W;
+    g_view_swipe_x1 = base;
+    lv_obj_set_x(g_view_img, g_view_swipe_x0);
+    lv_anim_t b;
+    lv_anim_init(&b);
+    lv_anim_set_var(&b, g_view_img);
+    lv_anim_set_values(&b, 0, 1000);
+    lv_anim_set_time(&b, 200);
+    lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&b, view_swipe_exec);
+    lv_anim_set_completed_cb(&b, view_swipe_in_done);
+    lv_anim_start(&b);
+}
+
+static void view_swipe_start(int delta)
+{
+    if (g_view_switching || !g_view_img || g_view_count <= 1) return;
+    g_view_switching = true;
+    g_view_swipe_dir = delta;
+    g_view_swipe_target = g_view_index + delta;
+    g_view_swipe_x0 = (int) lv_obj_get_x(g_view_img);
+    g_view_swipe_x1 = g_view_swipe_x0 - delta * SHELF_W;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, g_view_img);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_time(&a, 180);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+    lv_anim_set_exec_cb(&a, view_swipe_exec);
+    lv_anim_set_completed_cb(&a, view_swipe_out_done);
+    lv_anim_start(&a);
+}
+
 static void view_gesture_cb(lv_event_t * e)
 {
-    if (g_view_closing) return;
+    if (g_view_closing || g_view_switching) return;
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev || g_view_count <= 1) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_LEFT) {
         g_view_return_valid = false;
-        view_load_index(g_view_index + 1);
+        view_swipe_start(1);
     } else if (dir == LV_DIR_RIGHT) {
         g_view_return_valid = false;
-        view_load_index(g_view_index - 1);
+        view_swipe_start(-1);
     }
 }
 

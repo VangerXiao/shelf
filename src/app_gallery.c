@@ -119,6 +119,8 @@ static lv_obj_t * g_bar;
 static lv_obj_t * g_bar_pills[3];
 static lv_obj_t * g_settings_switch;
 static lv_obj_t * g_settings_knob;
+static lv_obj_t * g_settings_switch2;
+static lv_obj_t * g_settings_knob2;
 static lv_timer_t * g_timer;
 static pthread_t g_scan_thread;
 static bool g_scan_thread_valid;
@@ -127,6 +129,7 @@ static volatile bool g_scan_cancel;
 static bool g_scan_ready;
 
 static bool g_exclude_album_covers = true;
+static bool g_show_unparseable;
 static bool g_config_loaded;
 
 static struct {
@@ -169,6 +172,8 @@ static void gallery_config_load(void)
         if (nl) *nl = '\0';
         if (strncmp(line, "exclude_album_covers=", 21) == 0)
             g_exclude_album_covers = atoi(line + 21) != 0;
+        else if (strncmp(line, "show_unparseable=", 17) == 0)
+            g_show_unparseable = atoi(line + 17) != 0;
     }
     fclose(f);
 }
@@ -185,6 +190,7 @@ static void gallery_config_save(void)
     }
     fprintf(f, "# shelf gallery\n");
     fprintf(f, "exclude_album_covers=%d\n", g_exclude_album_covers ? 1 : 0);
+    fprintf(f, "show_unparseable=%d\n", g_show_unparseable ? 1 : 0);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -310,6 +316,10 @@ static void add_image(const char * path, const char * name, const struct stat * 
 {
     if (g_count >= GALLERY_MAX_ITEMS) return;
     if (is_album_cover(path)) return;
+    if (!g_show_unparseable) {
+        shelf_image_info_t info;
+        if (!shelf_image_probe(path, &info) || !info.supported) return;
+    }
     gallery_item_t * it = &g_items[g_count];
     memset(it, 0, sizeof(*it));
     if (snprintf(it->name, sizeof(it->name), "%s", name) >= (int) sizeof(it->name)) return;
@@ -997,6 +1007,12 @@ static void settings_switch_refresh(void)
         lv_obj_set_style_bg_opa(g_settings_switch, LV_OPA_COVER, 0);
     }
     if (g_settings_knob) lv_obj_set_x(g_settings_knob, do_not_exclude ? 23 : 3);
+    if (g_settings_switch2) {
+        lv_obj_set_style_bg_color(g_settings_switch2,
+            lv_color_hex(g_show_unparseable ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+        lv_obj_set_style_bg_opa(g_settings_switch2, LV_OPA_COVER, 0);
+    }
+    if (g_settings_knob2) lv_obj_set_x(g_settings_knob2, g_show_unparseable ? 23 : 3);
 }
 
 static void settings_toggle_cb(lv_event_t * e)
@@ -1005,6 +1021,18 @@ static void settings_toggle_cb(lv_event_t * e)
     gallery_scan_stop();
     free_thumbs();
     g_exclude_album_covers = !g_exclude_album_covers;
+    gallery_config_save();
+    settings_switch_refresh();
+    gallery_scan_start();
+    gallery_render_view();
+}
+
+static void settings_toggle_unparseable_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    gallery_scan_stop();
+    free_thumbs();
+    g_show_unparseable = !g_show_unparseable;
     gallery_config_save();
     settings_switch_refresh();
     gallery_scan_start();
@@ -1263,6 +1291,49 @@ static void gallery_build_settings(void)
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(note, 34, 369);
     lv_obj_set_size(note, 412, 70);
+
+    lv_obj_t * section2 = lv_label_create(g_content);
+    lv_label_set_text(section2, "显示");
+    set_font(section2, g_font_30);
+    lv_obj_set_style_text_color(section2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(section2, 28, 460);
+
+    lv_obj_t * card2 = g_obj(g_content, SETTINGS_CARD_X, 507,
+                             SETTINGS_CARD_W, SETTINGS_CARD_H);
+    light_surface(card2, 0xFAF9FC, 24);
+    lv_obj_add_flag(card2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card2, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card2, settings_toggle_unparseable_cb,
+                        LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * label2 = lv_label_create(card2);
+    lv_label_set_text(label2, "显示无法解析的照片");
+    set_font(label2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(label2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(label2, 30, 20);
+    lv_obj_set_size(label2, 310, 36);
+
+    g_settings_switch2 = g_obj(card2, 360, 22, 52, 32);
+    lv_obj_clear_flag(g_settings_switch2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_settings_switch2, 16, 0);
+    lv_obj_set_style_bg_opa(g_settings_switch2, LV_OPA_COVER, 0);
+    g_settings_knob2 = g_obj(g_settings_switch2, 3, 3, 26, 26);
+    lv_obj_clear_flag(g_settings_knob2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_settings_knob2, 13, 0);
+    lv_obj_set_style_bg_color(g_settings_knob2, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_settings_knob2, LV_OPA_COVER, 0);
+    lv_obj_set_style_shadow_width(g_settings_knob2, 6, 0);
+    lv_obj_set_style_shadow_color(g_settings_knob2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_settings_knob2, 30, 0);
+    settings_switch_refresh();
+
+    lv_obj_t * note2 = lv_label_create(g_content);
+    lv_label_set_text(note2, "关闭时会隐藏无法解析的照片；打开后仍然显示。");
+    set_font(note2, g_font_14);
+    lv_label_set_long_mode(note2, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note2, 34, 596);
+    lv_obj_set_size(note2, 412, 50);
 }
 
 static void gallery_render_view(void)
@@ -1274,6 +1345,8 @@ static void gallery_render_view(void)
     g_empty = NULL;
     g_settings_switch = NULL;
     g_settings_knob = NULL;
+    g_settings_switch2 = NULL;
+    g_settings_knob2 = NULL;
     g_wall_count = 0;
     g_next_thumb = 0;
     if (g_view == GALLERY_VIEW_FOLDER &&
@@ -1319,6 +1392,8 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_grid = NULL;
     g_settings_switch = NULL;
     g_settings_knob = NULL;
+    g_settings_switch2 = NULL;
+    g_settings_knob2 = NULL;
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
     memset(g_items, 0, sizeof(g_items));
     memset(g_folders, 0, sizeof(g_folders));
@@ -1366,6 +1441,8 @@ static void app_destroy(void)
     g_bar = NULL;
     g_settings_switch = NULL;
     g_settings_knob = NULL;
+    g_settings_switch2 = NULL;
+    g_settings_knob2 = NULL;
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
     g_count = 0;
     g_folder_count = 0;

@@ -31,7 +31,12 @@ enum {
     PAGE_EQ,
     PAGE_PEQ,
     PAGE_MSEB,
-    PAGE_FX,
+    PAGE_FX_FADE,
+    PAGE_FX_CF,
+    PAGE_FX_WIDTH,
+    PAGE_FX_HAAS,
+    PAGE_FX_BASS,
+    PAGE_FX_ANTI,
     PAGE_AUDIO,
     PAGE_PLAY,
     PAGE_ARTIST,
@@ -101,7 +106,7 @@ static int g_nav_stack[16];
 static int g_nav_sp;
 static bool g_nav_reverse;
 static int g_initial_page = -1;
-static int g_fx_focus = -1;
+
 static lv_obj_t * g_db_switches[4];
 static lv_obj_t * g_db_knobs[4];
 static lv_obj_t * g_db_sep_box;
@@ -124,7 +129,7 @@ static bool is_group_page(int page);
 static void build_eq_page(void);
 static void build_peq_page(void);
 static void build_mseb_page(void);
-static void build_fx_page(void);
+static void build_fx_effect_page(int id);
 static void build_audio_page(void);
 static void build_play_page(void);
 static void build_artist_page(void);
@@ -496,7 +501,8 @@ static void switch_page_async(void * user_data)
     if (g_page == PAGE_EQ) build_eq_page();
     else if (g_page == PAGE_PEQ) build_peq_page();
     else if (g_page == PAGE_MSEB) build_mseb_page();
-    else if (g_page == PAGE_FX) build_fx_page();
+    else if (g_page >= PAGE_FX_FADE && g_page <= PAGE_FX_ANTI)
+        build_fx_effect_page(g_page - PAGE_FX_FADE);
     else if (g_page == PAGE_AUDIO) build_audio_page();
     else if (g_page == PAGE_PLAY) build_play_page();
     else if (g_page == PAGE_ARTIST) build_artist_page();
@@ -555,10 +561,6 @@ static void row_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     int page = (int) (intptr_t) lv_event_get_user_data(e);
-    if (page >= 1000) {
-        g_fx_focus = page - 1000;
-        page = PAGE_FX;
-    }
     nav_push(g_page);
     g_nav_reverse = false;
     shelf_log("settings: row %d -> %d", g_page, page);
@@ -707,6 +709,52 @@ static void build_header(const char * title_text, const char * subtitle_text)
     (void) subtitle_text;
 }
 
+static lv_obj_t * build_db_scroll_page(const char * title_text)
+{
+    lv_obj_t * sc = lv_obj_create(g_root);
+    lv_obj_remove_style_all(sc);
+    lv_obj_set_pos(sc, 0, 0);
+    lv_obj_set_size(sc, SHELF_W, SHELF_H);
+    lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(sc, 0, 0);
+    lv_obj_set_style_pad_all(sc, 0, 0);
+    lv_obj_add_flag(sc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(sc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(sc, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(sc, LV_SCROLLBAR_MODE_OFF);
+
+    lv_obj_t * title = lv_label_create(sc);
+    lv_label_set_text(title, title_text);
+    set_font(title, g_font_48 ? g_font_48 : g_font_30);
+    lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(title, 72, 78);
+    g_page_title = title;
+
+    lv_obj_t * back = ui_obj(g_root, 8, 84, 48, 48);
+    lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_surface(back, LIGHT_SURFACE, 24);
+    lv_obj_add_event_cb(back, back_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    light_icon(back, "arrow_back", 12, 12, 24);
+    return sc;
+}
+
+static lv_obj_t * build_db_scroll_body(lv_obj_t * sc, int y, int height)
+{
+    lv_obj_t * body = ui_obj(sc, 0, y, SHELF_W, height);
+    lv_obj_clear_flag(body, LV_OBJ_FLAG_CLICKABLE);
+    return body;
+}
+
+static void build_db_section(lv_obj_t * sc, const char * text, int y)
+{
+    lv_obj_t * h = lv_label_create(sc);
+    lv_label_set_text(h, text);
+    set_font(h, g_font_30);
+    lv_obj_set_style_text_color(h, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(h, 28, y);
+}
+
 #define SETTINGS_COLOR_AUDIO 0xB0781D
 #define SETTINGS_COLOR_MUSIC 0x3D69D6
 #define SETTINGS_COLOR_CONNECT 0x237E65
@@ -726,7 +774,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_AUDIO, "graphic_eq", "音效", "", PAGE_EQ, "均衡器 equalizer audio"},
     {SETTINGS_COLOR_AUDIO, "tune", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
     {SETTINGS_COLOR_AUDIO, "waves", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
-    {SETTINGS_COLOR_AUDIO, "surround_sound", "音质增强", "声场/低音", PAGE_FX, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
+    {SETTINGS_COLOR_AUDIO, "surround_sound", "音质增强", "声场/低音", PAGE_FX_MENU, "交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
     {SETTINGS_COLOR_AUDIO, "speaker", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
     {SETTINGS_COLOR_MUSIC, "balance", "播放", "ReplayGain", PAGE_PLAY, "音量平衡 replaygain"},
     {SETTINGS_COLOR_MUSIC, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
@@ -852,7 +900,7 @@ static void build_row(lv_obj_t * parent, int y, const setting_item_t * item, boo
 
 static lv_obj_t * build_main_block(lv_obj_t * parent, int y, int rows)
 {
-    lv_obj_t * card = ui_obj(parent, 16, y, 448, rows * 84);
+    lv_obj_t * card = ui_obj(parent, 22, y, 436, rows * 84);
     lv_obj_set_style_bg_color(card, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
@@ -865,7 +913,7 @@ static void build_main_row(lv_obj_t * card, int y, const char * title,
                            uint32_t color, int page, bool last)
 {
     (void) subtitle;
-    lv_obj_t * row = ui_obj(card, 0, y, 448, 84);
+    lv_obj_t * row = ui_obj(card, 0, y, 436, 84);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED),
@@ -1075,8 +1123,9 @@ static void build_root_page(void)
 
 static void build_eq_page(void)
 {
-    build_header("音效", "全局十段均衡器 · 单位 dB");
-    shelf_eq_ui_build_panel(g_root);
+    lv_obj_t * sc = build_db_scroll_page("均衡器");
+    build_db_section(sc, "十段均衡", 218);
+    shelf_eq_ui_build_panel(build_db_scroll_body(sc, 126, 720));
 }
 
 static void build_group_page(int group_index)
@@ -1108,28 +1157,28 @@ static lv_obj_t * build_scroll_content(void)
 
 static void build_peq_page(void)
 {
-    build_header("参数均衡", "10 段可调频率 / 增益 / Q 值");
-    shelf_fx_ui_build_peq(build_scroll_content());
+    lv_obj_t * sc = build_db_scroll_page("参数均衡");
+    build_db_section(sc, "参数均衡", 218);
+    shelf_fx_ui_build_peq(build_db_scroll_body(sc, 258, 720));
 }
 
 static void build_mseb_page(void)
 {
-    build_header("MSEB", "10 项音色调节 · 自动切换音色引擎");
-    shelf_fx_ui_build_mseb(build_scroll_content());
+    lv_obj_t * sc = build_db_scroll_page("MSEB");
+    build_db_section(sc, "音色调节", 218);
+    shelf_fx_ui_build_mseb(build_db_scroll_body(sc, 258, 800));
 }
 
-static void build_fx_page(void)
+static void build_fx_effect_page(int id)
 {
-    build_header("音质增强", "声场、低音、抗疲劳与淡入淡出");
-    lv_obj_t * sc = build_scroll_content();
-    shelf_fx_ui_build_master(sc);
-    if (g_fx_focus >= 0 && g_fx_focus < 5) {
-        static const int ys[5] = {206, 372, 492, 612, 732};
-        int y = ys[g_fx_focus] - 40;
-        if (y < 0) y = 0;
-        lv_obj_scroll_to_y(sc, y, LV_ANIM_OFF);
-    }
-    g_fx_focus = -1;
+    static const char * const titles[6] = {
+        "淡入淡出", "交叉馈送", "立体声宽度", "哈斯环绕",
+        "感知低音增强", "声学抗疲劳",
+    };
+    if (id < 0 || id >= 6) return;
+    lv_obj_t * sc = build_db_scroll_page(titles[id]);
+    build_db_section(sc, "参数", 218);
+    shelf_fx_ui_build_effect(build_db_scroll_body(sc, 266, 300), id);
 }
 
 static void build_audio_page(void)
@@ -1223,8 +1272,9 @@ static void rgain_cb(lv_event_t * e)
 
 static void build_eq_menu_page(void)
 {
-    build_header("均衡器", "均衡器与参数均衡");
-    lv_obj_t * b = build_main_block(g_root, 140, 2);
+    lv_obj_t * sc = build_db_scroll_page("均衡器");
+    build_db_section(sc, "调节方式", 218);
+    lv_obj_t * b = build_main_block(sc, 266, 2);
     build_main_row(b, 0, "均衡器", "十段均衡器", "graphic_eq",
                    SETTINGS_COLOR_DB, PAGE_EQ, false);
     build_main_row(b, 84, "PEQ", "十段参数均衡", "tune",
@@ -1233,18 +1283,24 @@ static void build_eq_menu_page(void)
 
 static void build_fx_menu_page(void)
 {
-    build_header("音质增强", "声场、低音与听感");
-    lv_obj_t * b = build_main_block(g_root, 140, 5);
-    static const char * const titles[5] = {
-        "交叉馈送", "立体声宽度", "哈斯环绕", "感知型低音增强", "声学抗疲劳",
+    lv_obj_t * sc = build_db_scroll_page("音质增强");
+    build_db_section(sc, "效果", 218);
+    lv_obj_t * b = build_main_block(sc, 266, 6);
+    static const char * const titles[6] = {
+        "交叉馈送", "立体声宽度", "哈斯环绕", "感知型低音增强",
+        "声学抗疲劳", "淡入淡出",
     };
-    static const char * const subs[5] = {
+    static const char * const subs[6] = {
         "减少耳机听感疲劳", "调整声场宽度", "延时对侧信号",
-        "小单元也能有低频感", "削弱刺耳频段",
+        "小单元也能有低频感", "削弱刺耳频段", "平滑开始、结束与暂停恢复",
     };
-    for (int i = 0; i < 5; i++)
+    static const int pages[6] = {
+        PAGE_FX_CF, PAGE_FX_WIDTH, PAGE_FX_HAAS,
+        PAGE_FX_BASS, PAGE_FX_ANTI, PAGE_FX_FADE,
+    };
+    for (int i = 0; i < 6; i++)
         build_main_row(b, i * 84, titles[i], subs[i], "surround_sound",
-                       SETTINGS_COLOR_DB, 1000 + i, i == 4);
+                       SETTINGS_COLOR_DB, pages[i], i == 5);
 }
 
 static void build_audio_menu_page(void)
@@ -1535,7 +1591,7 @@ static void transition_choice_cb(lv_event_t * e)
 static void build_transition_choice(lv_obj_t * card, int y, const char * title,
                                     const char * icon, int style, bool last)
 {
-    lv_obj_t * row = ui_obj(card, 0, y, 448, 84);
+    lv_obj_t * row = ui_obj(card, 0, y, 436, 84);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), 0);
@@ -1653,7 +1709,6 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     g_pending_page = -1;
     g_nav_sp = 0;
     g_nav_reverse = false;
-    g_fx_focus = -1;
     g_db_sep_box = NULL;
     g_db_scroll = NULL;
     g_db_sep_open = false;
