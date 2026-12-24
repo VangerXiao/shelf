@@ -2242,6 +2242,7 @@ static void home_light_build_appbar(lv_obj_t * parent)
     g_home_bar_drag_move_dir = 0;
     g_home_bar_drag_commit = false;
     lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_clear_flag(g_home_appbar, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_home_appbar, home_bar_press_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(g_home_appbar, home_bar_pressing_cb, LV_EVENT_PRESSING, NULL);
@@ -3327,9 +3328,6 @@ static bool home_begin_tab_transition(int old_tab)
             home_snapshot_add(g_home_scroll);
             lv_obj_set_style_bg_opa(g_home_scroll, LV_OPA_TRANSP, 0);
         }
-        if (g_home_appbar_shown && g_home_appbar &&
-            !lv_obj_has_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN))
-            home_snapshot_add(g_home_appbar);
     } else if (old_tab == NAV_ARTISTS || old_tab == NAV_LIBRARY) {
         home_snapshot_add(g_col_page);
     } else if (old_tab == NAV_FOLDERS) {
@@ -4256,19 +4254,25 @@ static bool home_bar_preview_titles(char * prev, size_t prev_size,
     shelf_audio_state_t st;
     memset(&st, 0, sizeof(st));
     shelf_audio_read_state(&st);
-    if (st.queue <= 0) return false;
-    int * queue = (int *) malloc((size_t) st.queue * sizeof(int));
-    if (!queue) return false;
-    int read = 0;
-    int n = shelf_audio_read_queue(queue, st.queue, &read);
-    if (n != st.queue || read != st.queue || st.qpos < 0 || st.qpos >= st.queue) {
+    int nid = -1, pid = -1;
+    if (st.queue > 0) {
+        int * queue = (int *) malloc((size_t) st.queue * sizeof(int));
+        if (!queue) return false;
+        int read = 0;
+        int n = shelf_audio_read_queue(queue, st.queue, &read);
+        if (n == st.queue && read == st.queue && st.qpos >= 0 && st.qpos < st.queue) {
+            int np = (st.qpos + 1) % st.queue;
+            int pp = (st.qpos - 1 + st.queue) % st.queue;
+            nid = queue[np];
+            pid = queue[pp];
+        }
         free(queue);
-        return false;
     }
-    int np = (st.qpos + 1) % st.queue;
-    int pp = (st.qpos - 1 + st.queue) % st.queue;
-    int nid = queue[np], pid = queue[pp];
-    free(queue);
+    if ((nid < 0 || pid < 0) && st.track >= 0 &&
+        st.state != SHELF_AUDIO_STOPPED) {
+        nid = (st.track + 1) % g_track_count;
+        pid = (st.track - 1 + g_track_count) % g_track_count;
+    }
     if (nid < 0 || nid >= g_track_count || pid < 0 || pid >= g_track_count)
         return false;
     home_bar_track_text(pid, prev, prev_size);
@@ -4486,9 +4490,20 @@ static void home_bar_update(const shelf_audio_state_t * st)
 {
     if (!g_home_bar_title || !g_home_bar_title_next) return;
     if (g_home_bar_drag_mode) return;
+    if (!g_home_bar_slide_active) {
+        if (lv_obj_has_flag(g_home_bar_title, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_remove_flag(g_home_bar_title, LV_OBJ_FLAG_HIDDEN);
+        if (!lv_obj_has_flag(g_home_bar_title_next, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(g_home_bar_title_next, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_home_bar_drag && !lv_obj_has_flag(g_home_bar_drag, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_add_flag(g_home_bar_drag, LV_OBJ_FLAG_HIDDEN);
     char text[512] = "音乐";
     int track = -1;
-    if (st && st->queue > 0) {
+    bool has_song = st && st->queue > 0;
+    if (st && st->track >= 0 && st->state != SHELF_AUDIO_STOPPED)
+        has_song = true;
+    if (has_song) {
         const char * title = st->title[0] ? st->title : NULL;
         const char * artist = st->artist[0] ? st->artist : NULL;
         if (st->track >= 0 && st->track < g_track_count && g_tracks) {
