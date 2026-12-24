@@ -977,10 +977,14 @@ static void gallery_bar_clicked_cb(lv_event_t * e)
     if (tab < 0 || tab > 2) return;
     int view = tab == 2 ? GALLERY_VIEW_SETTINGS : tab;
     if (view == g_view) return;
+    int old_tab = g_view == GALLERY_VIEW_SETTINGS ? 2 : g_view;
     shelf_log("gallery: tab view=%d", view);
+    gallery_page_reverse = tab < old_tab;
+    gallery_page_snapshot_begin();
     g_view = view;
     g_view_folder = -1;
     gallery_render_view();
+    gallery_page_enter();
     if (g_view != GALLERY_VIEW_FOLDER) gallery_bar_slide(true, false);
 }
 

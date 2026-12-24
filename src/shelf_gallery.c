@@ -235,10 +235,10 @@ static void view_menu_lock_cb(lv_event_t * e)
     view_set_wallpaper(SHELF_WALLPAPER_LOCK);
 }
 
-static lv_obj_t * view_menu_row(lv_obj_t * parent, int y, const char * text,
-                                lv_event_cb_t cb)
+static lv_obj_t * view_menu_row(lv_obj_t * parent, int y, int width,
+                                const char * text, lv_event_cb_t cb)
 {
-    lv_obj_t * row = v_obj(parent, 0, y, lv_obj_get_width(parent), 60);
+    lv_obj_t * row = v_obj(parent, 0, y, width, 60);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(row, cb, LV_EVENT_SHORT_CLICKED, NULL);
@@ -278,17 +278,17 @@ static void open_view_menu(bool submenu)
     lv_obj_add_event_cb(card, view_menu_stop_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     if (!submenu) {
-        view_menu_row(card, 6, "设置", view_menu_set_cb);
-        view_menu_row(card, 70, "查看图片信息", view_menu_info_cb);
+        view_menu_row(card, 6, w, "设置", view_menu_set_cb);
+        view_menu_row(card, 70, w, "查看图片信息", view_menu_info_cb);
     } else {
         lv_obj_t * title = lv_label_create(card);
         lv_label_set_text(title, "设置为");
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(0xAEB9CC), 0);
         lv_obj_set_pos(title, 20, 14);
-        view_menu_row(card, 52, "桌面壁纸", view_menu_home_cb);
-        view_menu_row(card, 116, "锁屏壁纸", view_menu_lock_cb);
-        view_menu_row(card, 180, "返回", view_menu_back_cb);
+        view_menu_row(card, 52, w, "桌面壁纸", view_menu_home_cb);
+        view_menu_row(card, 116, w, "锁屏壁纸", view_menu_lock_cb);
+        view_menu_row(card, 180, w, "返回", view_menu_back_cb);
     }
 }
 

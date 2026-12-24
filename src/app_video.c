@@ -5,6 +5,7 @@
 #include "shelf_video.h"
 #include "shelf_image.h"
 #include "shelf_icon.h"
+#include "shelf_ui_config.h"
 #include "shelf.h"
 
 #include "misc/cache/instance/lv_image_cache.h"
@@ -79,6 +80,10 @@ static int g_thumb_current = -1;
 
 static lv_obj_t * g_parent;
 static lv_obj_t * g_content;
+static lv_obj_t * g_page_snap_img;
+static lv_draw_buf_t * g_page_snap_buf;
+static lv_image_dsc_t * g_page_snap_dsc;
+static bool g_video_page_reverse;
 static lv_obj_t * g_list;
 static lv_obj_t * g_video_rows;
 static lv_obj_t * g_progress_card;
@@ -90,6 +95,8 @@ static lv_obj_t * g_regen_card;
 static lv_timer_t * g_timer;
 
 static void video_render(void);
+static bool video_page_snapshot_begin(void);
+static void video_page_enter(void);
 
 static lv_obj_t * v_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -325,6 +332,18 @@ static void video_free_thumbs(void)
     }
 }
 
+static void video_unbind_ui(void)
+{
+    for (int i = 0; i < g_count; i++) {
+        video_item_t * it = &g_items[i];
+        if (it->img) {
+            lv_image_set_src(it->img, NULL);
+            it->img = NULL;
+        }
+        it->ph = NULL;
+    }
+}
+
 static void video_bind_item(video_item_t * it, lv_obj_t * parent)
 {
     it->img = lv_image_create(parent);
@@ -337,6 +356,11 @@ static void video_bind_item(video_item_t * it, lv_obj_t * parent)
     lv_obj_clear_flag(it->ph, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(it->ph, 150, 0);
     lv_obj_center(it->ph);
+    if (it->thumb_ok && it->pixels) {
+        lv_image_set_src(it->img, &it->dsc);
+        lv_obj_remove_flag(it->img, LV_OBJ_FLAG_HIDDEN);
+        if (it->ph) lv_obj_add_flag(it->ph, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static bool video_load_thumb(video_item_t * it)
@@ -527,8 +551,11 @@ static void video_bar_clicked_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int view = (int) (intptr_t) lv_event_get_user_data(e);
     if (view < 0 || view > 1 || view == g_view) return;
+    g_video_page_reverse = view < g_view;
+    video_page_snapshot_begin();
     g_view = view;
     video_render();
+    video_page_enter();
 }
 
 static void video_regen_cb(lv_event_t * e)
@@ -694,9 +721,134 @@ static void build_settings_view(void)
     lv_obj_set_size(note, 424, 100);
 }
 
+static void video_page_snapshot_clear(void)
+{
+    if (g_page_snap_img) {
+        lv_obj_delete(g_page_snap_img);
+        g_page_snap_img = NULL;
+    }
+    if (g_page_snap_dsc) {
+        lv_image_cache_drop(g_page_snap_dsc);
+        free(g_page_snap_dsc);
+        g_page_snap_dsc = NULL;
+    }
+    if (g_page_snap_buf) {
+        lv_draw_buf_destroy(g_page_snap_buf);
+        g_page_snap_buf = NULL;
+    }
+}
+
+static bool video_page_snapshot_begin(void)
+{
+    video_page_snapshot_clear();
+    if (shelf_ui_transition_style() != SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH ||
+        !g_content)
+        return false;
+    lv_obj_set_x(g_content, 0);
+    lv_obj_set_y(g_content, 0);
+    lv_obj_set_style_bg_color(g_content, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_content, LV_OPA_COVER, 0);
+    lv_draw_buf_t * buf = lv_snapshot_take(g_content, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_style_bg_opa(g_content, LV_OPA_TRANSP, 0);
+    if (!buf) return false;
+    lv_image_dsc_t * dsc = (lv_image_dsc_t *) calloc(1, sizeof(*dsc));
+    if (!dsc) {
+        lv_draw_buf_destroy(buf);
+        return false;
+    }
+    dsc->header = buf->header;
+    dsc->header.flags = 0;
+    dsc->data_size = buf->data_size;
+    dsc->data = buf->data;
+    lv_obj_t * parent = lv_obj_get_parent(g_content);
+    lv_obj_t * img = lv_image_create(parent);
+    lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(img, 0, 0);
+    lv_obj_set_size(img, buf->header.w, buf->header.h);
+    lv_image_set_src(img, dsc);
+    g_page_snap_img = img;
+    g_page_snap_buf = buf;
+    g_page_snap_dsc = dsc;
+    return true;
+}
+
+static void video_page_x_exec(void * var, int32_t value)
+{
+    lv_obj_set_x((lv_obj_t *) var, value);
+}
+
+static void video_page_y_exec(void * var, int32_t value)
+{
+    lv_obj_set_y((lv_obj_t *) var, value);
+}
+
+static void video_page_done(lv_anim_t * a)
+{
+    (void) a;
+    if (g_content) {
+        lv_obj_set_x(g_content, 0);
+        lv_obj_set_y(g_content, 0);
+    }
+    video_page_snapshot_clear();
+}
+
+static void video_page_enter(void)
+{
+    if (!g_content) return;
+    lv_anim_delete(g_content, video_page_x_exec);
+    lv_anim_delete(g_content, video_page_y_exec);
+    lv_obj_set_x(g_content, 0);
+    lv_obj_set_y(g_content, 0);
+    int style = shelf_ui_transition_style();
+    if (style == SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH && g_page_snap_img) {
+        int dir = g_video_page_reverse ? -1 : 1;
+        lv_obj_set_x(g_content, dir * SHELF_W);
+        lv_obj_set_x(g_page_snap_img, 0);
+        lv_anim_t old;
+        lv_anim_init(&old);
+        lv_anim_set_var(&old, g_page_snap_img);
+        lv_anim_set_values(&old, 0, -dir * SHELF_W);
+        lv_anim_set_time(&old, 340);
+        lv_anim_set_path_cb(&old, lv_anim_path_ease_in_out);
+        lv_anim_set_exec_cb(&old, video_page_x_exec);
+        lv_anim_start(&old);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_content);
+        lv_anim_set_values(&a, dir * SHELF_W, 0);
+        lv_anim_set_time(&a, 340);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        lv_anim_set_exec_cb(&a, video_page_x_exec);
+        lv_anim_set_completed_cb(&a, video_page_done);
+        lv_anim_start(&a);
+    } else if (style == SHELF_UI_TRANSITION_VERTICAL) {
+        lv_obj_set_y(g_content, 64);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_content);
+        lv_anim_set_values(&a, 64, 0);
+        lv_anim_set_time(&a, 280);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, video_page_y_exec);
+        lv_anim_set_completed_cb(&a, video_page_done);
+        lv_anim_start(&a);
+    } else {
+        lv_obj_set_x(g_content, 64);
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_content);
+        lv_anim_set_values(&a, 64, 0);
+        lv_anim_set_time(&a, 280);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&a, video_page_x_exec);
+        lv_anim_set_completed_cb(&a, video_page_done);
+        lv_anim_start(&a);
+    }
+}
+
 static void video_render(void)
 {
-    video_free_thumbs();
+    video_unbind_ui();
     lv_obj_clean(g_content);
     g_list = NULL;
     g_video_rows = NULL;
@@ -727,6 +879,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_count = 0;
     g_next_thumb = 0;
     g_view = VIDEO_VIEW_HOME;
+    g_video_page_reverse = false;
     g_thumb_pid = 0;
     g_thumb_current = -1;
     g_bar = NULL;
@@ -764,6 +917,7 @@ static void app_destroy(void)
         lv_timer_delete(g_timer);
         g_timer = NULL;
     }
+    video_page_snapshot_clear();
     video_free_thumbs();
     thumb_db_free();
     shelf_ime_hide();

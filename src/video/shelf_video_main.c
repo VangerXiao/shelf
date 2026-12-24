@@ -35,6 +35,10 @@
 
 #define SCREEN_W 480
 #define SCREEN_H 800
+#define OSD_W 800
+#define OSD_H 480
+#define OSD_TOP_H 80
+#define OSD_BOTTOM_H 100
 
 void shelf_log(const char * fmt, ...);
 const char * shelf_root(void);
@@ -509,42 +513,43 @@ static void osd_load_font(void)
 
 static void osd_build_top(void)
 {
-    if (!osd_panel_begin(&g_osd_top, 0, 0, SCREEN_W, 108)) return;
-    osd_panel_rect(&g_osd_top, 0, 0, SCREEN_W, 108, 0x0000, 155);
+    if (!osd_panel_begin(&g_osd_top, 0, 0, OSD_W, OSD_TOP_H)) return;
+    osd_panel_rect(&g_osd_top, 0, 0, OSD_W, OSD_TOP_H, 0x0000, 155);
     const char * base = strrchr(g_video_path, '/');
     base = base ? base + 1 : g_video_path;
-    osd_panel_text(&g_osd_top, 72, 38, base, 330, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_top, 72, 24, base, 620, 18.0f, 0xFFFF, 255);
     /* back chevron */
-    osd_panel_line(&g_osd_top, 36, 54, 20, 54, 4, 0xFFFF, 255);
-    osd_panel_line(&g_osd_top, 20, 54, 31, 43, 4, 0xFFFF, 255);
-    osd_panel_line(&g_osd_top, 20, 54, 31, 65, 4, 0xFFFF, 255);
+    osd_panel_line(&g_osd_top, 36, 40, 20, 40, 4, 0xFFFF, 255);
+    osd_panel_line(&g_osd_top, 20, 40, 31, 29, 4, 0xFFFF, 255);
+    osd_panel_line(&g_osd_top, 20, 40, 31, 51, 4, 0xFFFF, 255);
     /* more */
-    osd_panel_circle(&g_osd_top, 426, 54, 3, 0xFFFF, 255);
-    osd_panel_circle(&g_osd_top, 439, 54, 3, 0xFFFF, 255);
-    osd_panel_circle(&g_osd_top, 452, 54, 3, 0xFFFF, 255);
+    osd_panel_circle(&g_osd_top, 730, 40, 3, 0xFFFF, 255);
+    osd_panel_circle(&g_osd_top, 743, 40, 3, 0xFFFF, 255);
+    osd_panel_circle(&g_osd_top, 756, 40, 3, 0xFFFF, 255);
 }
 
 static void osd_build_bottom(bool paused)
 {
     g_osd_bottom_paused = paused;
-    if (!osd_panel_begin(&g_osd_bottom, 0, 680, SCREEN_W, 120)) return;
-    osd_panel_rect(&g_osd_bottom, 0, 0, SCREEN_W, 120, 0x0000, 155);
-    osd_panel_circle(&g_osd_bottom, 56, 52, 32, 0xFFFF, 34);
+    if (!osd_panel_begin(&g_osd_bottom, 0, OSD_H - OSD_BOTTOM_H,
+                         OSD_W, OSD_BOTTOM_H)) return;
+    osd_panel_rect(&g_osd_bottom, 0, 0, OSD_W, OSD_BOTTOM_H, 0x0000, 155);
+    osd_panel_circle(&g_osd_bottom, 56, 50, 32, 0xFFFF, 34);
     if (paused) {
-        osd_panel_rect(&g_osd_bottom, 46, 34, 8, 36, 0xFFFF, 255);
-        osd_panel_rect(&g_osd_bottom, 60, 34, 8, 36, 0xFFFF, 255);
+        osd_panel_rect(&g_osd_bottom, 46, 32, 8, 36, 0xFFFF, 255);
+        osd_panel_rect(&g_osd_bottom, 60, 32, 8, 36, 0xFFFF, 255);
     } else {
-        osd_panel_line(&g_osd_bottom, 48, 34, 48, 70, 5, 0xFFFF, 255);
-        osd_panel_line(&g_osd_bottom, 48, 70, 74, 52, 5, 0xFFFF, 255);
-        osd_panel_line(&g_osd_bottom, 74, 52, 48, 34, 5, 0xFFFF, 255);
+        osd_panel_line(&g_osd_bottom, 48, 32, 48, 68, 5, 0xFFFF, 255);
+        osd_panel_line(&g_osd_bottom, 48, 68, 74, 50, 5, 0xFFFF, 255);
+        osd_panel_line(&g_osd_bottom, 74, 50, 48, 32, 5, 0xFFFF, 255);
     }
-    osd_panel_rect(&g_osd_bottom, 110, 84, 320, 10, 0xFFFF, 70);
+    osd_panel_rect(&g_osd_bottom, 110, 72, 600, 10, 0xFFFF, 70);
 }
 
 static void osd_build_menu(void)
 {
     g_osd_menu_loop = g_loop;
-    if (!osd_panel_begin(&g_osd_menu, 170, 70, 300, 186)) return;
+    if (!osd_panel_begin(&g_osd_menu, 470, 80, 300, 186)) return;
     osd_panel_rect(&g_osd_menu, 0, 0, 300, 186, 0x0862, 238);
     osd_panel_text(&g_osd_menu, 24, 16, "查看视频信息", 252, 18.0f, 0xFFFF, 255);
     char loop_text[64];
@@ -568,9 +573,9 @@ static void osd_format_size(uint64_t bytes, char * out, size_t size)
 static void osd_build_info(void)
 {
     g_osd_info_loop = g_loop;
-    if (!osd_panel_begin(&g_osd_info, 40, 230, 400, 300)) return;
+    if (!osd_panel_begin(&g_osd_info, 200, 90, 400, 300)) return;
     osd_panel_rect(&g_osd_info, 0, 0, 400, 300, 0x10C4, 242);
-    osd_panel_text(&g_osd_info, 24, 18, "视频信息", 352, 24.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 18, "视频信息", 352, 28.0f, 0xFFFF, 255);
     const char * base = strrchr(g_video_path, '/');
     base = base ? base + 1 : g_video_path;
     char size[64] = "";
@@ -581,15 +586,14 @@ static void osd_build_info(void)
         snprintf(dims, sizeof(dims), "%d × %d", g_video_width, g_video_height);
     else
         snprintf(dims, sizeof(dims), "未知");
-    osd_panel_text(&g_osd_info, 24, 70, "文件名", 80, 14.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 110, 70, base, 266, 14.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 112, "大小", 80, 14.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 110, 112, size, 266, 14.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 154, "分辨率", 80, 14.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 110, 154, dims, 266, 14.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 196, "循环播放", 80, 14.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 110, 196, g_loop ? "开" : "关", 266, 14.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 254, "点击任意处关闭", 352, 12.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 24, 74, "文件名", 90, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 120, 74, base, 256, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 122, "大小", 90, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 120, 122, size, 256, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 170, "分辨率", 90, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 120, 170, dims, 256, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 218, "循环播放", 90, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 120, 218, g_loop ? "开" : "关", 256, 18.0f, 0xFFFF, 255);
 }
 
 static void osd_composite_panel(screen_t * s, osd_panel_t * p, int y,
@@ -597,13 +601,16 @@ static void osd_composite_panel(screen_t * s, osd_panel_t * p, int y,
 {
     if (!p || !p->rgb || !p->alpha || alpha_mul == 0) return;
     for (int yy = 0; yy < p->h; yy++) {
-        int sy = y + yy;
-        if (sy < 0 || sy >= s->h) continue;
+        int ly = y + yy;
+        if (ly < 0 || ly >= OSD_H) continue;
         for (int xx = 0; xx < p->w; xx++) {
-            int sx = p->x + xx;
-            if (sx < 0 || sx >= s->w) continue;
+            int lx = p->x + xx;
+            if (lx < 0 || lx >= OSD_W) continue;
             unsigned a = (unsigned) p->alpha[(size_t) yy * p->w + xx] * alpha_mul / 255u;
             if (!a) continue;
+            int sx = OSD_H - 1 - ly;
+            int sy = lx;
+            if (sx < 0 || sx >= s->w || sy < 0 || sy >= s->h) continue;
             size_t di = (size_t) sy * s->stride + sx;
             s->pixels[di] = osd_blend(s->pixels[di],
                                       p->rgb[(size_t) yy * p->w + xx], a);
@@ -617,11 +624,14 @@ static void osd_screen_rect(screen_t * s, int x, int y, int w, int h,
     if (w <= 0 || h <= 0 || alpha == 0) return;
     int x0 = x < 0 ? 0 : x;
     int y0 = y < 0 ? 0 : y;
-    int x1 = x + w > s->w ? s->w : x + w;
-    int y1 = y + h > s->h ? s->h : y + h;
-    for (int yy = y0; yy < y1; yy++) {
-        for (int xx = x0; xx < x1; xx++) {
-            size_t i = (size_t) yy * s->stride + xx;
+    int x1 = x + w > OSD_W ? OSD_W : x + w;
+    int y1 = y + h > OSD_H ? OSD_H : y + h;
+    for (int ly = y0; ly < y1; ly++) {
+        for (int lx = x0; lx < x1; lx++) {
+            int sx = OSD_H - 1 - ly;
+            int sy = lx;
+            if (sx < 0 || sx >= s->w || sy < 0 || sy >= s->h) continue;
+            size_t i = (size_t) sy * s->stride + sx;
             s->pixels[i] = osd_blend(s->pixels[i], color, alpha);
         }
     }
@@ -636,16 +646,17 @@ static void osd_render(screen_t * s)
     memcpy(s->pixels, g_clean_frame,
            (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
     if (g_nav_alpha > 0) {
-        int top_y = -((255 - g_nav_alpha) * 108 / 255);
-        int bottom_y = 680 + (255 - g_nav_alpha) * 120 / 255;
+        int top_y = -((255 - g_nav_alpha) * OSD_TOP_H / 255);
+        int bottom_y = (OSD_H - OSD_BOTTOM_H) +
+                       (255 - g_nav_alpha) * OSD_BOTTOM_H / 255;
         osd_composite_panel(s, &g_osd_top, top_y, (unsigned) g_nav_alpha);
         osd_composite_panel(s, &g_osd_bottom, bottom_y, (unsigned) g_nav_alpha);
         double frac = g_dragging ? g_drag_fraction : g_play_progress;
         if (frac < 0.0) frac = 0.0;
         if (frac > 1.0) frac = 1.0;
-        int fw = (int) (320.0 * frac);
+        int fw = (int) (600.0 * frac);
         if (fw > 0)
-            osd_screen_rect(s, 110, bottom_y + 84, fw, 10, 0xFFFF,
+            osd_screen_rect(s, 110, bottom_y + 72, fw, 10, 0xFFFF,
                             (unsigned) g_nav_alpha);
     }
     if (g_menu_open) osd_composite_panel(s, &g_osd_menu, g_osd_menu.y, 255);
@@ -865,6 +876,12 @@ static bool video_restart(double fraction)
     return false;
 }
 
+static void osd_from_portrait(int x, int y, int * lx, int * ly)
+{
+    *lx = y;
+    *ly = OSD_H - 1 - x;
+}
+
 static void input_handle_tap(int x, int y)
 {
     int64_t now = now_us();
@@ -885,8 +902,10 @@ static void input_handle_tap(int x, int y)
     g_pending_tap_time = now;
 }
 
-static void input_release(int x, int y)
+static void input_release(int px, int py)
 {
+    int x, y;
+    osd_from_portrait(px, py, &x, &y);
     if (g_dragging) {
         g_dragging = false;
         g_tap_pending = false;
@@ -901,12 +920,12 @@ static void input_release(int x, int y)
         return;
     }
     if (g_menu_open) {
-        if (x >= 170 && x <= 470 && y >= 70 && y <= 256) {
-            if (y < 132) {
+        if (x >= 470 && x <= 770 && y >= 80 && y <= 278) {
+            if (y < 146) {
                 g_menu_open = false;
                 osd_build_info();
                 g_info_open = true;
-            } else if (y < 194) {
+            } else if (y < 212) {
                 g_loop = !g_loop;
                 osd_build_menu();
             } else {
@@ -921,12 +940,12 @@ static void input_release(int x, int y)
         return;
     }
     if (g_nav_alpha > 128) {
-        if (y < 108) {
+        if (y < OSD_TOP_H) {
             if (x < 80) {
                 g_stop = 1;
                 return;
             }
-            if (x > 400) {
+            if (x > 700) {
                 g_menu_open = true;
                 g_info_open = false;
                 osd_build_menu();
@@ -934,7 +953,7 @@ static void input_release(int x, int y)
                 g_tap_time = 0;
                 return;
             }
-        } else if (y >= 680 && x < 100) {
+        } else if (y >= OSD_H - OSD_BOTTOM_H && x < 100) {
             toggle_pause(NULL);
             g_tap_pending = false;
             g_tap_time = 0;
@@ -955,10 +974,10 @@ static void input_poll(input_t * in, screen_t * scr)
                 if (ev.code == ABS_X || ev.code == ABS_MT_POSITION_X) {
                     in->touch_x = ev.value;
                     if (in->touching && g_dragging) {
-                        int x = in->touch_x;
-                        if (x < 110) x = 110;
-                        if (x > 430) x = 430;
-                        g_drag_fraction = (double) (x - 110) / 320.0;
+                        int lx = in->touch_y;
+                        if (lx < 110) lx = 110;
+                        if (lx > 710) lx = 710;
+                        g_drag_fraction = (double) (lx - 110) / 600.0;
                     }
                 } else if (ev.code == ABS_Y || ev.code == ABS_MT_POSITION_Y) {
                     in->touch_y = ev.value;
@@ -967,14 +986,15 @@ static void input_poll(input_t * in, screen_t * scr)
                 if (ev.code == BTN_TOUCH) {
                     if (ev.value) {
                         in->touching = true;
+                        int lx, ly;
+                        osd_from_portrait(in->touch_x, in->touch_y, &lx, &ly);
                         if (g_nav_alpha > 128 && g_osd_ready &&
-                            in->touch_x >= 100 && in->touch_x <= 460 &&
-                            in->touch_y >= 720 && in->touch_y <= 792) {
+                            lx >= 100 && lx <= 720 &&
+                            ly >= 430 && ly <= 479) {
                             g_dragging = true;
-                            int x = in->touch_x;
-                            if (x < 110) x = 110;
-                            if (x > 430) x = 430;
-                            g_drag_fraction = (double) (x - 110) / 320.0;
+                            if (lx < 110) lx = 110;
+                            if (lx > 710) lx = 710;
+                            g_drag_fraction = (double) (lx - 110) / 600.0;
                             g_tap_pending = false;
                         }
                     } else if (in->touching) {
