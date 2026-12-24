@@ -103,20 +103,47 @@ static void sync_sound_nodes(void)
     } else if (!S_ISDIR(st.st_mode)) {
         return;
     }
+    bool have_sysfs = access("/sys/class/sound", R_OK) == 0;
     DIR * d = opendir("/sys/class/sound");
-    if (!d) return;
-    struct dirent * ent;
-    while ((ent = readdir(d)) != NULL) {
-        const char * name = ent->d_name;
-        size_t len = strlen(name);
-        bool pcm = strncmp(name, "pcmC", 4) == 0 && len > 7 &&
-                   isdigit((unsigned char) name[4]) &&
-                   strcmp(name + len - 3, "D0p") == 0;
-        bool ctl = strncmp(name, "controlC", 8) == 0 && len > 8 &&
-                   isdigit((unsigned char) name[8]);
-        if (pcm || ctl) sync_sound_node(name);
+    if (d) {
+        struct dirent * ent;
+        while ((ent = readdir(d)) != NULL) {
+            const char * name = ent->d_name;
+            size_t len = strlen(name);
+            bool pcm = strncmp(name, "pcmC", 4) == 0 && len > 7 &&
+                       isdigit((unsigned char) name[4]) &&
+                       strcmp(name + len - 3, "D0p") == 0;
+            bool ctl = strncmp(name, "controlC", 8) == 0 && len > 8 &&
+                       isdigit((unsigned char) name[8]);
+            if (pcm || ctl) sync_sound_node(name);
+        }
+        closedir(d);
     }
-    closedir(d);
+    /* Remove stale hot-plugged USB nodes (card > 0) we created earlier once
+     * the kernel drops them from /sys/class/sound; otherwise unplugged USB
+     * DACs would remain permanently detected. */
+    if (have_sysfs) {
+        DIR * devd = opendir("/dev/snd");
+        if (devd) {
+            struct dirent * ent;
+            while ((ent = readdir(devd)) != NULL) {
+                const char * name = ent->d_name;
+                int card = -1;
+                if (strncmp(name, "pcmC", 4) == 0 && isdigit((unsigned char) name[4]))
+                    card = atoi(name + 4);
+                else if (strncmp(name, "controlC", 8) == 0 && isdigit((unsigned char) name[8]))
+                    card = atoi(name + 8);
+                if (card <= 0) continue;
+                char syspath[300], devpath[300];
+                snprintf(syspath, sizeof(syspath), "/sys/class/sound/%s", name);
+                if (access(syspath, F_OK) != 0) {
+                    snprintf(devpath, sizeof(devpath), "/dev/snd/%s", name);
+                    unlink(devpath);
+                }
+            }
+            closedir(devd);
+        }
+    }
 }
 
 /* R1's kernel has no /proc/asound (CONFIG_SND_PROC_FS is off), so device
@@ -125,6 +152,7 @@ static void sync_sound_nodes(void)
  * USB parent's sysfs "product" (e.g. KT USB Audio), then card id. */
 static bool usb_dac_from_dev_snd(int * card_out, char * label, size_t label_size)
 {
+    bool have_sysfs = access("/sys/class/sound", R_OK) == 0;
     DIR * d = opendir("/dev/snd");
     if (!d) return false;
     int best_card = -1;
@@ -141,6 +169,11 @@ static bool usb_dac_from_dev_snd(int * card_out, char * label, size_t label_size
         }
         if (card <= 0) continue;
         if (strcmp(p, "D0p") != 0) continue;
+        if (have_sysfs) {
+            char sysnode[300];
+            snprintf(sysnode, sizeof(sysnode), "/sys/class/sound/%s", name);
+            if (access(sysnode, F_OK) != 0) continue;
+        }
         if (best_card < 0 || card < best_card) best_card = card;
     }
     closedir(d);
@@ -411,7 +444,7 @@ static int resample_and_write(shelf_aout_t * a, const int16_t * in, unsigned int
         }
         const int16_t * pa = (j == 0) ? a->prev : in + (size_t) (j - 1) * 2;
         while (a->pos < (double) j) {
-            double t = a->pos - (double) (j - 1);
+            double t = a->pos - ((double) j - 1.0);
             if (t < 0.0) t = 0.0;
             else if (t > 1.0) t = 1.0;
             if (out_n >= a->rs_cap) {

@@ -17,6 +17,44 @@ bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
     (void) duration_ms; (void) cb; (void) user;
     return false;
 }
+bool shelf_bt_dbus_bus_reachable(void) { return false; }
+bool shelf_bt_dbus_adapter_state(bool * present, bool * powered)
+{
+    if (present) *present = false;
+    if (powered) *powered = false;
+    return false;
+}
+bool shelf_bt_dbus_set_adapter_bool(const char * prop, bool value)
+{
+    (void) prop; (void) value;
+    return false;
+}
+bool shelf_bt_dbus_set_adapter_alias(const char * alias) { (void) alias; return false; }
+bool shelf_bt_dbus_list_devices(shelf_bt_scan_cb_t cb, void * user, bool include_le_unpaired)
+{
+    (void) cb; (void) user; (void) include_le_unpaired;
+    return false;
+}
+bool shelf_bt_dbus_device_known(const char * mac, bool * paired, bool * connected)
+{
+    (void) mac;
+    if (paired) *paired = false;
+    if (connected) *connected = false;
+    return false;
+}
+bool shelf_bt_dbus_rediscover_device(const char * mac, int timeout_ms)
+{
+    (void) mac; (void) timeout_ms;
+    return false;
+}
+bool shelf_bt_dbus_device_pair_and_connect(const char * mac, bool already_paired)
+{
+    (void) mac; (void) already_paired;
+    return false;
+}
+bool shelf_bt_dbus_device_disconnect(const char * mac) { (void) mac; return false; }
+bool shelf_bt_dbus_device_remove(const char * mac) { (void) mac; return false; }
+bool shelf_bt_dbus_agent_registered(void) { return false; }
 
 #else
 
@@ -238,6 +276,7 @@ static void put_be16(uint8_t * p, uint16_t v)
 
 static int obex_bytes_header(uint8_t * out, uint8_t id, const void * data, size_t len)
 {
+    out[0] = id;
     put_be16(out + 1, (uint16_t) (len + 3));
     if (len) memcpy(out + 3, data, len);
     return (int) (len + 3);
@@ -851,10 +890,20 @@ static local_snapshot_t g_local;
 static char g_cover_key[SHELF_AUDIO_PATH_LEN];
 static char g_cover_url[256];
 
+#define BT_AGENT_PATH "/org/shelf/agent"
+
 static DBusConnection * g_conn;
 static bool g_registered;
 static bool g_register_dirty;
 static uint64_t g_last_register_try;
+static volatile int g_agent_registered;
+static bool g_agent_dirty;
+static uint64_t g_last_agent_try;
+
+bool shelf_bt_dbus_agent_registered(void)
+{
+    return __atomic_load_n(&g_agent_registered, __ATOMIC_RELAXED) != 0;
+}
 
 static void local_copy(local_snapshot_t * out)
 {
@@ -1251,6 +1300,125 @@ static DBusObjectPathVTable g_mpris_vtable = {
     NULL, mpris_message_handler, NULL, NULL, NULL, NULL
 };
 
+/* Built-in org.bluez.Agent1 (NoInputNoOutput) so pairing and incoming A2DP
+ * service authorizations succeed even without an external bt-agent process. */
+static DBusHandlerResult agent_message_handler(DBusConnection * c, DBusMessage * msg,
+                                               void * user_data)
+{
+    (void) user_data;
+    const char * iface = dbus_message_get_interface(msg);
+    const char * member = dbus_message_get_member(msg);
+    if (!iface || !member || dbus_message_get_type(msg) != DBUS_MESSAGE_TYPE_METHOD_CALL)
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+
+    if (strcmp(iface, "org.freedesktop.DBus.Introspectable") == 0 &&
+        strcmp(member, "Introspect") == 0) {
+        static const char xml[] =
+            "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
+            " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
+            "<node><interface name=\"org.bluez.Agent1\">\n"
+            "  <method name=\"Release\"/><method name=\"Cancel\"/>\n"
+            "  <method name=\"RequestPinCode\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"out\"/></method>\n"
+            "  <method name=\"DisplayPinCode\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n"
+            "  <method name=\"RequestPasskey\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method>\n"
+            "  <method name=\"DisplayPasskey\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"q\" direction=\"in\"/></method>\n"
+            "  <method name=\"RequestConfirmation\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n"
+            "  <method name=\"RequestAuthorization\"><arg type=\"o\" direction=\"in\"/></method>\n"
+            "  <method name=\"AuthorizeService\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n"
+            "</interface></node>\n";
+        DBusMessage * reply = dbus_message_new_method_return(msg);
+        if (reply) {
+            const char * p = xml;
+            dbus_message_append_args(reply, DBUS_TYPE_STRING, &p, DBUS_TYPE_INVALID);
+            dbus_connection_send(c, reply, NULL);
+            dbus_message_unref(reply);
+        }
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+
+    if (strcmp(iface, "org.bluez.Agent1") != 0) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+
+    if (strcmp(member, "Release") == 0) {
+        __atomic_store_n(&g_agent_registered, 0, __ATOMIC_RELAXED);
+        g_agent_dirty = true;
+        send_empty_reply(c, msg);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "RequestPinCode") == 0) {
+        DBusMessage * reply = dbus_message_new_method_return(msg);
+        if (reply) {
+            const char * pin = "0000";
+            dbus_message_append_args(reply, DBUS_TYPE_STRING, &pin, DBUS_TYPE_INVALID);
+            dbus_connection_send(c, reply, NULL);
+            dbus_message_unref(reply);
+        }
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "RequestPasskey") == 0) {
+        DBusMessage * reply = dbus_message_new_method_return(msg);
+        if (reply) {
+            dbus_uint32_t zero = 0;
+            dbus_message_append_args(reply, DBUS_TYPE_UINT32, &zero, DBUS_TYPE_INVALID);
+            dbus_connection_send(c, reply, NULL);
+            dbus_message_unref(reply);
+        }
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "DisplayPinCode") == 0 || strcmp(member, "DisplayPasskey") == 0 ||
+        strcmp(member, "RequestConfirmation") == 0 || strcmp(member, "RequestAuthorization") == 0 ||
+        strcmp(member, "AuthorizeService") == 0 || strcmp(member, "Cancel") == 0) {
+        send_empty_reply(c, msg);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+static DBusObjectPathVTable g_agent_vtable = {
+    NULL, agent_message_handler, NULL, NULL, NULL, NULL
+};
+
+static bool register_bt_agent(void)
+{
+    if (!g_conn) return false;
+    DBusMessage * msg = dbus_message_new_method_call("org.bluez", "/org/bluez",
+                                                      "org.bluez.AgentManager1",
+                                                      "RegisterAgent");
+    if (!msg) return false;
+    const char * path = BT_AGENT_PATH;
+    const char * cap = "NoInputNoOutput";
+    dbus_message_append_args(msg, DBUS_TYPE_OBJECT_PATH, &path,
+                             DBUS_TYPE_STRING, &cap, DBUS_TYPE_INVALID);
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block(g_conn, msg, 1000, &err);
+    dbus_message_unref(msg);
+    bool reg_ok = false;
+    if (reply) {
+        reg_ok = true;
+        dbus_message_unref(reply);
+    } else if (err.name && strcmp(err.name, "org.bluez.Error.AlreadyExists") == 0) {
+        reg_ok = true;
+    }
+    dbus_error_free(&err);
+    if (!reg_ok) return false;
+
+    DBusMessage * def = dbus_message_new_method_call("org.bluez", "/org/bluez",
+                                                      "org.bluez.AgentManager1",
+                                                      "RequestDefaultAgent");
+    if (def) {
+        dbus_message_append_args(def, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID);
+        dbus_error_init(&err);
+        reply = dbus_connection_send_with_reply_and_block(g_conn, def, 1000, &err);
+        dbus_message_unref(def);
+        if (reply) dbus_message_unref(reply);
+        dbus_error_free(&err);
+    }
+    __atomic_store_n(&g_agent_registered, 1, __ATOMIC_RELAXED);
+    g_agent_dirty = false;
+    shelf_log("bt agent: built-in Agent1 registered at %s", BT_AGENT_PATH);
+    return true;
+}
+
 static DBusHandlerResult bus_filter(DBusConnection * c, DBusMessage * msg, void * data)
 {
     (void) c;
@@ -1289,6 +1457,8 @@ static DBusHandlerResult bus_filter(DBusConnection * c, DBusMessage * msg, void 
             if (name && strcmp(name, "org.bluez") == 0) {
                 g_registered = false;
                 g_register_dirty = true;
+                __atomic_store_n(&g_agent_registered, 0, __ATOMIC_RELAXED);
+                g_agent_dirty = true;
             }
         }
         dbus_error_free(&err);
@@ -1374,6 +1544,10 @@ static bool bus_setup(void)
         g_conn = NULL;
         return false;
     }
+    if (!dbus_connection_register_object_path(g_conn, BT_AGENT_PATH,
+                                              &g_agent_vtable, NULL)) {
+        shelf_log("bt agent: register object path failed");
+    }
     dbus_bus_add_match(g_conn, "type='signal',sender='org.bluez',"
                                "interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'",
                        &err);
@@ -1386,6 +1560,9 @@ static bool bus_setup(void)
     g_registered = false;
     g_register_dirty = true;
     g_last_register_try = 0;
+    __atomic_store_n(&g_agent_registered, 0, __ATOMIC_RELAXED);
+    g_agent_dirty = true;
+    g_last_agent_try = 0;
     shelf_log("bt avrcp: system bus connected");
     return true;
 }
@@ -1399,6 +1576,8 @@ static void bus_teardown(bool was_connected)
     }
     g_registered = false;
     g_register_dirty = true;
+    __atomic_store_n(&g_agent_registered, 0, __ATOMIC_RELAXED);
+    g_agent_dirty = true;
 }
 
 static bool send_local_properties_changed(const local_snapshot_t * s, bool status_changed,
@@ -1845,11 +2024,9 @@ static bool take_phone_cmd(int * dir)
     return true;
 }
 
-static void process_phone_command(DBusConnection * c, const char * target,
+static void process_phone_command(DBusConnection * c, const char * target, int dir,
                                   char * th_path, size_t th_path_cap)
 {
-    int dir = 0;
-    if (!take_phone_cmd(&dir)) return;
     if (!target[0]) return;
     if (!th_path[0]) {
         DBusMessage * reply = NULL;
@@ -1930,7 +2107,7 @@ static void * avrcp_thread_main(void * arg)
         while (take_phone_cmd(&dir)) {
             char tgt[18];
             get_target_mac(tgt, sizeof(tgt));
-            if (tgt[0]) process_phone_command(g_conn, tgt, th_path, sizeof(th_path));
+            if (tgt[0]) process_phone_command(g_conn, tgt, dir, th_path, sizeof(th_path));
             if (g_conn == NULL) break;
         }
         if (!g_conn) continue;
@@ -1970,6 +2147,11 @@ static void * avrcp_thread_main(void * arg)
             have_emit = true;
         }
 
+        if ((g_agent_dirty || !shelf_bt_dbus_agent_registered()) &&
+            now - g_last_agent_try >= TASK_REGISTER_MS) {
+            g_last_agent_try = now;
+            (void) register_bt_agent();
+        }
         bool hci = access("/sys/class/bluetooth/hci0", F_OK) == 0;
         if (!hci) {
             if (g_registered || g_register_dirty) {
@@ -2029,6 +2211,7 @@ static bool vmac_valid(const char * s)
 }
 
 static void scan_parse_device_props(DBusMessageIter * props, const char * path,
+                                    bool include_le_unpaired,
                                     shelf_bt_scan_cb_t cb, void * user)
 {
     char mac[18] = "";
@@ -2036,6 +2219,7 @@ static void scan_parse_device_props(DBusMessageIter * props, const char * path,
     char alias[96] = "";
     bool paired = false;
     bool connected = false;
+    bool has_class = false;
     int rssi = -127;
     while (dbus_message_iter_get_arg_type(props) == DBUS_TYPE_DICT_ENTRY) {
         DBusMessageIter pe, pv;
@@ -2067,6 +2251,10 @@ static void scan_parse_device_props(DBusMessageIter * props, const char * path,
                     dbus_bool_t b = FALSE;
                     dbus_message_iter_get_basic(&pv, &b);
                     connected = b != FALSE;
+                } else if (key && strcmp(key, "Class") == 0 && type == DBUS_TYPE_UINT32) {
+                    dbus_uint32_t cls = 0;
+                    dbus_message_iter_get_basic(&pv, &cls);
+                    if (cls != 0) has_class = true;
                 } else if (key && strcmp(key, "RSSI") == 0 && type == DBUS_TYPE_INT16) {
                     dbus_int16_t v = 0;
                     dbus_message_iter_get_basic(&pv, &v);
@@ -2091,12 +2279,16 @@ static void scan_parse_device_props(DBusMessageIter * props, const char * path,
         }
     }
     if (!vmac_valid(mac)) return;
+    /* LE-only advertisements of dual-mode headsets carry no Classic CoD Class
+     * and cannot carry A2DP; hide them unless already paired or connected. */
+    if (!include_le_unpaired && !paired && !connected && !has_class) return;
     const char * shown = alias[0] ? alias : name;
     if (shown[0] && strcasecmp(shown, mac) == 0) shown = "";
     cb(mac, shown, paired, connected, rssi, user);
 }
 
-static void scan_parse_managed(DBusMessage * reply, shelf_bt_scan_cb_t cb, void * user)
+static void scan_parse_managed(DBusMessage * reply, bool include_le_unpaired,
+                               shelf_bt_scan_cb_t cb, void * user)
 {
     DBusMessageIter it, arr;
     if (!dbus_message_iter_init(reply, &it) ||
@@ -2122,7 +2314,7 @@ static void scan_parse_managed(DBusMessage * reply, shelf_bt_scan_cb_t cb, void 
                             dbus_message_iter_next(&ientry) &&
                             dbus_message_iter_get_arg_type(&ientry) == DBUS_TYPE_ARRAY) {
                             dbus_message_iter_recurse(&ientry, &props);
-                            scan_parse_device_props(&props, path, cb, user);
+                            scan_parse_device_props(&props, path, include_le_unpaired, cb, user);
                         }
                     }
                     dbus_message_iter_next(&ifaces);
@@ -2133,19 +2325,61 @@ static void scan_parse_managed(DBusMessage * reply, shelf_bt_scan_cb_t cb, void 
     }
 }
 
-bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
+static DBusConnection * open_private_system_bus(void)
 {
-    if (!cb) return false;
     dbus_threads_init_default();
     DBusError err;
     dbus_error_init(&err);
     DBusConnection * c = dbus_bus_get_private(DBUS_BUS_SYSTEM, &err);
     if (!c) {
-        shelf_log("bt scan: system bus unavailable: %s", err.message ? err.message : "?");
         dbus_error_free(&err);
-        return false;
+        return NULL;
     }
     dbus_connection_set_exit_on_disconnect(c, FALSE);
+    return c;
+}
+
+static void close_private_system_bus(DBusConnection * c)
+{
+    if (!c) return;
+    dbus_connection_close(c);
+    dbus_connection_unref(c);
+}
+
+static void set_discovery_filter_bredr(DBusConnection * c, bool bredr_only)
+{
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                       "org.bluez.Adapter1",
+                                                       "SetDiscoveryFilter");
+    if (!call) return;
+    DBusMessageIter iter, dict;
+    dbus_message_iter_init_append(call, &iter);
+    if (dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}", &dict)) {
+        if (bredr_only) append_dict_string(&dict, "Transport", "bredr");
+        dbus_message_iter_close_container(&iter, &dict);
+        DBusError err;
+        dbus_error_init(&err);
+        DBusMessage * rep = dbus_connection_send_with_reply_and_block(c, call, 1500, &err);
+        if (rep) dbus_message_unref(rep);
+        dbus_error_free(&err);
+    }
+    dbus_message_unref(call);
+}
+
+bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
+{
+    if (!cb) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) {
+        shelf_log("bt scan: system bus unavailable");
+        return false;
+    }
+    DBusError err;
+    dbus_error_init(&err);
+
+    /* Restrict discovery to Classic BR/EDR so dual-mode headphones advertise
+     * their A2DP identity immediately instead of spending 5s on BLE-only ads. */
+    set_discovery_filter_bredr(c, true);
 
     bool started = false;
     DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
@@ -2178,6 +2412,7 @@ bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
             dbus_message_unref(stop);
         }
     }
+    set_discovery_filter_bredr(c, false);
 
     dbus_error_init(&err);
     bool ok = false;
@@ -2188,7 +2423,7 @@ bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
         DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call2, 2500, &err);
         dbus_message_unref(call2);
         if (reply) {
-            scan_parse_managed(reply, cb, user);
+            scan_parse_managed(reply, false, cb, user);
             dbus_message_unref(reply);
             ok = true;
         } else {
@@ -2197,8 +2432,359 @@ bool shelf_bt_avrcp_scan(int duration_ms, shelf_bt_scan_cb_t cb, void * user)
             dbus_error_free(&err);
         }
     }
-    dbus_connection_close(c);
-    dbus_connection_unref(c);
+    close_private_system_bus(c);
+    return ok;
+}
+
+bool shelf_bt_dbus_bus_reachable(void)
+{
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    close_private_system_bus(c);
+    return true;
+}
+
+bool shelf_bt_dbus_adapter_state(bool * present, bool * powered)
+{
+    if (present) *present = false;
+    if (powered) *powered = false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                       "org.freedesktop.DBus.Properties", "Get");
+    if (!call) {
+        close_private_system_bus(c);
+        return false;
+    }
+    const char * iface = "org.bluez.Adapter1";
+    const char * prop = "Powered";
+    dbus_message_append_args(call, DBUS_TYPE_STRING, &iface,
+                             DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID);
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 1200, &err);
+    dbus_message_unref(call);
+    bool ok = false;
+    if (reply) {
+        DBusMessageIter it, val;
+        if (dbus_message_iter_init(reply, &it) &&
+            dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_VARIANT) {
+            dbus_message_iter_recurse(&it, &val);
+            if (dbus_message_iter_get_arg_type(&val) == DBUS_TYPE_BOOLEAN) {
+                dbus_bool_t b = FALSE;
+                dbus_message_iter_get_basic(&val, &b);
+                if (present) *present = true;
+                if (powered) *powered = b != FALSE;
+                ok = true;
+            }
+        }
+        dbus_message_unref(reply);
+    } else {
+        dbus_error_free(&err);
+    }
+    close_private_system_bus(c);
+    return ok;
+}
+
+static bool dbus_set_prop_bool(DBusConnection * c, const char * path,
+                               const char * iface, const char * prop, bool value)
+{
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", path,
+                                                       "org.freedesktop.DBus.Properties", "Set");
+    if (!call) return false;
+    DBusMessageIter iter;
+    dbus_message_iter_init_append(call, &iter);
+    dbus_bool_t b = value ? TRUE : FALSE;
+    if (!dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &iface) ||
+        !dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &prop) ||
+        !append_variant_bool(&iter, b)) {
+        dbus_message_unref(call);
+        return false;
+    }
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 2500, &err);
+    dbus_message_unref(call);
+    if (reply) {
+        dbus_message_unref(reply);
+        return true;
+    }
+    dbus_error_free(&err);
+    return false;
+}
+
+bool shelf_bt_dbus_set_adapter_bool(const char * prop, bool value)
+{
+    if (!prop || !prop[0]) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    bool ok = dbus_set_prop_bool(c, AVRCP_ADAPTER, "org.bluez.Adapter1", prop, value);
+    close_private_system_bus(c);
+    return ok;
+}
+
+bool shelf_bt_dbus_set_adapter_alias(const char * alias)
+{
+    if (!alias) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                       "org.freedesktop.DBus.Properties", "Set");
+    bool ok = false;
+    if (call) {
+        const char * iface = "org.bluez.Adapter1";
+        const char * prop = "Alias";
+        DBusMessageIter iter;
+        dbus_message_iter_init_append(call, &iter);
+        if (dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &iface) &&
+            dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &prop) &&
+            append_variant_string(&iter, alias)) {
+            DBusError err;
+            dbus_error_init(&err);
+            DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 2000, &err);
+            if (reply) {
+                ok = true;
+                dbus_message_unref(reply);
+            } else {
+                dbus_error_free(&err);
+            }
+        }
+        dbus_message_unref(call);
+    }
+    close_private_system_bus(c);
+    return ok;
+}
+
+bool shelf_bt_dbus_list_devices(shelf_bt_scan_cb_t cb, void * user, bool include_le_unpaired)
+{
+    if (!cb) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", "/",
+                                                       "org.freedesktop.DBus.ObjectManager",
+                                                       "GetManagedObjects");
+    bool ok = false;
+    if (call) {
+        DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 2000, &err);
+        dbus_message_unref(call);
+        if (reply) {
+            scan_parse_managed(reply, include_le_unpaired, cb, user);
+            dbus_message_unref(reply);
+            ok = true;
+        } else {
+            dbus_error_free(&err);
+        }
+    }
+    close_private_system_bus(c);
+    return ok;
+}
+
+static bool mac_to_device_path(const char * mac, char * out, size_t cap)
+{
+    char seg[32];
+    mac_device_segment(mac, seg, sizeof(seg));
+    if (!seg[0]) return false;
+    snprintf(out, cap, "%s/%s", AVRCP_ADAPTER, seg);
+    return true;
+}
+
+static bool dbus_device_get_bool(DBusConnection * c, const char * path,
+                                 const char * prop, bool * out)
+{
+    if (out) *out = false;
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", path,
+                                                       "org.freedesktop.DBus.Properties", "Get");
+    if (!call) return false;
+    const char * iface = "org.bluez.Device1";
+    dbus_message_append_args(call, DBUS_TYPE_STRING, &iface,
+                             DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID);
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 1200, &err);
+    dbus_message_unref(call);
+    bool ok = false;
+    if (reply) {
+        DBusMessageIter it, val;
+        if (dbus_message_iter_init(reply, &it) &&
+            dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_VARIANT) {
+            dbus_message_iter_recurse(&it, &val);
+            if (dbus_message_iter_get_arg_type(&val) == DBUS_TYPE_BOOLEAN) {
+                dbus_bool_t b = FALSE;
+                dbus_message_iter_get_basic(&val, &b);
+                if (out) *out = b != FALSE;
+                ok = true;
+            }
+        }
+        dbus_message_unref(reply);
+    } else {
+        dbus_error_free(&err);
+    }
+    return ok;
+}
+
+bool shelf_bt_dbus_device_known(const char * mac, bool * paired, bool * connected)
+{
+    if (paired) *paired = false;
+    if (connected) *connected = false;
+    char path[96];
+    if (!mac_to_device_path(mac, path, sizeof(path))) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    bool p = false, conn = false;
+    bool ok = dbus_device_get_bool(c, path, "Paired", &p);
+    if (ok) {
+        (void) dbus_device_get_bool(c, path, "Connected", &conn);
+        if (paired) *paired = p;
+        if (connected) *connected = conn;
+    }
+    close_private_system_bus(c);
+    return ok;
+}
+
+bool shelf_bt_dbus_rediscover_device(const char * mac, int timeout_ms)
+{
+    char path[96];
+    if (!mac_to_device_path(mac, path, sizeof(path))) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    bool dummy = false;
+    if (dbus_device_get_bool(c, path, "Paired", &dummy)) {
+        close_private_system_bus(c);
+        return true;
+    }
+    set_discovery_filter_bredr(c, true);
+    DBusError err;
+    dbus_error_init(&err);
+    bool started = false;
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                       "org.bluez.Adapter1", "StartDiscovery");
+    if (call) {
+        DBusMessage * rep = dbus_connection_send_with_reply_and_block(c, call, 2500, &err);
+        if (rep) { started = true; dbus_message_unref(rep); }
+        else if (err.name && strcmp(err.name, "org.bluez.Error.InProgress") == 0) {
+            started = true;
+            dbus_error_free(&err);
+        } else {
+            dbus_error_free(&err);
+        }
+        dbus_message_unref(call);
+    }
+    bool found = false;
+    if (started) {
+        if (timeout_ms <= 0) timeout_ms = 8000;
+        for (int waited = 0; waited < timeout_ms; waited += 400) {
+            usleep(400000);
+            if (dbus_device_get_bool(c, path, "Paired", &dummy)) {
+                found = true;
+                break;
+            }
+        }
+        DBusMessage * stop = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                          "org.bluez.Adapter1", "StopDiscovery");
+        if (stop) {
+            dbus_error_init(&err);
+            DBusMessage * rep = dbus_connection_send_with_reply_and_block(c, stop, 1200, &err);
+            if (rep) dbus_message_unref(rep);
+            dbus_error_free(&err);
+            dbus_message_unref(stop);
+        }
+    }
+    set_discovery_filter_bredr(c, false);
+    close_private_system_bus(c);
+    return found;
+}
+
+static bool dbus_device_call(DBusConnection * c, const char * path, const char * method,
+                             int timeout_ms, char * err_name_out, size_t err_cap)
+{
+    if (err_name_out && err_cap) err_name_out[0] = '\0';
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", path,
+                                                       "org.bluez.Device1", method);
+    if (!call) return false;
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, timeout_ms, &err);
+    dbus_message_unref(call);
+    if (reply) {
+        dbus_message_unref(reply);
+        return true;
+    }
+    if (err_name_out && err_cap && err.name)
+        snprintf(err_name_out, err_cap, "%s", err.name);
+    shelf_log("bt dbus: %s on %s failed: %s: %s", method, path,
+              err.name ? err.name : "?", err.message ? err.message : "timeout");
+    dbus_error_free(&err);
+    return false;
+}
+
+bool shelf_bt_dbus_device_pair_and_connect(const char * mac, bool already_paired)
+{
+    char path[96];
+    if (!mac_to_device_path(mac, path, sizeof(path))) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    bool paired = already_paired;
+    (void) dbus_device_get_bool(c, path, "Paired", &paired);
+    if (!paired) {
+        char ename[96] = "";
+        bool pok = dbus_device_call(c, path, "Pair", 25000, ename, sizeof(ename));
+        if (!pok && strcmp(ename, "org.bluez.Error.AlreadyExists") != 0) {
+            /* Continue to trust/connect only if BlueZ reports it became paired. */
+            (void) dbus_device_get_bool(c, path, "Paired", &paired);
+            if (!paired) {
+                close_private_system_bus(c);
+                return false;
+            }
+        }
+    }
+    (void) dbus_set_prop_bool(c, path, "org.bluez.Device1", "Trusted", true);
+    char ename[96] = "";
+    bool cok = dbus_device_call(c, path, "Connect", 20000, ename, sizeof(ename));
+    if (!cok) {
+        bool now_conn = false;
+        if (dbus_device_get_bool(c, path, "Connected", &now_conn) && now_conn) cok = true;
+    }
+    close_private_system_bus(c);
+    return cok;
+}
+
+bool shelf_bt_dbus_device_disconnect(const char * mac)
+{
+    char path[96];
+    if (!mac_to_device_path(mac, path, sizeof(path))) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    bool ok = dbus_device_call(c, path, "Disconnect", 6000, NULL, 0);
+    close_private_system_bus(c);
+    return ok;
+}
+
+bool shelf_bt_dbus_device_remove(const char * mac)
+{
+    char path[96];
+    if (!mac_to_device_path(mac, path, sizeof(path))) return false;
+    DBusConnection * c = open_private_system_bus();
+    if (!c) return false;
+    DBusMessage * call = dbus_message_new_method_call("org.bluez", AVRCP_ADAPTER,
+                                                       "org.bluez.Adapter1", "RemoveDevice");
+    bool ok = false;
+    if (call) {
+        const char * dev_path = path;
+        dbus_message_append_args(call, DBUS_TYPE_OBJECT_PATH, &dev_path, DBUS_TYPE_INVALID);
+        DBusError err;
+        dbus_error_init(&err);
+        DBusMessage * reply = dbus_connection_send_with_reply_and_block(c, call, 4000, &err);
+        if (reply) {
+            ok = true;
+            dbus_message_unref(reply);
+        } else {
+            dbus_error_free(&err);
+        }
+        dbus_message_unref(call);
+    }
+    close_private_system_bus(c);
     return ok;
 }
 

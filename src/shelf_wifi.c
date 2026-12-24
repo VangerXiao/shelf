@@ -3,34 +3,45 @@
 #include "shelf.h"
 #include "shelf_net.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
-#define WPA_CTRL_SOCKET "/run/wpa_supplicant/wlan0"
-#define WIFI_CONF_PATH "/usr/data/wpa_supplicant.conf"
+#define WPA_CTRL_SOCKET_VAR "/var/run/wpa_supplicant/wlan0"
+#define WPA_CTRL_SOCKET_RUN "/run/wpa_supplicant/wlan0"
+#define WIFI_DHCP_PIDFILE "/var/run/udhcpc.wlan0.pid"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_pub_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_wifi_state_t g_st;
 static shelf_wifi_state_t g_pub;
 static uint64_t g_scan_at;
-static uint64_t g_last_poll;
 static uint64_t g_connect_started;
+static bool g_pending_save;
+static int g_pending_net_id = -1;
+static char g_dhcp_ssid[33];
 #define WIFI_CONNECT_TIMEOUT_MS 20000
 static bool g_inited;
+#ifndef HOST_PREVIEW
+static uint64_t g_last_poll;
+static uint64_t g_last_dhcp_kick;
 static bool g_poll_thread_started;
 static void * wifi_poll_thread(void * arg);
+#endif
 #ifdef HOST_PREVIEW
 static bool g_preview_mode;
 #endif
@@ -248,18 +259,96 @@ static void wifi_psk(const char * passphrase, const char * ssid, unsigned char p
     }
 }
 
-/* ---- wpa_supplicant control socket ---- */
+/* ---- wpa_supplicant control socket & DHCP helpers ---- */
+
+static const char * wpa_ctrl_socket_path(void)
+{
+    if (access(WPA_CTRL_SOCKET_VAR, F_OK) == 0) return WPA_CTRL_SOCKET_VAR;
+    if (access(WPA_CTRL_SOCKET_RUN, F_OK) == 0) return WPA_CTRL_SOCKET_RUN;
+    return NULL;
+}
+
+static void wifi_clear_ip(void)
+{
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    struct ifreq req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.ifr_name, sizeof(req.ifr_name), "wlan0");
+    ((struct sockaddr_in *) &req.ifr_addr)->sin_family = AF_INET;
+    (void) ioctl(fd, SIOCSIFADDR, &req);
+    close(fd);
+}
+
+#ifndef HOST_PREVIEW
+static bool wifi_read_iface_ip(char * out, size_t cap)
+{
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    struct ifreq req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.ifr_name, sizeof(req.ifr_name), "wlan0");
+    bool ok = ioctl(fd, SIOCGIFADDR, &req) == 0;
+    close(fd);
+    if (!ok) return false;
+    struct sockaddr_in * sin = (struct sockaddr_in *) &req.ifr_addr;
+    if (sin->sin_addr.s_addr == 0) return false;
+    return inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t) cap) != NULL;
+}
+#endif
+
+static void wifi_dhcp_stop(bool clear_addr)
+{
+    shelf_proc_kill_all("udhcpc");
+    unlink(WIFI_DHCP_PIDFILE);
+    if (clear_addr) wifi_clear_ip();
+}
+
+#ifndef HOST_PREVIEW
+static void wifi_dhcp_restart(void)
+{
+    wifi_dhcp_stop(false);
+    const char * bin = access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" :
+                       access("/usr/sbin/udhcpc", X_OK) == 0 ? "/usr/sbin/udhcpc" : "udhcpc";
+    bool have_script = access("/usr/share/udhcpc/default.script", R_OK) == 0;
+    char * argv[14];
+    int n = 0;
+    argv[n++] = (char *) bin;
+    argv[n++] = (char *) "-f";
+    argv[n++] = (char *) "-i";
+    argv[n++] = (char *) "wlan0";
+    argv[n++] = (char *) "-B";
+    argv[n++] = (char *) "-a";
+    if (have_script) {
+        argv[n++] = (char *) "-s";
+        argv[n++] = (char *) "/usr/share/udhcpc/default.script";
+    }
+    argv[n++] = (char *) "-x";
+    argv[n++] = (char *) "hostname:shelf";
+    argv[n++] = (char *) "-p";
+    argv[n++] = (char *) WIFI_DHCP_PIDFILE;
+    argv[n] = NULL;
+    shelf_net_spawn_daemon(argv);
+    g_last_dhcp_kick = monotonic_ms();
+    shelf_log("wifi: started udhcpc on wlan0");
+}
+#endif
 
 static int wpa_ctrl_open_socket(void)
 {
+    const char * sock = wpa_ctrl_socket_path();
+    if (!sock) return -1;
     static unsigned serial;
+    unsigned seq = __atomic_fetch_add(&serial, 1u, __ATOMIC_RELAXED);
     struct sockaddr_un local, remote;
     memset(&local, 0, sizeof(local));
     memset(&remote, 0, sizeof(remote));
     local.sun_family = AF_UNIX;
     remote.sun_family = AF_UNIX;
-    snprintf(local.sun_path, sizeof(local.sun_path), "/tmp/shelf_wpa_%d_%u", (int) getpid(), serial++);
-    snprintf(remote.sun_path, sizeof(remote.sun_path), "%s", WPA_CTRL_SOCKET);
+    snprintf(local.sun_path, sizeof(local.sun_path), "/tmp/shelf_wpa_%d_%u", (int) getpid(), seq);
+    snprintf(remote.sun_path, sizeof(remote.sun_path), "%s", sock);
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
     unlink(local.sun_path);
@@ -333,11 +422,16 @@ static void ensure_wifi_conf(void)
     char conf[SHELF_NET_DATA_BYTES];
     shelf_net_data_path("wpa_supplicant.conf", conf, sizeof(conf));
     if (access(conf, R_OK) == 0) return;
-    shelf_net_write_file(conf,
-        "ctrl_interface=/var/run/wpa_supplicant\n"
-        "update_config=1\n"
-        "country=CN\n\n"
-        "network={\n    key_mgmt=NONE\n}\n");
+    const char * ctrl_dir = access("/var/run/wpa_supplicant", W_OK) == 0
+                            ? "/var/run/wpa_supplicant" : "/run/wpa_supplicant";
+    char content[256];
+    snprintf(content, sizeof(content),
+             "ctrl_interface=%s\n"
+             "update_config=1\n"
+             "country=CN\n\n"
+             "network={\n    key_mgmt=NONE\n}\n",
+             ctrl_dir);
+    shelf_net_write_file(conf, content);
 }
 
 static void wifi_fallback_enable(void)
@@ -348,7 +442,7 @@ static void wifi_fallback_enable(void)
         if (access("/sys/module/aic8800_fdrv", F_OK) != 0 &&
             access("/module_driver/aic8800_fdrv.load", R_OK) == 0) {
             char * load[] = { (char *) "/bin/sh", (char *) "/module_driver/aic8800_fdrv.load", NULL };
-            shelf_net_run(load, NULL, 0, 8000);
+            shelf_net_run(load, NULL, 0, 15000);
         }
     }
     for (int i = 0; i < 80; i++) {
@@ -360,7 +454,7 @@ static void wifi_fallback_enable(void)
                          (char *) "apply", NULL };
         shelf_net_run(cfg, NULL, 0, 5000);
     }
-    shelf_proc_kill_all("udhcpc");
+    wifi_dhcp_stop(true);
     shelf_proc_kill_all("wpa_supplicant");
     char * rf[] = { (char *) "/usr/sbin/rfkill", (char *) "unblock", (char *) "wifi", NULL };
     shelf_net_run(rf, NULL, 0, 3000);
@@ -373,22 +467,20 @@ static void wifi_fallback_enable(void)
                      (char *) "-i", (char *) "wlan0", (char *) "-c", conf, NULL };
     shelf_net_spawn_daemon(wpa);
     for (int i = 0; i < 50; i++) {
-        if (access(WPA_CTRL_SOCKET, F_OK) == 0) break;
+        if (wpa_ctrl_socket_path() != NULL) break;
         usleep(100000);
     }
-    char * dhcp[] = { (char *) "/sbin/udhcpc", (char *) "-i", (char *) "wlan0",
-                      (char *) "-b", (char *) "-s", (char *) "/usr/share/udhcpc/default.script",
-                      (char *) "-x", (char *) "hostname:shelf", NULL };
-    shelf_net_spawn_daemon(dhcp);
     shelf_log("wifi: fallback bring-up done (%s)", aic ? "aic" : "bcm");
 }
 
 static void * wifi_enable_thread(void * arg)
 {
     (void) arg;
+    shelf_net_radio_lock();
     shelf_net_prepare_wireless();
+    ensure_wifi_conf();
     bool aic = shelf_net_variant_is_aic();
-    if (!aic && access("/usr/bin/compas-wifi-mac", X_OK) == 0) {
+    if (!aic && access("/usr/bin/compas-wifi-mac", R_OK) == 0) {
         char mg[256] = "";
         char * mgv[] = { (char *) "/bin/sh", (char *) "/usr/bin/compas-wifi-mac",
                          (char *) "start", NULL };
@@ -399,52 +491,74 @@ static void * wifi_enable_thread(void * arg)
     char * rfv[] = { (char *) "/usr/sbin/rfkill", (char *) "unblock", (char *) "wifi", NULL };
     shelf_net_run(rfv, rf, sizeof(rf), 3000);
     char out[512] = "";
-    bool ok = false;
-    if (access("/usr/bin/wifi_on.sh", X_OK) == 0) {
+    bool ok = wpa_ctrl_socket_path() != NULL;
+    if (!ok && access("/usr/bin/wifi_on.sh", R_OK) == 0) {
         char * argv[] = { (char *) "/bin/sh", (char *) "/usr/bin/wifi_on.sh", NULL };
         ok = shelf_net_run(argv, out, sizeof(out), 30000);
-        for (int i = 0; i < 30 && !ok; i++) {
-            if (access(WPA_CTRL_SOCKET, F_OK) == 0) { ok = true; break; }
+        for (int i = 0; i < 30; i++) {
+            if (wpa_ctrl_socket_path() != NULL) { ok = true; break; }
             usleep(100000);
         }
     }
-    if (!ok || access(WPA_CTRL_SOCKET, F_OK) != 0) {
+    if (!ok || wpa_ctrl_socket_path() == NULL) {
         shelf_log("wifi: primary bring-up failed [%s], using fallback", out);
         wifi_fallback_enable();
-        ok = access(WPA_CTRL_SOCKET, F_OK) == 0;
+        ok = wpa_ctrl_socket_path() != NULL;
     }
+    /* Drop any one-shot udhcpc left by wifi_on.sh; Shelf manages DHCP on association. */
+    if (ok) wifi_dhcp_stop(false);
+    shelf_net_radio_unlock();
+
+    bool scan_started = false;
+    if (ok) {
+        char rep[128] = "";
+        scan_started = wpa_request("SCAN", rep, sizeof(rep)) &&
+                       (strncmp(rep, "OK", 2) == 0 || strncmp(rep, "FAIL-BUSY", 9) == 0);
+    }
+
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = ok;
+    g_dhcp_ssid[0] = '\0';
+    if (ok && scan_started) {
+        g_st.scanning = true;
+        g_scan_at = monotonic_ms();
+    }
     snprintf(g_st.message, sizeof(g_st.message), "%s",
-             ok ? "正在连接…" : "WiFi 开启失败（检查驱动/固件）");
+             ok ? "WiFi 已开启" : "WiFi 开启失败（检查驱动/固件）");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
     wifi_publish();
-    shelf_log("wifi: enable %s variant=%s wlan0=%s rfkill=[%s] [%s]",
+    shelf_log("wifi: enable %s variant=%s wlan0=%s sock=%s rfkill=[%s] [%s]",
               ok ? "ok" : "failed", aic ? "aic" : "bcm",
-              access("/sys/class/net/wlan0", F_OK) == 0 ? "yes" : "no", rf, out);
+              access("/sys/class/net/wlan0", F_OK) == 0 ? "yes" : "no",
+              wpa_ctrl_socket_path() ? wpa_ctrl_socket_path() : "(none)", rf, out);
     return NULL;
 }
 
 static void * wifi_disable_thread(void * arg)
 {
     (void) arg;
-    shelf_proc_kill_all("udhcpc");
+    shelf_net_radio_lock();
+    wifi_dhcp_stop(true);
     shelf_proc_kill_all("wpa_supplicant");
-    if (access("/usr/bin/wifi_off.sh", X_OK) == 0) {
+    if (access("/usr/bin/wifi_off.sh", R_OK) == 0) {
         char * argv[] = { (char *) "/bin/sh", (char *) "/usr/bin/wifi_off.sh", NULL };
         shelf_net_run(argv, NULL, 0, 12000);
     } else {
         char * down[] = { (char *) "/sbin/ifconfig", (char *) "wlan0", (char *) "down", NULL };
         shelf_net_run(down, NULL, 0, 3000);
     }
+    shelf_net_radio_unlock();
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = false;
     g_st.associated = false;
     g_st.connecting = false;
     g_connect_started = 0;
+    g_pending_save = false;
+    g_pending_net_id = -1;
+    g_dhcp_ssid[0] = '\0';
     g_st.scanning = false;
     g_st.ssid[0] = '\0';
     g_st.ip[0] = '\0';
@@ -491,6 +605,8 @@ static void parse_saved(const char * text, shelf_wifi_state_t * st)
         if (len >= sizeof(buf)) len = sizeof(buf) - 1;
         memcpy(buf, line, len);
         buf[len] = '\0';
+        const char * flags = strrchr(buf, '\t');
+        if (flags) flags++;
         char * p = buf;
         char * tab = strchr(p, '\t');
         if (tab) {
@@ -500,28 +616,54 @@ static void parse_saved(const char * text, shelf_wifi_state_t * st)
             char * tab2 = strchr(ssid_enc, '\t');
             if (tab2) *tab2 = '\0';
             char ssid[33];
-            if (id >= 0 && decode_wpa_ssid(ssid_enc, ssid, sizeof(ssid)) >= 0 && ssid[0]) {
+            if (id >= 0 && decode_wpa_ssid(ssid_enc, ssid, sizeof(ssid)) > 0 && ssid[0]) {
                 shelf_wifi_saved_t * sv = &st->saved[st->saved_count++];
                 memset(sv, 0, sizeof(*sv));
                 sv->id = id;
                 snprintf(sv->ssid, sizeof(sv->ssid), "%s", ssid);
-                sv->current = strstr(tab2 ? tab2 : "", "[CURRENT]") != NULL;
+                sv->current = flags && strstr(flags, "[CURRENT]") != NULL;
             }
         }
         line = end ? end + 1 : line + len;
     }
 }
 
+#ifndef HOST_PREVIEW
+static const char * find_kv_line(const char * text, const char * key)
+{
+    size_t klen = strlen(key);
+    const char * line = text;
+    while (line && *line) {
+        if (strncmp(line, key, klen) == 0) return line + klen;
+        const char * nl = strchr(line, '\n');
+        line = nl ? nl + 1 : NULL;
+    }
+    return NULL;
+}
+
 static void wifi_refresh_locked(void)
 {
-    if (access(WPA_CTRL_SOCKET, F_OK) != 0) {
+    bool prev_enabled = g_st.enabled;
+    bool prev_assoc = g_st.associated;
+    char prev_ssid[33], prev_ip[16];
+    snprintf(prev_ssid, sizeof(prev_ssid), "%s", g_st.ssid);
+    snprintf(prev_ip, sizeof(prev_ip), "%s", g_st.ip);
+
+    if (wpa_ctrl_socket_path() == NULL) {
+        if (g_dhcp_ssid[0]) {
+            g_dhcp_ssid[0] = '\0';
+            wifi_dhcp_stop(true);
+        }
         g_st.enabled = false;
         g_st.associated = false;
         g_st.connecting = false;
         g_connect_started = 0;
+        g_pending_save = false;
+        g_pending_net_id = -1;
         g_st.ssid[0] = '\0';
         g_st.ip[0] = '\0';
         g_st.signal = 0;
+        if (prev_enabled || prev_assoc || prev_ssid[0] || prev_ip[0]) g_st.seq++;
         return;
     }
     char rep[2048];
@@ -532,9 +674,8 @@ static void wifi_refresh_locked(void)
     if (assoc) {
         g_st.connecting = false;
         g_connect_started = 0;
-        const char * p = strstr(rep, "\nssid=");
+        const char * p = find_kv_line(rep, "ssid=");
         if (p) {
-            p += 6;
             const char * e = strchr(p, '\n');
             size_t n = e ? (size_t) (e - p) : strlen(p);
             char enc[128];
@@ -543,18 +684,18 @@ static void wifi_refresh_locked(void)
             enc[n] = '\0';
             decode_wpa_ssid(enc, g_st.ssid, sizeof(g_st.ssid));
         }
-        p = strstr(rep, "\nip_address=");
+        g_st.ip[0] = '\0';
+        p = find_kv_line(rep, "ip_address=");
         if (p) {
-            p += 12;
             const char * e = strchr(p, '\n');
             size_t n = e ? (size_t) (e - p) : strlen(p);
             if (n >= sizeof(g_st.ip)) n = sizeof(g_st.ip) - 1;
             memcpy(g_st.ip, p, n);
             g_st.ip[n] = '\0';
         }
-        p = strstr(rep, "\naddress=");
+        if (!g_st.ip[0]) wifi_read_iface_ip(g_st.ip, sizeof(g_st.ip));
+        p = find_kv_line(rep, "address=");
         if (p) {
-            p += 9;
             const char * e = strchr(p, '\n');
             size_t n = e ? (size_t) (e - p) : strlen(p);
             if (n >= sizeof(g_st.mac)) n = sizeof(g_st.mac) - 1;
@@ -570,22 +711,45 @@ static void wifi_refresh_locked(void)
                 g_st.signal = lvl;
             }
         }
-        if (g_st.message[0] && strcmp(g_st.message, "正在连接…") == 0) g_st.message[0] = '\0';
+        if (g_pending_save) {
+            g_pending_save = false;
+            g_pending_net_id = -1;
+            wpa_ok("ENABLE_NETWORK all");
+            wpa_ok("SAVE_CONFIG");
+        }
+        /* Start/refresh DHCP on new association or SSID switch, and retry if
+         * no IP has been obtained and udhcpc exited. */
+        uint64_t now = monotonic_ms();
+        if (!prev_assoc || strcmp(g_dhcp_ssid, g_st.ssid) != 0) {
+            snprintf(g_dhcp_ssid, sizeof(g_dhcp_ssid), "%s", g_st.ssid);
+            wifi_dhcp_restart();
+        } else if (!g_st.ip[0] && shelf_proc_count("udhcpc") == 0 &&
+                   now - g_last_dhcp_kick >= 5000) {
+            wifi_dhcp_restart();
+        }
+        if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||
+                                strcmp(g_st.message, "WiFi 已开启") == 0))
+            g_st.message[0] = '\0';
     } else {
+        if (prev_assoc || g_dhcp_ssid[0]) {
+            g_dhcp_ssid[0] = '\0';
+            wifi_dhcp_stop(true);
+        }
         g_st.ssid[0] = '\0';
         g_st.ip[0] = '\0';
         g_st.signal = 0;
     }
     char list[2048];
     if (wpa_request("LIST_NETWORKS", list, sizeof(list))) parse_saved(list, &g_st);
+
+    if (prev_enabled != g_st.enabled || prev_assoc != g_st.associated ||
+        strcmp(prev_ssid, g_st.ssid) != 0 || strcmp(prev_ip, g_st.ip) != 0)
+        g_st.seq++;
 }
 
 static void wifi_poll_refresh(void)
 {
     if (!g_inited) return;
-#ifdef HOST_PREVIEW
-    if (g_preview_mode) return;
-#endif
     uint64_t now = monotonic_ms();
     if (now - g_last_poll < 600) return;
     g_last_poll = now;
@@ -597,8 +761,17 @@ static void wifi_poll_refresh(void)
     wifi_refresh_locked();
     if (g_st.connecting && !g_st.associated && g_connect_started &&
         now - g_connect_started >= WIFI_CONNECT_TIMEOUT_MS) {
+        int bad_id = g_pending_net_id;
         g_st.connecting = false;
         g_connect_started = 0;
+        g_pending_save = false;
+        g_pending_net_id = -1;
+        if (bad_id >= 0) {
+            char cmd[64];
+            snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", bad_id);
+            wpa_ok(cmd);
+        }
+        wpa_ok("ENABLE_NETWORK all");
         snprintf(g_st.message, sizeof(g_st.message), "连接超时，请检查密码或信号");
         g_st.seq++;
         shelf_log("wifi: connect timeout waiting for association");
@@ -629,7 +802,7 @@ static void wifi_poll_refresh(void)
                 }
                 if (nf >= 5 && f[4][0]) {
                     char ssid[33];
-                    if (decode_wpa_ssid(f[4], ssid, sizeof(ssid)) >= 0 && ssid[0]) {
+                    if (decode_wpa_ssid(f[4], ssid, sizeof(ssid)) > 0 && ssid[0]) {
                         int rssi = atoi(f[2]);
                         int lvl = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0;
                         bool secured = strstr(f[3], "WPA") != NULL || strstr(f[3], "WEP") != NULL;
@@ -693,6 +866,7 @@ static void * wifi_poll_thread(void * arg)
     }
     return NULL;
 }
+#endif
 
 void shelf_wifi_get_state(shelf_wifi_state_t * out)
 {
@@ -770,9 +944,25 @@ static void wifi_connect_abort(const char * message)
     wifi_publish();
 }
 
+static bool wifi_passphrase_valid(const char * pass)
+{
+    size_t len = strlen(pass);
+    if (len >= 8 && len <= 63) return true;
+    if (len == 64) {
+        for (size_t i = 0; i < 64; i++)
+            if (hex_val(pass[i]) < 0) return false;
+        return true;
+    }
+    return false;
+}
+
 static bool wifi_connect_sync(const char * ssid, const char * password)
 {
     if (!ssid || !ssid[0] || strlen(ssid) > 32) return false;
+    if (password && password[0] && !wifi_passphrase_valid(password)) {
+        wifi_connect_abort("密码长度需为 8~63 位字符");
+        return false;
+    }
     pthread_mutex_lock(&g_lock);
     if (!g_st.enabled || g_st.busy) {
         pthread_mutex_unlock(&g_lock);
@@ -783,6 +973,7 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
     snprintf(g_st.message, sizeof(g_st.message), "正在连接 %s…", ssid);
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
 
     /* Replace an existing profile for the same SSID. */
     char list[2048];
@@ -799,20 +990,24 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
         }
     }
     char rep[64];
-    if (!wpa_request("ADD_NETWORK", rep, sizeof(rep))) {
+    if (!wpa_request("ADD_NETWORK", rep, sizeof(rep)) || strncmp(rep, "FAIL", 4) == 0) {
         wifi_connect_abort("连接失败");
         return false;
     }
-    int id = atoi(rep);
-    if (id < 0) {
+    char * endp = NULL;
+    long parsed_id = strtol(rep, &endp, 10);
+    if (endp == rep || parsed_id < 0 || parsed_id > 10000) {
         wifi_connect_abort("连接失败");
         return false;
     }
+    int id = (int) parsed_id;
     char cmd[256];
     char ssid_hex[68];
     bytes_to_hex((const unsigned char *) ssid, strlen(ssid), ssid_hex);
     snprintf(cmd, sizeof(cmd), "SET_NETWORK %d ssid %s", id, ssid_hex);
     if (!wpa_ok(cmd)) {
+        snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
+        wpa_ok(cmd);
         wifi_connect_abort("连接失败");
         return false;
     }
@@ -830,52 +1025,85 @@ static bool wifi_connect_sync(const char * ssid, const char * password)
         }
     } else {
         snprintf(cmd, sizeof(cmd), "SET_NETWORK %d key_mgmt NONE", id);
-        wpa_ok(cmd);
+        if (!wpa_ok(cmd)) {
+            snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
+            wpa_ok(cmd);
+            wifi_connect_abort("连接失败");
+            return false;
+        }
     }
     snprintf(cmd, sizeof(cmd), "SET_NETWORK %d scan_ssid 1", id);
     wpa_ok(cmd);
     snprintf(cmd, sizeof(cmd), "ENABLE_NETWORK %d", id);
     wpa_ok(cmd);
-    snprintf(cmd, sizeof(cmd), "SAVE_CONFIG");
-    wpa_ok(cmd);
     snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
     if (!wpa_ok(cmd)) {
+        snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
+        wpa_ok(cmd);
+        wpa_ok("ENABLE_NETWORK all");
         wifi_connect_abort("连接失败");
         return false;
     }
+    wpa_ok("REASSOCIATE");
     pthread_mutex_lock(&g_lock);
     g_st.connecting = true;
     g_connect_started = monotonic_ms();
+    g_pending_save = true;
+    g_pending_net_id = id;
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     return true;
 }
 
 static bool wifi_connect_saved_sync(int id)
 {
-    char cmd[64];
-    snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
+    if (id < 0) return false;
     pthread_mutex_lock(&g_lock);
+    if (!g_st.enabled || g_st.busy) {
+        pthread_mutex_unlock(&g_lock);
+        return false;
+    }
     g_st.connecting = true;
     g_connect_started = monotonic_ms();
+    g_pending_save = true;
+    g_pending_net_id = -1;
     snprintf(g_st.message, sizeof(g_st.message), "正在连接已保存网络…");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
+
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "SET_NETWORK %d scan_ssid 1", id);
+    wpa_ok(cmd);
+    snprintf(cmd, sizeof(cmd), "ENABLE_NETWORK %d", id);
+    wpa_ok(cmd);
+    snprintf(cmd, sizeof(cmd), "SELECT_NETWORK %d", id);
     if (!wpa_ok(cmd)) {
+        wpa_ok("ENABLE_NETWORK all");
         wifi_connect_abort("连接失败");
         return false;
     }
+    wpa_ok("REASSOCIATE");
     return true;
 }
 
 static void wifi_disconnect_sync(void)
 {
     wpa_ok("DISCONNECT");
+    wifi_dhcp_stop(true);
     pthread_mutex_lock(&g_lock);
     g_st.connecting = false;
     g_connect_started = 0;
+    g_pending_save = false;
+    g_pending_net_id = -1;
+    g_dhcp_ssid[0] = '\0';
+    g_st.associated = false;
+    g_st.ssid[0] = '\0';
+    g_st.ip[0] = '\0';
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
 }
 
 static bool wifi_forget_current_sync(void)
@@ -891,12 +1119,17 @@ static bool wifi_forget_current_sync(void)
     snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
     if (!wpa_ok(cmd)) return false;
     wpa_ok("SAVE_CONFIG");
+    wifi_dhcp_stop(true);
     pthread_mutex_lock(&g_lock);
     g_st.associated = false;
+    g_st.connecting = false;
+    g_connect_started = 0;
+    g_dhcp_ssid[0] = '\0';
     g_st.ssid[0] = '\0';
     g_st.ip[0] = '\0';
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+    wifi_publish();
     return true;
 }
 

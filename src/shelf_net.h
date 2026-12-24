@@ -25,6 +25,10 @@ void shelf_net_data_path(const char * rel, char * out, size_t cap);
 bool shelf_net_variant_is_aic(void);
 void shelf_net_prepare_wireless(void);
 
+/* Serializes WiFi/BT radio bring-up and tear-down (critical on combo AIC chips). */
+void shelf_net_radio_lock(void);
+void shelf_net_radio_unlock(void);
+
 /* Longest-prefix matching helper for helpers that read sysfs. */
 bool shelf_net_exists(const char * path);
 
