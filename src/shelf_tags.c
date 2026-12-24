@@ -284,17 +284,22 @@ static void id3_txxx(const uint8_t * data, size_t n, shelf_tags_t * out)
     } else {
         /* UTF-16 description: match the ASCII characters in the low bytes. */
         size_t i = 0;
+        bool le = (enc == 1);
+        if (enc == 1 && len >= 2) {
+            if (p[0] == 0xfe && p[1] == 0xff) { le = false; i = 2; }
+            else if (p[0] == 0xff && p[1] == 0xfe) { le = true; i = 2; }
+        }
+        bool invalid = false;
         while (i + 1 < len && (p[i] || p[i + 1])) {
-            uint16_t u = enc == 1 ? (uint16_t) (p[i] | (p[i + 1] << 8))
-                                  : (uint16_t) ((p[i] << 8) | p[i + 1]);
-            if (u == 0xfeff && i == 0) { i += 2; continue; }
+            uint16_t u = le ? (uint16_t) (p[i] | (p[i + 1] << 8))
+                            : (uint16_t) ((p[i] << 8) | p[i + 1]);
             if (u >= 0x20 && u < 0x7f && dlen < sizeof(desc) - 1)
                 desc[dlen++] = (char) u;
             else
-                dlen = sizeof(desc);
+                invalid = true;
             i += 2;
         }
-        if (i + 1 >= len) return;
+        if (i + 1 >= len || invalid) return;
         desc[dlen] = '\0';
         p += i + 2;
         len -= i + 2;
