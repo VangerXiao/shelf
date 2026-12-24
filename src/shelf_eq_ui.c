@@ -14,7 +14,8 @@
 
 static shelf_eq_config_t g_cfg;
 static lv_obj_t * g_preset_label;
-static lv_obj_t * g_toggle_label;
+static lv_obj_t * g_eq_switch;
+static lv_obj_t * g_eq_knob;
 static lv_obj_t * g_sliders[EQ_BANDS];
 static lv_obj_t * g_value_labels[EQ_BANDS];
 static bool g_syncing;
@@ -51,10 +52,12 @@ static void update_preset_label(void)
 
 static void update_toggle_label(void)
 {
-    if (!g_toggle_label) return;
-    lv_label_set_text(g_toggle_label, g_cfg.enabled ? "已开启" : "已关闭");
-    lv_obj_set_style_text_color(g_toggle_label,
-                                lv_color_hex(g_cfg.enabled ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+    if (g_eq_switch) {
+        lv_obj_set_style_bg_color(g_eq_switch,
+                                  lv_color_hex(g_cfg.enabled ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+        lv_obj_set_style_bg_opa(g_eq_switch, LV_OPA_COVER, 0);
+    }
+    if (g_eq_knob) lv_obj_set_x(g_eq_knob, g_cfg.enabled ? 23 : 3);
 }
 
 static void apply_config_to_widgets(void)
@@ -133,7 +136,7 @@ static const char * short_frequency(int hz)
 
 static void build_band_column(lv_obj_t * parent, int band, int x)
 {
-    lv_obj_t * col = ui_obj(parent, x, 292, 42, 330);
+    lv_obj_t * col = ui_obj(parent, x, 310, 42, 330);
     lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
 
     lv_obj_t * s = lv_slider_create(col);
@@ -177,7 +180,7 @@ static void build_band_column(lv_obj_t * parent, int band, int x)
 
 static void build_panel(lv_obj_t * parent)
 {
-    lv_obj_t * toggle = ui_obj(parent, 22, 140, 436, 64);
+    lv_obj_t * toggle = ui_obj(parent, 22, 140, 436, 77);
     lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(toggle, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(toggle, lv_color_hex(0xFAF9FC), 0);
@@ -187,15 +190,24 @@ static void build_panel(lv_obj_t * parent)
 
     lv_obj_t * tlabel = lv_label_create(toggle);
     lv_label_set_text(tlabel, "均衡器");
-    set_font(tlabel, g_font_18 ? g_font_18 : g_font_14);
+    set_font(tlabel, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(tlabel, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(tlabel, 16, 19);
+    lv_obj_set_pos(tlabel, 18, 20);
 
-    g_toggle_label = lv_label_create(toggle);
-    set_font(g_toggle_label, g_font_14);
-    lv_obj_align(g_toggle_label, LV_ALIGN_RIGHT_MID, -18, 0);
+    g_eq_switch = ui_obj(toggle, 360, 22, 52, 32);
+    lv_obj_clear_flag(g_eq_switch, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_eq_switch, 16, 0);
+    lv_obj_set_style_bg_opa(g_eq_switch, LV_OPA_COVER, 0);
+    g_eq_knob = ui_obj(g_eq_switch, 3, 3, 26, 26);
+    lv_obj_clear_flag(g_eq_knob, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_eq_knob, 13, 0);
+    lv_obj_set_style_bg_color(g_eq_knob, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_eq_knob, LV_OPA_COVER, 0);
+    lv_obj_set_style_shadow_width(g_eq_knob, 6, 0);
+    lv_obj_set_style_shadow_color(g_eq_knob, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_eq_knob, 30, 0);
 
-    lv_obj_t * preset = ui_obj(parent, 22, 212, 436, 64);
+    lv_obj_t * preset = ui_obj(parent, 22, 230, 436, 64);
     lv_obj_set_style_bg_color(preset, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(preset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(preset, 24, 0);
@@ -234,7 +246,7 @@ static void build_panel(lv_obj_t * parent)
     for (int i = 0; i < EQ_BANDS; i++)
         build_band_column(parent, i, 30 + i * 42);
 
-    lv_obj_t * reset = ui_obj(parent, 160, 652, 160, 44);
+    lv_obj_t * reset = ui_obj(parent, 160, 670, 160, 44);
     lv_obj_add_flag(reset, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(reset, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(reset, lv_color_hex(LIGHT_SURFACE), 0);
@@ -262,7 +274,8 @@ void shelf_eq_ui_build_panel(lv_obj_t * parent)
 void shelf_eq_ui_reset(void)
 {
     g_preset_label = NULL;
-    g_toggle_label = NULL;
+    g_eq_switch = NULL;
+    g_eq_knob = NULL;
     g_syncing = false;
     memset(g_sliders, 0, sizeof(g_sliders));
     memset(g_value_labels, 0, sizeof(g_value_labels));
