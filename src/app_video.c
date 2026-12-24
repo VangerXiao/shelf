@@ -517,17 +517,8 @@ static void video_row_clicked_cb(lv_event_t * e)
 static void video_bar_clicked_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    lv_indev_t * indev = lv_indev_active();
-    if (!indev || !g_bar) return;
-    lv_point_t p;
-    lv_indev_get_point(indev, &p);
-    lv_area_t area;
-    lv_obj_get_coords(g_bar, &area);
-    int rel = p.x - area.x1;
-    if (rel < 8) return;
-    int view = (rel - 8) / 112;
-    if (view < 0 || view > 1) return;
-    if (view == g_view) return;
+    int view = (int) (intptr_t) lv_event_get_user_data(e);
+    if (view < 0 || view > 1 || view == g_view) return;
     g_view = view;
     video_render();
 }
@@ -555,8 +546,6 @@ static void video_bar_build(lv_obj_t * parent)
 {
     g_bar = v_obj(parent, VIDEO_BAR_X, VIDEO_BAR_Y, VIDEO_BAR_W, VIDEO_BAR_H);
     light_surface(g_bar, LIGHT_SURFACE, 40);
-    lv_obj_add_flag(g_bar, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(g_bar, video_bar_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_set_style_shadow_width(g_bar, 16, 0);
     lv_obj_set_style_shadow_color(g_bar, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_shadow_opa(g_bar, 22, 0);
@@ -565,8 +554,10 @@ static void video_bar_build(lv_obj_t * parent)
     static const char * const labels[2] = {"视频", "设置"};
     for (int i = 0; i < 2; i++) {
         lv_obj_t * item = v_obj(g_bar, 8 + i * 112, 0, 112, 80);
-        lv_obj_clear_flag(item, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(item, video_bar_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
         lv_obj_t * pill = v_obj(item, 24, 12, 64, 32);
         lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE);
         light_surface(pill, LIGHT_SELECTED, 16);
