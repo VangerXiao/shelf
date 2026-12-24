@@ -2686,63 +2686,136 @@ static lv_image_dsc_t * col_cover_dsc(int track, int side)
     return dsc;
 }
 
+/* Small LRU of decoded covers, like the one GabagoolOS uses for its album
+ * grid. Decoding is still done on the UI thread, but only on a miss. */
+#define COL_COVER_CACHE_SLOTS 24
+typedef struct {
+    int track;
+    int side;
+    lv_image_dsc_t * dsc;
+    int refs;
+    uint32_t last_used;
+    bool valid;
+    bool missing;
+    bool purge;
+} col_cover_cache_t;
+
+static col_cover_cache_t g_col_cover_cache[COL_COVER_CACHE_SLOTS];
+static uint32_t g_col_cover_clock;
+
+static void col_cover_cache_free_entry(col_cover_cache_t * e)
+{
+    if (!e) return;
+    if (e->dsc) {
+        lv_image_cache_drop(e->dsc);
+        free((void *) e->dsc->data);
+        free(e->dsc);
+    }
+    memset(e, 0, sizeof(*e));
+}
+
+static col_cover_cache_t * col_cover_cache_find(int track, int side)
+{
+    for (int i = 0; i < COL_COVER_CACHE_SLOTS; i++) {
+        col_cover_cache_t * e = &g_col_cover_cache[i];
+        if (!e->valid || e->purge || e->track != track || e->side != side) continue;
+        e->last_used = ++g_col_cover_clock;
+        return e;
+    }
+    return NULL;
+}
+
+static col_cover_cache_t * col_cover_cache_get(int track, int side)
+{
+    if (track < 0 || side <= 0) return NULL;
+    col_cover_cache_t * found = col_cover_cache_find(track, side);
+    if (found) return found;
+    col_cover_cache_t * victim = NULL;
+    for (int i = 0; i < COL_COVER_CACHE_SLOTS; i++) {
+        col_cover_cache_t * e = &g_col_cover_cache[i];
+        if (!e->valid) {
+            victim = e;
+            break;
+        }
+        if (e->refs > 0 || e->purge) continue;
+        if (!victim || e->last_used < victim->last_used) victim = e;
+    }
+    if (!victim) return NULL;
+    col_cover_cache_free_entry(victim);
+    victim->valid = true;
+    victim->track = track;
+    victim->side = side;
+    victim->last_used = ++g_col_cover_clock;
+    victim->dsc = col_cover_dsc(track, side);
+    victim->missing = victim->dsc == NULL;
+    return victim;
+}
+
+static void col_cover_cache_reset(void)
+{
+    for (int i = 0; i < COL_COVER_CACHE_SLOTS; i++) {
+        col_cover_cache_t * e = &g_col_cover_cache[i];
+        if (!e->valid) continue;
+        if (e->refs <= 0) col_cover_cache_free_entry(e);
+        else e->purge = true;
+    }
+}
+
+static void col_art_img_free_cb(lv_event_t * e)
+{
+    col_cover_cache_t * ce = (col_cover_cache_t *) lv_event_get_user_data(e);
+    if (!ce) return;
+    if (ce->refs > 0) ce->refs--;
+    if (ce->refs == 0 && ce->purge) col_cover_cache_free_entry(ce);
+}
+
+static bool col_art_attach_entry(col_art_slot_t * s, col_cover_cache_t * ce)
+{
+    if (!s || !s->box || !ce || !ce->dsc) return false;
+    if (s->img) {
+        lv_obj_delete(s->img);
+        s->img = NULL;
+    }
+    lv_obj_t * img = lv_image_create(s->box);
+    lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(img, 0, 0);
+    lv_obj_set_size(img, s->side, s->side);
+    lv_image_set_src(img, ce->dsc);
+    lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
+    lv_obj_add_event_cb(img, col_art_img_free_cb, LV_EVENT_DELETE, ce);
+    ce->refs++;
+    s->img = img;
+    s->need = false;
+    if (s->glyph) lv_obj_add_flag(s->glyph, LV_OBJ_FLAG_HIDDEN);
+    return true;
+}
+
+static bool col_art_tick_slot(col_art_slot_t * s)
+{
+    if (!s || !s->need) return false;
+    uint32_t gen = s->gen;
+    int track = s->track, side = s->side;
+    s->need = false;
+    col_cover_cache_t * ce = col_cover_cache_get(track, side);
+    if (ce && ce->dsc && s->gen == gen) col_art_attach_entry(s, ce);
+    return true;
+}
+
 static void col_art_kick(void);
 
 static void col_art_tick(lv_timer_t * timer)
 {
     for (int i = 0; i < COL_CARD_POOL; i++) {
-        col_art_slot_t * s = &g_col_cards[i].art;
-        if (!g_col_cards[i].box || lv_obj_has_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN))
+        if (!g_col_cards[i].box ||
+            lv_obj_has_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN))
             continue;
-        if (!s->need) continue;
-        uint32_t gen = s->gen;
-        int track = s->track, side = s->side;
-        s->need = false;
-        lv_image_dsc_t * dsc = col_cover_dsc(track, side);
-        if (dsc && s->gen == gen) {
-            if (s->img) lv_obj_delete(s->img);
-            lv_obj_t * img = lv_image_create(s->box);
-            lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_pos(img, 0, 0);
-            lv_obj_set_size(img, side, side);
-            lv_image_set_src(img, dsc);
-            lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
-            lv_obj_add_event_cb(img, art_free_cb, LV_EVENT_DELETE, dsc);
-            s->img = img;
-            if (s->glyph) lv_obj_add_flag(s->glyph, LV_OBJ_FLAG_HIDDEN);
-        } else if (dsc) {
-            lv_image_cache_drop(dsc);
-            free((void *) dsc->data);
-            free(dsc);
-        }
-        return;
+        if (col_art_tick_slot(&g_col_cards[i].art)) return;
     }
     for (int i = 0; i < COL_ROW_POOL; i++) {
-        col_art_slot_t * s = &g_col_rows[i].art;
-        if (!g_col_rows[i].box || lv_obj_has_flag(g_col_rows[i].box, LV_OBJ_FLAG_HIDDEN))
+        if (!g_col_rows[i].box ||
+            lv_obj_has_flag(g_col_rows[i].box, LV_OBJ_FLAG_HIDDEN))
             continue;
-        if (!s->need) continue;
-        uint32_t gen = s->gen;
-        int track = s->track, side = s->side;
-        s->need = false;
-        lv_image_dsc_t * dsc = col_cover_dsc(track, side);
-        if (dsc && s->gen == gen) {
-            if (s->img) lv_obj_delete(s->img);
-            lv_obj_t * img = lv_image_create(s->box);
-            lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_pos(img, 0, 0);
-            lv_obj_set_size(img, side, side);
-            lv_image_set_src(img, dsc);
-            lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
-            lv_obj_add_event_cb(img, art_free_cb, LV_EVENT_DELETE, dsc);
-            s->img = img;
-            if (s->glyph) lv_obj_add_flag(s->glyph, LV_OBJ_FLAG_HIDDEN);
-        } else if (dsc) {
-            lv_image_cache_drop(dsc);
-            free((void *) dsc->data);
-            free(dsc);
-        }
-        return;
+        if (col_art_tick_slot(&g_col_rows[i].art)) return;
     }
     lv_timer_delete(timer);
     g_col_art_timer = NULL;
@@ -2776,6 +2849,10 @@ static void col_art_bind(col_art_slot_t * s, int track, int side, const char * n
         s->track = track;
         s->side = side;
         s->need = track >= 0;
+    }
+    if (s->need) {
+        col_cover_cache_t * ce = col_cover_cache_find(track, side);
+        if (ce && ce->dsc) col_art_attach_entry(s, ce);
     }
     if (s->need) col_art_kick();
 }
@@ -3736,6 +3813,7 @@ static void col_reset(void)
     g_col_content_top = COL_HEADER_H;
     g_col_header_collapse = -1;
     memset(g_col_view_state, 0, sizeof(g_col_view_state));
+    col_cover_cache_reset();
 }
 
 static void browse_select(int tab)
