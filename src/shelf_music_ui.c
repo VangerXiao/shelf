@@ -2490,6 +2490,12 @@ static int g_col_count;
 static int g_col_filtered_count;
 static int g_col_mode = COL_MODE_ARTISTS;
 static int g_col_content_top = COL_HEADER_H;
+typedef struct {
+    int scroll;
+    char query[64];
+} col_view_state_t;
+static col_view_state_t g_col_view_state[3];
+static int g_browse_scroll;
 static char g_col_artist[192];
 static uint32_t g_col_mask;
 static int g_col_index_current = -1;
@@ -2991,11 +2997,11 @@ static void col_render(void)
         int diff = sy + header_bottom - COL_HEADER_H;
         int first = diff > 0 ? diff / COL_ROW_STEP : 0;
         for (int i = 0; i < COL_ROW_POOL; i++) {
-            int idx = first + i;
-            col_bind_row(&g_col_rows[i], idx < count ? idx : -1);
-            if (idx < count) {
+            int row = first + ((i - first) % COL_ROW_POOL + COL_ROW_POOL) % COL_ROW_POOL;
+            col_bind_row(&g_col_rows[i], row < count ? row : -1);
+            if (row < count) {
                 lv_obj_set_pos(g_col_rows[i].box, COL_CARD_X,
-                               g_col_content_top + idx * COL_ROW_STEP);
+                               g_col_content_top + row * COL_ROW_STEP);
             }
         }
         if (count > 0 && first < count) top = first;
@@ -3004,8 +3010,10 @@ static void col_render(void)
             if (g_col_rows[i].box) lv_obj_add_flag(g_col_rows[i].box, LV_OBJ_FLAG_HIDDEN);
         int diff = sy + header_bottom - COL_HEADER_H;
         int first_row = diff > 0 ? diff / COL_CARD_STEP : 0;
+        const int card_rows = COL_CARD_POOL / 2;
         for (int i = 0; i < COL_CARD_POOL; i++) {
-            int row = first_row + i / 2;
+            int slot_row = i / 2;
+            int row = first_row + ((slot_row - first_row) % card_rows + card_rows) % card_rows;
             int col = i % 2;
             int idx = row * 2 + col;
             col_bind_card(&g_col_cards[i], idx < count ? idx : -1);
@@ -3063,6 +3071,33 @@ static void col_filter(void)
     col_header_update();
     col_render();
     col_index_refresh();
+}
+
+static void col_save_state(void)
+{
+    if (!g_col_page || lv_obj_has_flag(g_col_page, LV_OBJ_FLAG_HIDDEN) ||
+        !g_col_scroll || !g_col_search)
+        return;
+    if (g_col_mode < COL_MODE_ARTISTS || g_col_mode > COL_MODE_LIBRARY) return;
+    col_view_state_t * s = &g_col_view_state[g_col_mode];
+    s->scroll = (int) lv_obj_get_scroll_y(g_col_scroll);
+    snprintf(s->query, sizeof(s->query), "%s", lv_textarea_get_text(g_col_search));
+}
+
+static void col_restore_state(int mode)
+{
+    if (mode < COL_MODE_ARTISTS || mode > COL_MODE_LIBRARY || !g_col_scroll) return;
+    col_view_state_t * s = &g_col_view_state[mode];
+    const char * cur = g_col_search ? lv_textarea_get_text(g_col_search) : "";
+    if (strcmp(cur, s->query) != 0) {
+        g_col_search_ignore = true;
+        lv_textarea_set_text(g_col_search, s->query);
+        g_col_search_ignore = false;
+        col_filter();
+    }
+    lv_obj_scroll_to_y(g_col_scroll, s->scroll, LV_ANIM_OFF);
+    col_header_update();
+    col_render();
 }
 
 static void col_search_cb(lv_event_t * e)
@@ -3618,15 +3653,18 @@ static void col_open_artists(void)
 {
     g_col_artist[0] = '\0';
     col_open_mode(COL_MODE_ARTISTS);
+    col_restore_state(COL_MODE_ARTISTS);
 }
 
 static void col_open_library(void)
 {
     col_open_mode(COL_MODE_LIBRARY);
+    col_restore_state(COL_MODE_LIBRARY);
 }
 
 static void col_open_albums(const char * artist)
 {
+    col_save_state();
     bool transition = home_begin_single_transition(g_col_page);
     snprintf(g_col_artist, sizeof(g_col_artist), "%s", artist ? artist : "");
     col_open_mode(COL_MODE_ALBUMS);
@@ -3679,12 +3717,20 @@ static void col_reset(void)
     memset(g_col_rows, 0, sizeof(g_col_rows));
     g_col_artist[0] = '\0';
     g_col_search_ignore = false;
+    g_col_content_top = COL_HEADER_H;
+    memset(g_col_view_state, 0, sizeof(g_col_view_state));
 }
 
 static void browse_select(int tab)
 {
     if (g_home_transitioning) return;
     int old_tab = browse.tab;
+    if ((old_tab == NAV_ARTISTS || old_tab == NAV_LIBRARY) &&
+        g_col_page && !lv_obj_has_flag(g_col_page, LV_OBJ_FLAG_HIDDEN))
+        col_save_state();
+    if (old_tab == NAV_FOLDERS && g_home_page &&
+        !lv_obj_has_flag(g_home_page, LV_OBJ_FLAG_HIDDEN) && browse.list)
+        g_browse_scroll = (int) lv_obj_get_scroll_y(browse.list);
     shelf_ime_hide();
     bool transition = old_tab != tab &&
                       home_begin_tab_transition(old_tab);
@@ -3728,6 +3774,10 @@ static void browse_select(int tab)
     build_view_data();
     if (*lv_textarea_get_text(browse.search)) lv_textarea_set_text(browse.search, "");
     else browse_filter();
+    if (browse.list) {
+        lv_obj_scroll_to_y(browse.list, g_browse_scroll, LV_ANIM_OFF);
+        browse_render();
+    }
     if (g_home_nav_bar) lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y);
     home_finish_tab_transition(old_tab, tab, transition);
 }
@@ -3799,6 +3849,7 @@ static lv_obj_t * browse_label(lv_obj_t * parent, int x, int y, int w,
 static void browse_build(lv_obj_t * parent)
 {
     browse.page = ui_obj(parent, 0, 0, SHELF_W, SHELF_H);
+    light_page(browse.page);
     lv_obj_add_flag(browse.page, LV_OBJ_FLAG_HIDDEN);
     browse.title = light_title(browse.page, "", 77);
     lv_obj_set_size(browse.title, 424, 64);
@@ -5913,6 +5964,7 @@ void shelf_music_ui_reset(void)
     col_reset();
     free(browse.matches);
     memset(&browse, 0, sizeof(browse));
+    g_browse_scroll = 0;
     g_home_current = -1;
     g_home_playing = -1;
     g_home_page = NULL;
