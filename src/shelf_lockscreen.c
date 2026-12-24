@@ -1,5 +1,6 @@
 #include "shelf_lockscreen.h"
 #include "shelf_audio.h"
+#include "shelf_wallpaper.h"
 #include "shelf.h"
 
 #include <stdio.h>
@@ -8,6 +9,7 @@
 #include <time.h>
 
 static lv_obj_t * g_ls_root;
+static lv_obj_t * g_ls_wallpaper;
 static lv_obj_t * g_ls_time;
 static lv_obj_t * g_ls_date;
 static lv_obj_t * g_ls_batt;
@@ -212,6 +214,23 @@ static void lock_backdrop_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
 }
 
+void shelf_lockscreen_refresh_wallpaper(void)
+{
+    if (!g_ls_root) return;
+    if (g_ls_wallpaper) {
+        lv_obj_delete(g_ls_wallpaper);
+        g_ls_wallpaper = NULL;
+    }
+    const lv_image_dsc_t * dsc = shelf_wallpaper_get(SHELF_WALLPAPER_LOCK);
+    if (!dsc) return;
+    g_ls_wallpaper = lv_image_create(g_ls_root);
+    lv_obj_clear_flag(g_ls_wallpaper, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(g_ls_wallpaper, 0, 0);
+    lv_obj_set_size(g_ls_wallpaper, SHELF_W, SHELF_H);
+    lv_image_set_src(g_ls_wallpaper, dsc);
+    lv_obj_move_to_index(g_ls_wallpaper, 0);
+}
+
 void shelf_lockscreen_init(void)
 {
     if (g_ls_inited) return;
@@ -306,6 +325,7 @@ void shelf_lockscreen_init(void)
     lv_obj_set_style_bg_opa(bar, 150, 0);
     lv_obj_set_style_radius(bar, 3, 0);
 
+    shelf_lockscreen_refresh_wallpaper();
     show_immediate(false);
 }
 

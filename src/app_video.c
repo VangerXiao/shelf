@@ -31,6 +31,9 @@
 #define VIDEO_THUMB_H 180
 #define VIDEO_CARD_W 436
 #define VIDEO_CARD_H 300
+#define VIDEO_LIST_TOP 170
+#define VIDEO_PROGRESS_Y 150
+#define VIDEO_PROGRESS_H 78
 #define VIDEO_VIEW_HOME 0
 #define VIDEO_VIEW_SETTINGS 1
 #define VIDEO_BAR_X 120
@@ -71,14 +74,15 @@ static char g_thumb_dir[700];
 static char g_thumb_db[700];
 static video_thumb_rec_t * g_db;
 static int g_db_count;
-static char g_message[160];
 static int g_thumb_pid;
 static int g_thumb_current = -1;
 
 static lv_obj_t * g_parent;
 static lv_obj_t * g_content;
 static lv_obj_t * g_list;
-static lv_obj_t * g_status;
+static lv_obj_t * g_video_rows;
+static lv_obj_t * g_progress_card;
+static lv_obj_t * g_progress_label;
 static lv_obj_t * g_empty;
 static lv_obj_t * g_bar;
 static lv_obj_t * g_bar_pills[2];
@@ -405,25 +409,36 @@ static int video_pending_count(void)
 
 static void video_update_status(void)
 {
-    if (!g_status) return;
+    if (!g_progress_card) return;
+    bool active = g_count > 0 &&
+                  (g_thumb_pid > 0 || video_pending_count() > 0);
+    if (!active) {
+        lv_obj_add_flag(g_progress_card, LV_OBJ_FLAG_HIDDEN);
+        if (g_video_rows && lv_obj_get_y(g_video_rows) != VIDEO_LIST_TOP) {
+            lv_obj_set_y(g_video_rows, VIDEO_LIST_TOP);
+            if (g_list) lv_obj_update_layout(g_list);
+        }
+        return;
+    }
     int ready = 0, failed = 0;
     for (int i = 0; i < g_count; i++) {
         if (g_items[i].thumb_ready) ready++;
         if (g_items[i].thumb_failed) failed++;
     }
-    char text[160];
-    if (g_thumb_pid > 0 || video_pending_count() > 0) {
-        snprintf(text, sizeof(text), "正在生成视频预览 %d/%d", ready, g_count);
-    } else if (failed > 0) {
-        snprintf(text, sizeof(text), "已生成 %d 个视频预览，%d 个失败", ready, failed);
-    } else if (g_message[0]) {
-        snprintf(text, sizeof(text), "%s", g_message);
-    } else if (g_count > 0) {
-        snprintf(text, sizeof(text), "%d 个视频", g_count);
-    } else {
-        text[0] = '\0';
+    int done = ready + failed;
+    if (done > g_count) done = g_count;
+    if (g_progress_label) {
+        char text[160];
+        snprintf(text, sizeof(text),
+                 "正在整理视频封面，请稍后，已完成 %d/%d", done, g_count);
+        lv_label_set_text(g_progress_label, text);
     }
-    lv_label_set_text(g_status, text);
+    lv_obj_remove_flag(g_progress_card, LV_OBJ_FLAG_HIDDEN);
+    int target_y = VIDEO_PROGRESS_Y + VIDEO_PROGRESS_H + 12;
+    if (g_video_rows && lv_obj_get_y(g_video_rows) != target_y) {
+        lv_obj_set_y(g_video_rows, target_y);
+        if (g_list) lv_obj_update_layout(g_list);
+    }
 }
 
 static void video_thumb_poll(void)
@@ -492,7 +507,6 @@ static void video_regenerate(void)
     thumb_db_free();
     video_scan();
     thumb_prepare();
-    g_message[0] = '\0';
     g_next_thumb = 0;
     video_update_status();
 }
@@ -504,14 +518,8 @@ static void video_row_clicked_cb(lv_event_t * e)
     if (idx < 0 || idx >= g_count) return;
     video_stop_worker();
     shelf_ime_hide();
-    char msg[192];
-    snprintf(msg, sizeof(msg), "正在播放：%s", g_items[idx].name);
-    snprintf(g_message, sizeof(g_message), "%s", msg);
-    video_update_status();
     lv_refr_now(NULL);
-    bool ok = shelf_video_launch(g_items[idx].path);
-    snprintf(g_message, sizeof(g_message), ok ? "播放结束" : "无法启动视频播放器");
-    video_update_status();
+    shelf_video_launch(g_items[idx].path);
 }
 
 static void video_bar_clicked_cb(lv_event_t * e)
@@ -577,24 +585,34 @@ static void video_bar_build(lv_obj_t * parent)
 
 static void build_video_view(void)
 {
-    light_title(g_content, "视频", 77);
-    g_status = lv_label_create(g_content);
-    lv_label_set_text(g_status, "");
-    set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_status, 28, 142);
-    lv_obj_set_size(g_status, 430, 18);
-
-    g_list = v_obj(g_content, 22, 170, VIDEO_CARD_W, SHELF_H - 170);
+    g_list = v_obj(g_content, 22, 0, VIDEO_CARD_W, SHELF_H);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
 
+    lv_obj_t * title = light_title(g_list, "视频", 77);
+    lv_obj_set_x(title, 6);
+
+    g_progress_card = v_obj(g_list, 0, VIDEO_PROGRESS_Y,
+                            VIDEO_CARD_W, VIDEO_PROGRESS_H);
+    light_surface(g_progress_card, 0xFAF9FC, 24);
+    lv_obj_clear_flag(g_progress_card, LV_OBJ_FLAG_CLICKABLE);
+    g_progress_label = lv_label_create(g_progress_card);
+    lv_label_set_text(g_progress_label, "");
+    set_font(g_progress_label, g_font_14);
+    lv_obj_set_style_text_color(g_progress_label, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_progress_label, 24, 23);
+    lv_obj_set_size(g_progress_label, VIDEO_CARD_W - 48, 32);
+
+    g_video_rows = v_obj(g_list, 0, VIDEO_LIST_TOP, VIDEO_CARD_W, 1);
+    lv_obj_set_style_bg_opa(g_video_rows, LV_OPA_TRANSP, 0);
+    lv_obj_clear_flag(g_video_rows, LV_OBJ_FLAG_CLICKABLE);
+
     for (int i = 0; i < g_count; i++) {
         video_item_t * it = &g_items[i];
-        lv_obj_t * card = v_obj(g_list, 0, i * (VIDEO_CARD_H + 12),
+        lv_obj_t * card = v_obj(g_video_rows, 0, i * (VIDEO_CARD_H + 12),
                                 VIDEO_CARD_W, VIDEO_CARD_H);
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -621,30 +639,27 @@ static void build_video_view(void)
         lv_obj_set_pos(sub, 4, VIDEO_PREVIEW_H + 30);
     }
     if (g_count == 0) {
-        g_empty = lv_label_create(g_content);
+        g_empty = lv_label_create(g_list);
         lv_label_set_text(g_empty,
                           "还没有视频\n把 MPEG-1 (.mpg) 文件放到\n存储卡 Videos 文件夹");
         set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(g_empty, 24, 360);
+        lv_obj_set_pos(g_empty, 2, 360);
         lv_obj_set_size(g_empty, 432, 150);
     } else {
-        lv_obj_t * spacer = v_obj(g_list, 0,
+        lv_obj_t * spacer = v_obj(g_video_rows, 0,
                                   g_count * (VIDEO_CARD_H + 12) + 4, 1, 120);
         lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_height(g_video_rows,
+                          g_count * (VIDEO_CARD_H + 12) + 128);
     }
+    video_update_status();
 }
 
 static void build_settings_view(void)
 {
     light_title(g_content, "视频设置", 77);
-    g_status = lv_label_create(g_content);
-    lv_label_set_text(g_status, "");
-    set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_status, 28, 142);
-    lv_obj_set_size(g_status, 430, 18);
 
     lv_obj_t * section = lv_label_create(g_content);
     lv_label_set_text(section, "预览");
@@ -684,7 +699,9 @@ static void video_render(void)
     video_free_thumbs();
     lv_obj_clean(g_content);
     g_list = NULL;
-    g_status = NULL;
+    g_video_rows = NULL;
+    g_progress_card = NULL;
+    g_progress_label = NULL;
     g_empty = NULL;
     g_regen_card = NULL;
     g_next_thumb = 0;
@@ -712,11 +729,12 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_view = VIDEO_VIEW_HOME;
     g_thumb_pid = 0;
     g_thumb_current = -1;
-    g_message[0] = '\0';
     g_bar = NULL;
     g_timer = NULL;
     g_list = NULL;
-    g_status = NULL;
+    g_video_rows = NULL;
+    g_progress_card = NULL;
+    g_progress_label = NULL;
     g_empty = NULL;
     g_regen_card = NULL;
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
@@ -752,7 +770,9 @@ static void app_destroy(void)
     g_parent = NULL;
     g_content = NULL;
     g_list = NULL;
-    g_status = NULL;
+    g_video_rows = NULL;
+    g_progress_card = NULL;
+    g_progress_label = NULL;
     g_empty = NULL;
     g_bar = NULL;
     g_regen_card = NULL;

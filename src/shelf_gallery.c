@@ -1,5 +1,7 @@
 #include "shelf_gallery.h"
 #include "shelf_image.h"
+#include "shelf_wallpaper.h"
+#include "shelf_lockscreen.h"
 #include "shelf.h"
 #include "shelf_icon.h"
 
@@ -19,8 +21,8 @@ static lv_obj_t * g_view_img;
 static lv_obj_t * g_view_title;
 static lv_obj_t * g_view_msg;
 static lv_obj_t * g_view_counter;
-static lv_obj_t * g_view_meta;
 static lv_obj_t * g_view_info;
+static lv_obj_t * g_view_menu;
 static uint16_t * g_view_pixels;
 static lv_image_dsc_t g_view_dsc;
 static int g_view_w;
@@ -107,7 +109,7 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     lv_obj_set_style_bg_opa(g_view_info, 170, 0);
     lv_obj_add_event_cb(g_view_info, info_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    lv_obj_t * card = v_obj(g_view_info, 30, 190, 420, 410);
+    lv_obj_t * card = v_obj(g_view_info, 30, 220, 420, 360);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
@@ -126,33 +128,20 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     char size[32] = "";
     format_size(info ? info->file_size : 0, size, sizeof(size));
     char dims[64] = "解析失败";
-    char orient[96] = "";
-    char note[160] = "";
-    if (info && info->width > 0 && info->height > 0) {
+    if (info && info->width > 0 && info->height > 0)
         snprintf(dims, sizeof(dims), "%d × %d", info->width, info->height);
-        int o = info->orientation;
-        if (o >= 5 && o <= 8)
-            snprintf(orient, sizeof(orient), "EXIF 方向 %d（已自动旋转显示）", o);
-        else if (o == 2 || o == 3 || o == 4)
-            snprintf(orient, sizeof(orient), "EXIF 方向 %d（已自动翻转显示）", o);
-        else
-            snprintf(orient, sizeof(orient), "正常");
-        if (!ok && info->note[0]) snprintf(note, sizeof(note), "说明：%s", info->note);
-    } else if (info && info->note[0]) {
-        snprintf(note, sizeof(note), "%s", info->note);
-    }
+    (void) ok;
 
-    static const char * const keys[] = { "文件名", "格式", "尺寸", "方向", "大小", "文件" };
-    char values[6][512];
+    static const char * const keys[] = { "文件名", "格式", "尺寸", "大小", "文件" };
+    char values[5][512];
     snprintf(values[0], sizeof(values[0]), "%s", base);
     snprintf(values[1], sizeof(values[1]), "%s%s",
              info ? shelf_image_format_name(info->format) : "未知",
              (info && info->progressive) ? "（渐进式）" : "");
     snprintf(values[2], sizeof(values[2]), "%s", dims);
-    snprintf(values[3], sizeof(values[3]), "%s", orient[0] ? orient : "未知");
-    snprintf(values[4], sizeof(values[4]), "%s", size);
-    snprintf(values[5], sizeof(values[5]), "%s", path ? path : "");
-    for (int i = 0; i < 6; i++) {
+    snprintf(values[3], sizeof(values[3]), "%s", size);
+    snprintf(values[4], sizeof(values[4]), "%s", path ? path : "");
+    for (int i = 0; i < 5; i++) {
         int y = 76 + i * 42;
         lv_obj_t * k = lv_label_create(card);
         lv_label_set_text(k, keys[i]);
@@ -162,21 +151,14 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
         lv_obj_set_size(k, 72, 20);
         lv_obj_t * v = lv_label_create(card);
         lv_label_set_text(v, values[i]);
-        set_font(v, i == 5 ? g_font_12 : g_font_14);
-        lv_label_set_long_mode(v, i == 5 ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_color(v, i == 5 ? lv_color_hex(0x9AA6B8) : lv_color_white(), 0);
+        set_font(v, i == 4 ? g_font_12 : g_font_14);
+        lv_label_set_long_mode(v, i == 4 ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(v, i == 4 ? lv_color_hex(0x9AA6B8) : lv_color_white(), 0);
         lv_obj_set_pos(v, 104, y);
-        lv_obj_set_size(v, 292, i == 5 ? 20 : 38);
+        lv_obj_set_size(v, 292, i == 4 ? 20 : 38);
     }
-    lv_obj_t * status = lv_label_create(card);
-    lv_label_set_text(status, note[0] ? note : (ok ? "解析完成" : "该图片无法解码显示"));
-    set_font(status, g_font_12);
-    lv_obj_set_style_text_color(status, lv_color_hex(ok ? 0x8FE3A8 : 0xFFB4B4), 0);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(status, 24, 332);
-    lv_obj_set_size(status, 372, 20);
 
-    lv_obj_t * btn = v_obj(card, 284, 356, 112, 40);
+    lv_obj_t * btn = v_obj(card, 284, 306, 112, 40);
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(btn, lv_color_white(), 0);
@@ -190,14 +172,142 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     lv_obj_center(bl);
 }
 
-static void view_info_cb(lv_event_t * e)
+static void close_view_menu(void)
 {
-    lv_event_stop_bubbling(e);
+    if (g_view_menu) {
+        lv_obj_delete(g_view_menu);
+        g_view_menu = NULL;
+    }
+}
+
+static void view_show_info(void)
+{
     if (!g_view_root || g_view_index < 0 || g_view_index >= g_view_count) return;
     shelf_image_info_t info;
     memset(&info, 0, sizeof(info));
     bool probed = shelf_image_probe(g_view_paths[g_view_index], &info);
     show_info_modal(g_view_paths[g_view_index], probed ? &info : NULL, g_view_ok);
+}
+
+static void view_menu_stop_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+}
+
+static void view_menu_close_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_menu();
+}
+
+static void view_menu_info_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_menu();
+    view_show_info();
+}
+
+static void view_set_wallpaper(int kind)
+{
+    if (g_view_index < 0 || g_view_index >= g_view_count) return;
+    const char * path = g_view_paths[g_view_index];
+    bool ok = shelf_wallpaper_set(kind, path);
+    if (kind == SHELF_WALLPAPER_HOME) {
+        if (ok) shelf_ui_refresh_wallpaper();
+        shelf_ui_toast(ok ? "已设为桌面壁纸" : "设置桌面壁纸失败", 1800);
+    } else {
+        if (ok) shelf_lockscreen_refresh_wallpaper();
+        shelf_ui_toast(ok ? "已设为锁屏壁纸" : "设置锁屏壁纸失败", 1800);
+    }
+}
+
+static void view_menu_home_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_menu();
+    view_set_wallpaper(SHELF_WALLPAPER_HOME);
+}
+
+static void view_menu_lock_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_menu();
+    view_set_wallpaper(SHELF_WALLPAPER_LOCK);
+}
+
+static lv_obj_t * view_menu_row(lv_obj_t * parent, int y, const char * text,
+                                lv_event_cb_t cb)
+{
+    lv_obj_t * row = v_obj(parent, 0, y, lv_obj_get_width(parent), 60);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(row, cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_set_style_bg_opa(row, 26, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(row, lv_color_white(), LV_STATE_PRESSED);
+    lv_obj_t * label = lv_label_create(row);
+    lv_label_set_text(label, text);
+    set_font(label, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    lv_obj_set_pos(label, 20, 18);
+    return row;
+}
+
+static void view_menu_set_cb(lv_event_t * e);
+static void view_menu_back_cb(lv_event_t * e);
+
+static void open_view_menu(bool submenu)
+{
+    close_view_menu();
+    if (!g_view_root) return;
+    g_view_menu = v_obj(g_view_root, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_add_flag(g_view_menu, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_view_menu, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_view_menu, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(g_view_menu, 130, 0);
+    lv_obj_add_event_cb(g_view_menu, view_menu_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    int x = submenu ? 210 : 250;
+    int w = submenu ? 240 : 200;
+    int h = submenu ? 252 : 144;
+    lv_obj_t * card = v_obj(g_view_menu, x, 102, w, h);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x1C2436), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 20, 0);
+    lv_obj_add_event_cb(card, view_menu_stop_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    if (!submenu) {
+        view_menu_row(card, 6, "设置", view_menu_set_cb);
+        view_menu_row(card, 70, "查看图片信息", view_menu_info_cb);
+    } else {
+        lv_obj_t * title = lv_label_create(card);
+        lv_label_set_text(title, "设置为");
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(title, lv_color_hex(0xAEB9CC), 0);
+        lv_obj_set_pos(title, 20, 14);
+        view_menu_row(card, 52, "桌面壁纸", view_menu_home_cb);
+        view_menu_row(card, 116, "锁屏壁纸", view_menu_lock_cb);
+        view_menu_row(card, 180, "返回", view_menu_back_cb);
+    }
+}
+
+static void view_menu_set_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    open_view_menu(true);
+}
+
+static void view_menu_back_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    open_view_menu(false);
+}
+
+static void view_info_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    open_view_menu(false);
 }
 
 static void view_load_index(int index)
@@ -254,20 +364,9 @@ static void view_load_index(int index)
         }
     }
 
-    char counter[32], meta[96];
+    char counter[32];
     snprintf(counter, sizeof(counter), "%d / %d", g_view_index + 1, g_view_count);
     if (g_view_counter) lv_label_set_text(g_view_counter, counter);
-    if (probed && info.width > 0) {
-        char sz[32];
-        format_size(info.file_size, sz, sizeof(sz));
-        snprintf(meta, sizeof(meta), "%s · %d×%d · %s",
-                 shelf_image_format_name(info.format), info.width, info.height, sz);
-    } else if (probed) {
-        snprintf(meta, sizeof(meta), "%s", shelf_image_format_name(info.format));
-    } else {
-        snprintf(meta, sizeof(meta), "无法解析");
-    }
-    if (g_view_meta) lv_label_set_text(g_view_meta, meta);
     shelf_log("gallery: view %s %s", path, ok ? "ok" : "failed");
 }
 
@@ -296,6 +395,7 @@ static void view_close(void)
     if (g_view_img) lv_anim_delete(g_view_img, view_return_zoom_exec);
     g_view_return_valid = false;
     g_view_closing = false;
+    close_view_menu();
     if (g_view_info) {
         lv_obj_delete(g_view_info);
         g_view_info = NULL;
@@ -306,7 +406,7 @@ static void view_close(void)
         g_view_root = NULL;
     }
     g_view_top = g_view_bottom = g_view_img = g_view_title = g_view_msg = NULL;
-    g_view_counter = g_view_meta = NULL;
+    g_view_counter = NULL;
     g_view_count = 0;
     g_view_index = 0;
     g_view_ok = false;
@@ -456,11 +556,9 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
     lv_obj_set_style_bg_opa(info, 14, 0);
     lv_obj_set_style_radius(info, 14, 0);
     lv_obj_add_event_cb(info, view_info_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * il = lv_label_create(info);
-    lv_label_set_text(il, "信息");
-    set_font(il, g_font_12);
-    lv_obj_set_style_text_color(il, lv_color_white(), 0);
-    lv_obj_center(il);
+    lv_obj_t * il = shelf_icon_create(info, "more_vert", 22, 9, 24);
+    lv_obj_set_style_image_recolor(il, lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(il, LV_OPA_COVER, 0);
 
     g_view_bottom = v_obj(g_view_root, 0, 728, SHELF_W, 72);
     lv_obj_set_style_bg_color(g_view_bottom, lv_color_hex(0x05070C), 0);
@@ -472,23 +570,6 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
     lv_obj_set_style_text_color(g_view_counter, lv_color_white(), 0);
     lv_obj_set_pos(g_view_counter, 24, 24);
     lv_obj_set_size(g_view_counter, 64, 22);
-
-    lv_obj_t * hint = lv_label_create(g_view_bottom);
-    lv_label_set_text(hint, "左右滑动切换 · 点击隐藏");
-    set_font(hint, g_font_12);
-    lv_obj_set_style_text_color(hint, lv_color_hex(0x7F8A9D), 0);
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(hint, 94, 26);
-    lv_obj_set_size(hint, 190, 18);
-
-    g_view_meta = lv_label_create(g_view_bottom);
-    lv_label_set_text(g_view_meta, "");
-    set_font(g_view_meta, g_font_12);
-    lv_label_set_long_mode(g_view_meta, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(g_view_meta, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(g_view_meta, lv_color_hex(0x9AA6B8), 0);
-    lv_obj_set_pos(g_view_meta, 290, 26);
-    lv_obj_set_size(g_view_meta, 170, 18);
 
     g_view_chrome = true;
     lv_obj_move_foreground(g_view_root);

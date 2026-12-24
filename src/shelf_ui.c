@@ -13,6 +13,7 @@
 #include "shelf_bt.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
+#include "shelf_wallpaper.h"
 #include "shelf_icon.h"
 
 #include <errno.h>
@@ -70,6 +71,7 @@ typedef struct {
 } transition_t;
 
 static lv_obj_t * g_scr;
+static lv_obj_t * g_home_wallpaper;
 static lv_obj_t * g_tileview;
 static lv_obj_t * g_tiles[SHELF_MAX_PAGES];
 static int g_page_count;
@@ -1281,6 +1283,28 @@ static void build_home(void)
     shelf_log("home built: %d apps, %d pages, dock=%d", g_app_count, g_page_count, g_dock_count);
 }
 
+void shelf_ui_refresh_wallpaper(void)
+{
+    if (!g_scr) return;
+    if (g_home_wallpaper) {
+        lv_obj_delete(g_home_wallpaper);
+        g_home_wallpaper = NULL;
+    }
+    const lv_image_dsc_t * dsc = shelf_wallpaper_get(SHELF_WALLPAPER_HOME);
+    if (!dsc) return;
+    g_home_wallpaper = lv_image_create(g_scr);
+    lv_obj_clear_flag(g_home_wallpaper, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(g_home_wallpaper, 0, 0);
+    lv_obj_set_size(g_home_wallpaper, SHELF_W, SHELF_H);
+    lv_image_set_src(g_home_wallpaper, dsc);
+    lv_obj_move_to_index(g_home_wallpaper, 0);
+}
+
+void shelf_ui_toast(const char * text, uint32_t ms)
+{
+    show_toast(text, ms);
+}
+
 void shelf_ui_open_app_index(int index)
 {
     if (index < 0 || index >= g_app_count || g_busy) return;
@@ -1326,6 +1350,7 @@ void shelf_ui_init(lv_display_t * disp)
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);
     build_home();
+    shelf_ui_refresh_wallpaper();
     build_global_status();
     shelf_ime_init();
     shelf_battery_state_t bst;

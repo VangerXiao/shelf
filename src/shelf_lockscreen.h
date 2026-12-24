@@ -12,5 +12,6 @@ void shelf_lockscreen_show(bool show);
 void shelf_lockscreen_lock_now(void);
 bool shelf_lockscreen_enabled_get(void);
 void shelf_lockscreen_set_enabled(bool enabled);
+void shelf_lockscreen_refresh_wallpaper(void);
 
 #endif

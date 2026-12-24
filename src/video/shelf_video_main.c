@@ -26,17 +26,44 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../../third_party/cpymo/stb/stb_truetype.h"
 
 #define SCREEN_W 480
 #define SCREEN_H 800
 
 void shelf_log(const char * fmt, ...);
+const char * shelf_root(void);
 
 static volatile int g_stop;
 static volatile int g_paused;
 static volatile int g_audio_done;
+
+static char g_video_path[768];
+static bool g_loop;
+static double g_start_fraction;
+static double g_play_progress;
+static double g_drag_fraction;
+static bool g_dragging;
+static bool g_nav_target = true;
+static int g_nav_alpha = 255;
+static bool g_menu_open;
+static bool g_info_open;
+static bool g_osd_ready;
+static int g_video_width;
+static int g_video_height;
+static int64_t g_osd_tick;
+static int64_t g_tap_time;
+static int64_t g_pending_tap_time;
+static int g_tap_x;
+static int g_tap_y;
+static bool g_tap_pending;
+static bool g_osd_was_active;
+static uint16_t * g_clean_frame;
 
 static int64_t now_us(void)
 {
@@ -101,6 +128,8 @@ static void * audio_thread(void * arg)
     memset(&src, 0, sizeof(src));
     src.ps = shelf_mpegps_open(path);
     if (!src.ps) return NULL;
+    if (g_start_fraction > 0.0)
+        shelf_mpegps_seek_fraction(src.ps, g_start_fraction);
 
     drmp3 mp3;
     if (!drmp3_init(&mp3, mp3_read_cb, NULL, NULL, NULL, &src, NULL)) {
@@ -266,6 +295,405 @@ static void screen_close(screen_t * s)
     free(s->pixels);
 }
 
+/* ---------------- on-screen navigation / menus ---------------- */
+
+typedef struct {
+    int x, y, w, h;
+    uint16_t * rgb;
+    uint8_t * alpha;
+} osd_panel_t;
+
+static osd_panel_t g_osd_top;
+static osd_panel_t g_osd_bottom;
+static osd_panel_t g_osd_menu;
+static osd_panel_t g_osd_info;
+static bool g_osd_bottom_paused;
+static bool g_osd_menu_loop;
+static bool g_osd_info_loop;
+static stbtt_fontinfo g_osd_font;
+static unsigned char * g_osd_font_data;
+static bool g_osd_font_ok;
+
+static uint16_t osd_blend(uint16_t dst, uint16_t src, unsigned alpha)
+{
+    if (alpha == 0) return dst;
+    if (alpha >= 255) return src;
+    unsigned dr = (dst >> 11) & 31u;
+    unsigned dg = (dst >> 5) & 63u;
+    unsigned db = dst & 31u;
+    unsigned sr = (src >> 11) & 31u;
+    unsigned sg = (src >> 5) & 63u;
+    unsigned sb = src & 31u;
+    unsigned r = (sr * alpha + dr * (255u - alpha) + 127u) / 255u;
+    unsigned g = (sg * alpha + dg * (255u - alpha) + 127u) / 255u;
+    unsigned b = (sb * alpha + db * (255u - alpha) + 127u) / 255u;
+    return (uint16_t) ((r << 11) | (g << 5) | b);
+}
+
+static void osd_panel_free(osd_panel_t * p)
+{
+    free(p->rgb);
+    free(p->alpha);
+    memset(p, 0, sizeof(*p));
+}
+
+static bool osd_panel_begin(osd_panel_t * p, int x, int y, int w, int h)
+{
+    osd_panel_free(p);
+    p->x = x;
+    p->y = y;
+    p->w = w;
+    p->h = h;
+    p->rgb = (uint16_t *) calloc((size_t) w * h, sizeof(*p->rgb));
+    p->alpha = (uint8_t *) calloc((size_t) w * h, sizeof(*p->alpha));
+    if (!p->rgb || !p->alpha) {
+        osd_panel_free(p);
+        return false;
+    }
+    return true;
+}
+
+static void osd_panel_put(osd_panel_t * p, int x, int y, uint16_t color,
+                          unsigned alpha)
+{
+    if (!p || !p->rgb || !p->alpha || x < 0 || y < 0 ||
+        x >= p->w || y >= p->h || alpha == 0)
+        return;
+    size_t i = (size_t) y * p->w + x;
+    if (p->alpha[i] == 0) {
+        p->rgb[i] = color;
+        p->alpha[i] = (uint8_t) alpha;
+    } else {
+        p->rgb[i] = osd_blend(p->rgb[i], color, alpha);
+        p->alpha[i] = (uint8_t) (alpha + p->alpha[i] * (255u - alpha) / 255u);
+    }
+}
+
+static void osd_panel_rect(osd_panel_t * p, int x, int y, int w, int h,
+                           uint16_t color, unsigned alpha)
+{
+    if (!p || w <= 0 || h <= 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = x + w > p->w ? p->w : x + w;
+    int y1 = y + h > p->h ? p->h : y + h;
+    for (int yy = y0; yy < y1; yy++)
+        for (int xx = x0; xx < x1; xx++)
+            osd_panel_put(p, xx, yy, color, alpha);
+}
+
+static void osd_panel_line(osd_panel_t * p, int x0, int y0, int x1, int y1,
+                           int thickness, uint16_t color, unsigned alpha)
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1;
+    int dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    int sx = x0 < x1 ? 1 : -1;
+    int sy = y0 < y1 ? 1 : -1;
+    int err = dx - dy;
+    int half = thickness / 2;
+    for (;;) {
+        osd_panel_rect(p, x0 - half, y0 - half, thickness, thickness, color, alpha);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = err * 2;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx) { err += dx; y0 += sy; }
+    }
+}
+
+static void osd_panel_circle(osd_panel_t * p, int cx, int cy, int r,
+                             uint16_t color, unsigned alpha)
+{
+    for (int y = -r; y <= r; y++)
+        for (int x = -r; x <= r; x++)
+            if (x * x + y * y <= r * r)
+                osd_panel_put(p, cx + x, cy + y, color, alpha);
+}
+
+static int osd_utf8_next(const unsigned char * s, int * pos)
+{
+    unsigned char c = s[*pos];
+    if (!c) return 0;
+    int cp = c;
+    int n = 1;
+    if ((c & 0xe0) == 0xc0) {
+        cp = c & 0x1f;
+        n = 2;
+    } else if ((c & 0xf0) == 0xe0) {
+        cp = c & 0x0f;
+        n = 3;
+    } else if ((c & 0xf8) == 0xf0) {
+        cp = c & 0x07;
+        n = 4;
+    }
+    for (int i = 1; i < n; i++) {
+        unsigned char cc = s[*pos + i];
+        if ((cc & 0xc0) != 0x80) { n = 1; cp = '?'; break; }
+        cp = (cp << 6) | (cc & 0x3f);
+    }
+    *pos += n;
+    return cp;
+}
+
+static void osd_panel_text(osd_panel_t * p, int x, int top, const char * text,
+                           int max_w, float px, uint16_t color, unsigned alpha)
+{
+    if (!p || !text || !g_osd_font_ok) return;
+    float scale = stbtt_ScaleForPixelHeight(&g_osd_font, px);
+    int ascent = 0, descent = 0, line_gap = 0;
+    stbtt_GetFontVMetrics(&g_osd_font, &ascent, &descent, &line_gap);
+    int baseline = top + (int) (ascent * scale + 0.5f);
+    int pos = 0;
+    int cursor = x;
+    while (text[pos]) {
+        int cp = osd_utf8_next((const unsigned char *) text, &pos);
+        if (!cp) break;
+        int adv = 0, lsb = 0;
+        stbtt_GetCodepointHMetrics(&g_osd_font, cp, &adv, &lsb);
+        int adv_px = (int) (adv * scale + 0.5f);
+        if (cursor + adv_px > x + max_w) break;
+        int gw = 0, gh = 0, xoff = 0, yoff = 0;
+        unsigned char * bmp = stbtt_GetCodepointBitmap(
+            &g_osd_font, scale, scale, cp, &gw, &gh, &xoff, &yoff);
+        if (bmp) {
+            for (int yy = 0; yy < gh; yy++) {
+                for (int xx = 0; xx < gw; xx++) {
+                    unsigned g = bmp[(size_t) yy * gw + xx];
+                    if (g) {
+                        unsigned a = (g * alpha + 127u) / 255u;
+                        osd_panel_put(p, cursor + xoff + xx,
+                                      baseline + yoff + yy, color, a);
+                    }
+                }
+            }
+            stbtt_FreeBitmap(bmp, NULL);
+        }
+        cursor += adv_px;
+    }
+}
+
+static void osd_load_font(void)
+{
+    if (g_osd_font_ok) return;
+    char path[640];
+    snprintf(path, sizeof(path), "%s/assets/fonts/ui.ttf", shelf_root());
+    FILE * f = fopen(path, "rb");
+    if (!f) {
+        snprintf(path, sizeof(path), "/card/.Firmware/shelf/assets/fonts/ui.ttf");
+        f = fopen(path, "rb");
+    }
+    if (!f) {
+        shelf_log("video: osd font missing");
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size <= 0) {
+        fclose(f);
+        return;
+    }
+    g_osd_font_data = (unsigned char *) malloc((size_t) size);
+    if (!g_osd_font_data) {
+        fclose(f);
+        return;
+    }
+    bool ok = fread(g_osd_font_data, 1, (size_t) size, f) == (size_t) size;
+    fclose(f);
+    if (ok) {
+        int offset = stbtt_GetFontOffsetForIndex(g_osd_font_data, 0);
+        if (offset >= 0 &&
+            stbtt_InitFont(&g_osd_font, g_osd_font_data, offset))
+            g_osd_font_ok = true;
+    }
+}
+
+static void osd_build_top(void)
+{
+    if (!osd_panel_begin(&g_osd_top, 0, 0, SCREEN_W, 108)) return;
+    osd_panel_rect(&g_osd_top, 0, 0, SCREEN_W, 108, 0x0000, 155);
+    const char * base = strrchr(g_video_path, '/');
+    base = base ? base + 1 : g_video_path;
+    osd_panel_text(&g_osd_top, 72, 38, base, 330, 18.0f, 0xFFFF, 255);
+    /* back chevron */
+    osd_panel_line(&g_osd_top, 36, 54, 20, 54, 4, 0xFFFF, 255);
+    osd_panel_line(&g_osd_top, 20, 54, 31, 43, 4, 0xFFFF, 255);
+    osd_panel_line(&g_osd_top, 20, 54, 31, 65, 4, 0xFFFF, 255);
+    /* more */
+    osd_panel_circle(&g_osd_top, 426, 54, 3, 0xFFFF, 255);
+    osd_panel_circle(&g_osd_top, 439, 54, 3, 0xFFFF, 255);
+    osd_panel_circle(&g_osd_top, 452, 54, 3, 0xFFFF, 255);
+}
+
+static void osd_build_bottom(bool paused)
+{
+    g_osd_bottom_paused = paused;
+    if (!osd_panel_begin(&g_osd_bottom, 0, 680, SCREEN_W, 120)) return;
+    osd_panel_rect(&g_osd_bottom, 0, 0, SCREEN_W, 120, 0x0000, 155);
+    osd_panel_circle(&g_osd_bottom, 56, 52, 32, 0xFFFF, 34);
+    if (paused) {
+        osd_panel_rect(&g_osd_bottom, 46, 34, 8, 36, 0xFFFF, 255);
+        osd_panel_rect(&g_osd_bottom, 60, 34, 8, 36, 0xFFFF, 255);
+    } else {
+        osd_panel_line(&g_osd_bottom, 48, 34, 48, 70, 5, 0xFFFF, 255);
+        osd_panel_line(&g_osd_bottom, 48, 70, 74, 52, 5, 0xFFFF, 255);
+        osd_panel_line(&g_osd_bottom, 74, 52, 48, 34, 5, 0xFFFF, 255);
+    }
+    osd_panel_rect(&g_osd_bottom, 110, 84, 320, 10, 0xFFFF, 70);
+}
+
+static void osd_build_menu(void)
+{
+    g_osd_menu_loop = g_loop;
+    if (!osd_panel_begin(&g_osd_menu, 170, 70, 300, 186)) return;
+    osd_panel_rect(&g_osd_menu, 0, 0, 300, 186, 0x0862, 238);
+    osd_panel_text(&g_osd_menu, 24, 16, "查看视频信息", 252, 18.0f, 0xFFFF, 255);
+    char loop_text[64];
+    snprintf(loop_text, sizeof(loop_text), "循环播放：%s", g_loop ? "开" : "关");
+    osd_panel_text(&g_osd_menu, 24, 78, loop_text, 252, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_menu, 24, 140, "从头播放", 252, 18.0f, 0xFFFF, 255);
+    osd_panel_line(&g_osd_menu, 18, 62, 282, 62, 1, 0xFFFF, 40);
+    osd_panel_line(&g_osd_menu, 18, 124, 282, 124, 1, 0xFFFF, 40);
+}
+
+static void osd_format_size(uint64_t bytes, char * out, size_t size)
+{
+    if (bytes >= 1024ull * 1024ull)
+        snprintf(out, size, "%.1f MB", (double) bytes / (1024.0 * 1024.0));
+    else if (bytes >= 1024ull)
+        snprintf(out, size, "%.1f KB", (double) bytes / 1024.0);
+    else
+        snprintf(out, size, "%llu B", (unsigned long long) bytes);
+}
+
+static void osd_build_info(void)
+{
+    g_osd_info_loop = g_loop;
+    if (!osd_panel_begin(&g_osd_info, 40, 230, 400, 300)) return;
+    osd_panel_rect(&g_osd_info, 0, 0, 400, 300, 0x10C4, 242);
+    osd_panel_text(&g_osd_info, 24, 18, "视频信息", 352, 24.0f, 0xFFFF, 255);
+    const char * base = strrchr(g_video_path, '/');
+    base = base ? base + 1 : g_video_path;
+    char size[64] = "";
+    struct stat st;
+    if (stat(g_video_path, &st) == 0) osd_format_size((uint64_t) st.st_size, size, sizeof(size));
+    char dims[64];
+    if (g_video_width > 0 && g_video_height > 0)
+        snprintf(dims, sizeof(dims), "%d × %d", g_video_width, g_video_height);
+    else
+        snprintf(dims, sizeof(dims), "未知");
+    osd_panel_text(&g_osd_info, 24, 70, "文件名", 80, 14.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 110, 70, base, 266, 14.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 112, "大小", 80, 14.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 110, 112, size, 266, 14.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 154, "分辨率", 80, 14.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 110, 154, dims, 266, 14.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 196, "循环播放", 80, 14.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 110, 196, g_loop ? "开" : "关", 266, 14.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 254, "点击任意处关闭", 352, 12.0f, 0x8D17, 255);
+}
+
+static void osd_composite_panel(screen_t * s, osd_panel_t * p, int y,
+                                unsigned alpha_mul)
+{
+    if (!p || !p->rgb || !p->alpha || alpha_mul == 0) return;
+    for (int yy = 0; yy < p->h; yy++) {
+        int sy = y + yy;
+        if (sy < 0 || sy >= s->h) continue;
+        for (int xx = 0; xx < p->w; xx++) {
+            int sx = p->x + xx;
+            if (sx < 0 || sx >= s->w) continue;
+            unsigned a = (unsigned) p->alpha[(size_t) yy * p->w + xx] * alpha_mul / 255u;
+            if (!a) continue;
+            size_t di = (size_t) sy * s->stride + sx;
+            s->pixels[di] = osd_blend(s->pixels[di],
+                                      p->rgb[(size_t) yy * p->w + xx], a);
+        }
+    }
+}
+
+static void osd_screen_rect(screen_t * s, int x, int y, int w, int h,
+                            uint16_t color, unsigned alpha)
+{
+    if (w <= 0 || h <= 0 || alpha == 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = x + w > s->w ? s->w : x + w;
+    int y1 = y + h > s->h ? s->h : y + h;
+    for (int yy = y0; yy < y1; yy++) {
+        for (int xx = x0; xx < x1; xx++) {
+            size_t i = (size_t) yy * s->stride + xx;
+            s->pixels[i] = osd_blend(s->pixels[i], color, alpha);
+        }
+    }
+}
+
+static void osd_render(screen_t * s)
+{
+    if (!g_osd_ready || !g_clean_frame) {
+        screen_present(s);
+        return;
+    }
+    memcpy(s->pixels, g_clean_frame,
+           (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
+    if (g_nav_alpha > 0) {
+        int top_y = -((255 - g_nav_alpha) * 108 / 255);
+        int bottom_y = 680 + (255 - g_nav_alpha) * 120 / 255;
+        osd_composite_panel(s, &g_osd_top, top_y, (unsigned) g_nav_alpha);
+        osd_composite_panel(s, &g_osd_bottom, bottom_y, (unsigned) g_nav_alpha);
+        double frac = g_dragging ? g_drag_fraction : g_play_progress;
+        if (frac < 0.0) frac = 0.0;
+        if (frac > 1.0) frac = 1.0;
+        int fw = (int) (320.0 * frac);
+        if (fw > 0)
+            osd_screen_rect(s, 110, bottom_y + 84, fw, 10, 0xFFFF,
+                            (unsigned) g_nav_alpha);
+    }
+    if (g_menu_open) osd_composite_panel(s, &g_osd_menu, g_osd_menu.y, 255);
+    if (g_info_open) osd_composite_panel(s, &g_osd_info, g_osd_info.y, 255);
+    screen_present(s);
+}
+
+static bool osd_init(void)
+{
+    g_clean_frame = (uint16_t *) calloc(
+        (size_t) SCREEN_W * SCREEN_H, sizeof(uint16_t));
+    if (!g_clean_frame) return false;
+    osd_load_font();
+    osd_build_top();
+    osd_build_bottom(false);
+    osd_build_menu();
+    osd_build_info();
+    g_osd_ready = true;
+    return true;
+}
+
+static void osd_update_clock(int64_t now)
+{
+    if (!g_osd_ready) return;
+    if (g_osd_tick == 0) g_osd_tick = now;
+    int64_t dt = now - g_osd_tick;
+    if (dt < 0) dt = 0;
+    if (dt > 100000) dt = 100000;
+    g_osd_tick = now;
+    int target = g_nav_target ? 255 : 0;
+    if (g_nav_alpha < target) {
+        g_nav_alpha += (int) (dt * 255 / 180000);
+        if (g_nav_alpha > target) g_nav_alpha = target;
+    } else if (g_nav_alpha > target) {
+        g_nav_alpha -= (int) (dt * 255 / 180000);
+        if (g_nav_alpha < target) g_nav_alpha = target;
+    }
+    if (g_tap_pending && now - g_pending_tap_time > 320000) {
+        g_tap_pending = false;
+        g_tap_time = 0;
+        g_nav_target = !g_nav_target;
+        if (!g_nav_target) {
+            g_menu_open = false;
+            g_info_open = false;
+        }
+    }
+}
+
 static inline uint16_t yuv_to_rgb565(int y, int u, int v)
 {
     int c = y - 16;
@@ -335,28 +763,10 @@ static void render_frame(screen_t * s, const mpeg2_sequence_t * seq,
             row[sx] = yuv_to_rgb565(yv, cu, cv);
         }
     }
-    screen_present(s);
-}
-
-static void draw_pause_overlay(screen_t * s)
-{
-    int bw = 14;
-    int bh = 70;
-    int gap = 22;
-    int cx = s->w / 2;
-    int cy = s->h / 2;
-    int x1 = cx - gap / 2 - bw;
-    int x2 = cx + gap / 2;
-    int y0 = cy - bh / 2;
-    for (int y = y0; y < y0 + bh; y++) {
-        if (y < 0 || y >= s->h) continue;
-        uint16_t * row = s->pixels + (size_t) y * s->stride;
-        for (int x = x1; x < x1 + bw; x++)
-            if (x >= 0 && x < s->w) row[x] = 0xFFFF;
-        for (int x = x2; x < x2 + bw; x++)
-            if (x >= 0 && x < s->w) row[x] = 0xFFFF;
-    }
-    screen_present(s);
+    if (g_clean_frame)
+        memcpy(g_clean_frame, s->pixels,
+               (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
+    osd_render(s);
 }
 
 /* ---------------- input ---------------- */
@@ -414,26 +824,11 @@ static void input_close(input_t * in)
     in->count = 0;
 }
 
-static bool g_pause_has_clean;
-static uint16_t * g_pause_clean;
-
 static void toggle_pause(screen_t * scr)
 {
+    (void) scr;
     g_paused = !g_paused;
-    if (g_paused) {
-        size_t bytes = (size_t) scr->w * scr->h * sizeof(uint16_t);
-        if (!g_pause_clean) g_pause_clean = (uint16_t *) malloc(bytes);
-        if (g_pause_clean) {
-            memcpy(g_pause_clean, scr->pixels, bytes);
-            draw_pause_overlay(scr);
-            memcpy(scr->pixels, g_pause_clean, bytes);
-        }
-        g_pause_has_clean = true;
-    } else if (g_pause_has_clean && g_pause_clean) {
-        memcpy(scr->pixels, g_pause_clean, (size_t) scr->w * scr->h * sizeof(uint16_t));
-        screen_present(scr);
-    }
-    g_pause_has_clean = false;
+    osd_build_bottom(g_paused);
 }
 
 static void volume_step(int delta)
@@ -446,6 +841,109 @@ static void volume_step(int delta)
     shelf_audioc_command("set_volume %d", v);
 }
 
+static bool video_restart(double fraction)
+{
+    if (!g_video_path[0]) return false;
+    if (fraction < 0.0) fraction = 0.0;
+    if (fraction > 1.0) fraction = 1.0;
+    char exe[512];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0) return false;
+    exe[n] = '\0';
+    char frac[32];
+    snprintf(frac, sizeof(frac), "%.6f", fraction);
+    const char * args[7];
+    int ac = 0;
+    args[ac++] = "shelf-video";
+    args[ac++] = g_video_path;
+    args[ac++] = "--start";
+    args[ac++] = frac;
+    if (g_loop) args[ac++] = "--loop";
+    args[ac] = NULL;
+    execv(exe, (char * const *) args);
+    shelf_log("video: restart failed: %s", strerror(errno));
+    return false;
+}
+
+static void input_handle_tap(int x, int y)
+{
+    int64_t now = now_us();
+    int64_t dt = now - g_tap_time;
+    bool is_double = g_tap_time > 0 && dt >= 0 && dt <= 300000 &&
+                     abs(x - g_tap_x) < 90 && abs(y - g_tap_y) < 90;
+    g_tap_pending = false;
+    if (is_double) {
+        g_tap_time = 0;
+        toggle_pause(NULL);
+        g_nav_target = true;
+        return;
+    }
+    g_tap_time = now;
+    g_tap_x = x;
+    g_tap_y = y;
+    g_tap_pending = true;
+    g_pending_tap_time = now;
+}
+
+static void input_release(int x, int y)
+{
+    if (g_dragging) {
+        g_dragging = false;
+        g_tap_pending = false;
+        g_tap_time = 0;
+        video_restart(g_drag_fraction);
+        return;
+    }
+    if (g_info_open) {
+        g_info_open = false;
+        g_tap_pending = false;
+        g_tap_time = 0;
+        return;
+    }
+    if (g_menu_open) {
+        if (x >= 170 && x <= 470 && y >= 70 && y <= 256) {
+            if (y < 132) {
+                g_menu_open = false;
+                osd_build_info();
+                g_info_open = true;
+            } else if (y < 194) {
+                g_loop = !g_loop;
+                osd_build_menu();
+            } else {
+                g_menu_open = false;
+                video_restart(0.0);
+            }
+        } else {
+            g_menu_open = false;
+        }
+        g_tap_pending = false;
+        g_tap_time = 0;
+        return;
+    }
+    if (g_nav_alpha > 128) {
+        if (y < 108) {
+            if (x < 80) {
+                g_stop = 1;
+                return;
+            }
+            if (x > 400) {
+                g_menu_open = true;
+                g_info_open = false;
+                osd_build_menu();
+                g_tap_pending = false;
+                g_tap_time = 0;
+                return;
+            }
+        } else if (y >= 680 && x < 100) {
+            toggle_pause(NULL);
+            g_tap_pending = false;
+            g_tap_time = 0;
+            return;
+        }
+    }
+    input_handle_tap(x, y);
+}
+
 static void input_poll(input_t * in, screen_t * scr)
 {
     for (int i = 0; i < in->count; i++) {
@@ -454,27 +952,38 @@ static void input_poll(input_t * in, screen_t * scr)
             ssize_t n = read(in->fds[i], &ev, sizeof(ev));
             if (n != (ssize_t) sizeof(ev)) break;
             if (ev.type == EV_ABS) {
-                if (ev.code == ABS_X || ev.code == ABS_MT_POSITION_X)
+                if (ev.code == ABS_X || ev.code == ABS_MT_POSITION_X) {
                     in->touch_x = ev.value;
-                else if (ev.code == ABS_Y || ev.code == ABS_MT_POSITION_Y)
+                    if (in->touching && g_dragging) {
+                        int x = in->touch_x;
+                        if (x < 110) x = 110;
+                        if (x > 430) x = 430;
+                        g_drag_fraction = (double) (x - 110) / 320.0;
+                    }
+                } else if (ev.code == ABS_Y || ev.code == ABS_MT_POSITION_Y) {
                     in->touch_y = ev.value;
+                }
             } else if (ev.type == EV_KEY) {
                 if (ev.code == BTN_TOUCH) {
                     if (ev.value) {
                         in->touching = true;
+                        if (g_nav_alpha > 128 && g_osd_ready &&
+                            in->touch_x >= 100 && in->touch_x <= 460 &&
+                            in->touch_y >= 720 && in->touch_y <= 792) {
+                            g_dragging = true;
+                            int x = in->touch_x;
+                            if (x < 110) x = 110;
+                            if (x > 430) x = 430;
+                            g_drag_fraction = (double) (x - 110) / 320.0;
+                            g_tap_pending = false;
+                        }
                     } else if (in->touching) {
                         in->touching = false;
                         int x = in->touch_x;
                         int y = in->touch_y;
-                        /* Some touch panels report coordinates in display pixels
-                         * while others use a smaller grid; handle both. */
                         if (x < 0) x = 0;
                         if (y < 0) y = 0;
-                        if (x < 170 && y < 140) {
-                            g_stop = 1;
-                        } else {
-                            toggle_pause(scr);
-                        }
+                        input_release(x, y);
                     }
                 } else if (ev.value == 1) {
                     if (ev.code == KEY_PLAYPAUSE || ev.code == KEY_PLAY ||
@@ -678,11 +1187,25 @@ int main(int argc, char ** argv)
         }
         return thumbnail_main(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]));
     }
-    if (argc < 2 || !argv[1][0]) {
-        fprintf(stderr, "usage: %s <file.mpg>\n", argv[0]);
+    const char * path = NULL;
+    double start_fraction = 0.0;
+    bool loop = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--start") == 0 && i + 1 < argc) {
+            start_fraction = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--loop") == 0) {
+            loop = true;
+        } else if (!path && argv[i][0]) {
+            path = argv[i];
+        }
+    }
+    if (!path || !path[0]) {
+        fprintf(stderr, "usage: %s <file.mpg> [--start <fraction>] [--loop]\n", argv[0]);
         return 2;
     }
-    const char * path = argv[1];
+    snprintf(g_video_path, sizeof(g_video_path), "%s", path);
+    g_start_fraction = start_fraction;
+    g_loop = loop;
     const char * max_env = getenv("SHELF_VIDEO_MAX_FRAMES");
     unsigned max_frames = max_env ? (unsigned) strtoul(max_env, NULL, 10) : 0;
     bool fast = getenv("SHELF_VIDEO_NOW") != NULL;
@@ -692,6 +1215,7 @@ int main(int argc, char ** argv)
         shelf_log("video: cannot allocate screen buffer");
         return 1;
     }
+    osd_init();
 
     pthread_t audio;
     if (pthread_create(&audio, NULL, audio_thread, (void *) path) == 0)
@@ -711,6 +1235,10 @@ int main(int argc, char ** argv)
         return 1;
     }
 
+    if (g_start_fraction > 0.0)
+        shelf_mpegps_seek_fraction(ps, g_start_fraction);
+    g_play_progress = g_start_fraction;
+
     const mpeg2_info_t * info = mpeg2_info(dec);
     const mpeg2_sequence_t * seq = NULL;
     const mpeg2_fbuf_t * last_fbuf = NULL;
@@ -722,9 +1250,16 @@ int main(int argc, char ** argv)
     bool reached_eof = false;
 
     while (!g_stop) {
+        osd_update_clock(now_us());
         input_poll(&in, &scr);
         if (g_stop) break;
         if (g_paused) {
+            osd_update_clock(now_us());
+            bool active = g_nav_alpha > 0 || g_nav_target ||
+                          g_menu_open || g_info_open;
+            if (g_osd_ready && (active || g_osd_was_active))
+                osd_render(&scr);
+            g_osd_was_active = active;
             usleep(20000);
             next_frame = now_us();
             continue;
@@ -746,6 +1281,8 @@ int main(int argc, char ** argv)
                         state == STATE_SEQUENCE_MODIFIED) {
                         if (info->sequence) {
                             seq = info->sequence;
+                            g_video_width = seq->width;
+                            g_video_height = seq->height;
                             if (seq->frame_period) {
                                 uint32_t p = seq->frame_period / 27;
                                 if (p >= 8000 && p <= 200000) period_us = p;
@@ -759,6 +1296,7 @@ int main(int argc, char ** argv)
                             int64_t t = now_us();
                             bool behind = (t - next_frame) > (int64_t) period_us * 2;
                             if (!behind || fast) {
+                                g_play_progress = shelf_mpegps_progress(ps);
                                 render_frame(&scr, seq, last_fbuf);
                                 displayed++;
                             }
@@ -807,6 +1345,7 @@ int main(int argc, char ** argv)
                      state == STATE_INVALID_END) && info->display_fbuf &&
                     info->display_fbuf != last_fbuf) {
                     last_fbuf = info->display_fbuf;
+                    g_play_progress = shelf_mpegps_progress(ps);
                     render_frame(&scr, seq, last_fbuf);
                     displayed++;
                     if (max_frames && displayed >= max_frames) {
@@ -833,6 +1372,10 @@ int main(int argc, char ** argv)
             if (g_stop) break;
             usleep(20000);
         }
+    }
+    if (!g_stop && g_loop) {
+        shelf_log("video: loop restart");
+        video_restart(0.0);
     }
     shelf_log("video: played %u frames", displayed);
     g_stop = 1;
