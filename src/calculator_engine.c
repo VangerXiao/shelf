@@ -128,14 +128,17 @@ void calculator_operator(calculator_t * c, char op)
         return;
     }
     if (is_op(last)) {
-        if (op == '-' && n >= 2 && is_op(c->expr[n - 2])) {
-            /* keep a unary minus after a binary operator: 5*-2 */
+        if (op == '-' && (last == '*' || last == '/')) {
+            /* keep a unary minus after a multiplicative operator: 5*-2 */
             if (n + 1 < sizeof(c->expr)) {
                 c->expr[n] = op;
                 c->expr[n + 1] = '\0';
             }
             return;
         }
+        if (last == '-' && (n == 1 || c->expr[n - 2] == '(' ||
+                            c->expr[n - 2] == '*' || c->expr[n - 2] == '/'))
+            return;
         c->expr[n - 1] = op;
         return;
     }

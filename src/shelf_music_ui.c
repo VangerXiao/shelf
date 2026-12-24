@@ -5159,6 +5159,9 @@ static void browse_select(int tab)
         lv_obj_add_flag(browse.page, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(g_home_scroll, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(g_home_appbar, LV_OBJ_FLAG_HIDDEN);
+        free(browse.matches);
+        browse.matches = NULL;
+        browse.count = 0;
         if (tab == NAV_ARTISTS) col_open_artists();
         else col_open_library();
         if (g_home_nav_bar) lv_obj_set_y(g_home_nav_bar, HOME_NAV_Y);
@@ -6932,11 +6935,6 @@ static void queue_clear_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     if (!g_queue_confirm) return;
     lv_obj_clean(g_queue_confirm);
-    lv_obj_add_flag(g_queue_confirm, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(g_queue_confirm, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(g_queue_confirm, 150, 0);
-    lv_obj_add_event_cb(g_queue_confirm, queue_confirm_cancel_cb,
-                        LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * card = ui_obj(g_queue_confirm, 50, 270, 380, 190);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -7052,6 +7050,11 @@ static void queue_build(void)
     lv_obj_set_scrollbar_mode(g_queue_list, LV_SCROLLBAR_MODE_OFF);
 
     g_queue_confirm = ui_obj(g_queue_sheet, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_add_flag(g_queue_confirm, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_queue_confirm, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(g_queue_confirm, 150, 0);
+    lv_obj_add_event_cb(g_queue_confirm, queue_confirm_cancel_cb,
+                        LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_flag(g_queue_confirm, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(g_queue_sheet, LV_OBJ_FLAG_HIDDEN);
 }
@@ -7846,7 +7849,9 @@ void shelf_music_ui_update(void)
     if (want_highlight != g_highlight) {
         g_highlight = want_highlight;
         update_visible_rows(true);
-        if (browse.tab != NAV_MUSIC && !lv_obj_has_flag(g_home_page, LV_OBJ_FLAG_HIDDEN)) {
+        if (browse.tab == NAV_FOLDERS && browse.page &&
+            !lv_obj_has_flag(g_home_page, LV_OBJ_FLAG_HIDDEN) &&
+            !lv_obj_has_flag(browse.page, LV_OBJ_FLAG_HIDDEN)) {
             browse.first = -1;
             browse_render();
         }

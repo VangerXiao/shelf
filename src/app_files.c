@@ -211,6 +211,11 @@ static void row_clicked_cb(lv_event_t * e)
 
 static void back_clicked_cb(lv_event_t * e);
 
+static void modal_card_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+}
+
 static void modal_cancel_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
@@ -225,7 +230,7 @@ static void modal_backdrop_cb(lv_event_t * e)
 
 static void modal_confirm_cb(lv_event_t * e)
 {
-    (void) e;
+    lv_event_stop_bubbling(e);
     if (g_modal_mode == 'd') {
         if (unlink(g_modal_path) == 0) {
             set_status("已删除");
@@ -281,7 +286,7 @@ static void open_input_modal(char mode, const char * path, const char * prompt, 
     lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 22, 0);
-    lv_obj_add_event_cb(card, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(card, modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * p = lv_label_create(card);
     lv_label_set_text(p, prompt);
@@ -352,7 +357,7 @@ static void open_delete_modal(const char * path, const char * name)
     lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SURFACE), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
-    lv_obj_add_event_cb(card, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(card, modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * t = lv_label_create(card);
     lv_label_set_text(t, "确认删除？");
     set_font(t, g_font_18 ? g_font_18 : g_font_14);

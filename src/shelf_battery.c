@@ -73,7 +73,6 @@ static void read_battery(shelf_battery_state_t * out)
         if (strcasecmp(type, "Battery") == 0) {
             if (!best[0] || strcasecmp(ent->d_name, "battery") == 0)
                 snprintf(best, sizeof(best), "%s", ent->d_name);
-            if (strcasecmp(ent->d_name, "battery") == 0) break;
         } else if (supply_online(ent->d_name, type)) {
             out->external_power = true;
         }

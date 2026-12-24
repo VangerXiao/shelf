@@ -305,7 +305,7 @@ static void parse_sylt(const uint8_t * body, size_t size, shelf_embedded_t * out
         } else {
             while (pos < size && body[pos]) pos++;
             if (pos >= size) break;
-            char * text = decode_text(0, body + start, pos - start);
+            char * text = decode_text(enc, body + start, pos - start);
             pos++; /* NUL */
             if (!text) break;
             if (pos + 4 > size) { free(text); break; }

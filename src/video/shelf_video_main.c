@@ -156,8 +156,10 @@ static void * audio_thread(void * arg)
     if (!tmp || !out) {
         free(tmp);
         free(out);
+        if (fd >= 0) close(fd);
         drmp3_uninit(&mp3);
         shelf_mpegps_close(src.ps);
+        g_audio_done = 1;
         return NULL;
     }
 
@@ -1237,10 +1239,6 @@ int main(int argc, char ** argv)
     }
     osd_init();
 
-    pthread_t audio;
-    if (pthread_create(&audio, NULL, audio_thread, (void *) path) == 0)
-        pthread_detach(audio);
-
     input_t in;
     input_open(&in);
 
@@ -1258,6 +1256,9 @@ int main(int argc, char ** argv)
     if (g_start_fraction > 0.0)
         shelf_mpegps_seek_fraction(ps, g_start_fraction);
     g_play_progress = g_start_fraction;
+
+    pthread_t audio;
+    bool audio_started = pthread_create(&audio, NULL, audio_thread, (void *) path) == 0;
 
     const mpeg2_info_t * info = mpeg2_info(dec);
     const mpeg2_sequence_t * seq = NULL;
@@ -1398,7 +1399,10 @@ int main(int argc, char ** argv)
         video_restart(0.0);
     }
     shelf_log("video: played %u frames", displayed);
+    bool aborted = g_stop != 0;
     g_stop = 1;
+    if (aborted) shelf_audioc_stream_abort();
+    if (audio_started) pthread_join(audio, NULL);
     mpeg2_close(dec);
     shelf_mpegps_close(ps);
     input_close(&in);
