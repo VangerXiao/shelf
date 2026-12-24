@@ -1482,6 +1482,8 @@ static void home_album_cb(lv_event_t * e)
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     if (idx < 0 || idx >= g_home_album_count) return;
     if (showing_recent) {
+        if (shelf_audio_write_queue(album_tracks, g_home_album_count) == 0)
+            shelf_audio_command("queue_load");
         shelf_audio_command("play %d", album_tracks[idx]);
         return;
     }
@@ -4268,11 +4270,6 @@ static bool home_bar_preview_titles(char * prev, size_t prev_size,
         }
         free(queue);
     }
-    if ((nid < 0 || pid < 0) && st.track >= 0 &&
-        st.state != SHELF_AUDIO_STOPPED) {
-        nid = (st.track + 1) % g_track_count;
-        pid = (st.track - 1 + g_track_count) % g_track_count;
-    }
     if (nid < 0 || nid >= g_track_count || pid < 0 || pid >= g_track_count)
         return false;
     home_bar_track_text(pid, prev, prev_size);
@@ -4500,10 +4497,7 @@ static void home_bar_update(const shelf_audio_state_t * st)
         lv_obj_add_flag(g_home_bar_drag, LV_OBJ_FLAG_HIDDEN);
     char text[512] = "音乐";
     int track = -1;
-    bool has_song = st && st->queue > 0;
-    if (st && st->track >= 0 && st->state != SHELF_AUDIO_STOPPED)
-        has_song = true;
-    if (has_song) {
+    if (st && st->queue > 0) {
         const char * title = st->title[0] ? st->title : NULL;
         const char * artist = st->artist[0] ? st->artist : NULL;
         if (st->track >= 0 && st->track < g_track_count && g_tracks) {
