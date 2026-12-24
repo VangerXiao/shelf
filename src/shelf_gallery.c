@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VIEW_MAX_IMAGES 160
+#define VIEW_MAX_IMAGES 240
 #define VIEW_PATH_MAX 768
 
 static lv_obj_t * g_view_root;

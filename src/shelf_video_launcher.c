@@ -63,6 +63,42 @@ bool shelf_video_is_supported(const char * path)
     return dot && (strcasecmp(dot, ".mpg") == 0 || strcasecmp(dot, ".mpeg") == 0);
 }
 
+int shelf_video_thumb_start(const char * path, const char * out,
+                            int width, int height)
+{
+#ifdef HOST_PREVIEW
+    (void) path;
+    (void) out;
+    (void) width;
+    (void) height;
+    return -1;
+#else
+    if (!path || !out || width <= 0 || height <= 0) return -1;
+    char src[768];
+    shelf_path(src, sizeof(src), "/shelf-video");
+    const char * run = "/tmp/shelf-video";
+    if (access(src, R_OK) != 0) {
+        shelf_log("video: %s not installed", src);
+        return -1;
+    }
+    if (copy_executable(src, run)) {
+        char w[16], h[16];
+        snprintf(w, sizeof(w), "%d", width);
+        snprintf(h, sizeof(h), "%d", height);
+        pid_t pid = fork();
+        if (pid == 0) {
+            execl(run, "shelf-video", "--thumb", path, out, w, h, (char *) NULL);
+            _exit(127);
+        }
+        if (pid >= 0) return (int) pid;
+        shelf_log("video: thumb fork failed: %s", strerror(errno));
+        return -1;
+    }
+    shelf_log("video: cannot copy %s: %s", src, strerror(errno));
+    return -1;
+#endif
+}
+
 bool shelf_video_launch(const char * path)
 {
     if (!path || !path[0]) return false;

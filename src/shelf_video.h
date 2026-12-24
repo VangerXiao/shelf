@@ -10,4 +10,9 @@
 bool shelf_video_launch(const char * path);
 bool shelf_video_is_supported(const char * path);
 
+/* Start a background helper that writes one preview frame to out. Returns the
+ * child PID, or -1 if it could not be started. The caller owns the child. */
+int shelf_video_thumb_start(const char * path, const char * out,
+                            int width, int height);
+
 #endif

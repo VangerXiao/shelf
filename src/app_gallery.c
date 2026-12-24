@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "shelf_light.h"
 #include "shelf_app_api.h"
+#include "shelf_audio.h"
+#include "shelf_cover.h"
 #include "shelf_gallery.h"
 #include "shelf_image.h"
 #include "shelf.h"
@@ -10,6 +12,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,16 +20,42 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define GALLERY_MAX_ITEMS 120
-#define GALLERY_MAX_DIRS 64
+#define GALLERY_MAX_ITEMS 240
+#define GALLERY_MAX_DIRS 96
+#define GALLERY_MAX_FOLDERS 96
 #define GALLERY_PATH_MAX 768
 #define GALLERY_NAME_MAX 192
-#define GALLERY_COLS 3
-#define GALLERY_TILE_W 142
-#define GALLERY_TILE_H 174
-#define GALLERY_IMG_H 142
-#define GALLERY_GAP_X 11
-#define GALLERY_GAP_Y 10
+#define GALLERY_VIEW_HOME 0
+#define GALLERY_VIEW_LIBRARY 1
+#define GALLERY_VIEW_FOLDER 2
+#define GALLERY_VIEW_SETTINGS 3
+
+/* Home folder cards: two columns, square artwork, title below. */
+#define HOME_COLS 2
+#define HOME_CARD_W 210
+#define HOME_CARD_H 244
+#define HOME_IMG 210
+#define HOME_GAP_X 16
+#define HOME_GAP_Y 14
+#define HOME_X 22
+#define HOME_Y 217
+
+/* The all-photos wall: three square columns like the Photos app. */
+#define WALL_COLS 3
+#define WALL_TILE 138
+#define WALL_GAP 10
+#define WALL_X 22
+#define WALL_Y 180
+
+#define SETTINGS_CARD_X 22
+#define SETTINGS_CARD_Y 280
+#define SETTINGS_CARD_W 436
+#define SETTINGS_CARD_H 77
+
+#define GALLERY_BAR_X 64
+#define GALLERY_BAR_Y 676
+#define GALLERY_BAR_W 352
+#define GALLERY_BAR_H 80
 
 typedef struct {
     char name[GALLERY_NAME_MAX];
@@ -42,18 +71,55 @@ typedef struct {
     lv_image_dsc_t dsc;
     lv_obj_t * img;
     lv_obj_t * ph;
+    int box_w;
+    int box_h;
+    int folder;
 } gallery_item_t;
+
+typedef struct {
+    char name[GALLERY_NAME_MAX];
+    char path[GALLERY_PATH_MAX];
+    int64_t mtime;
+    int count;
+    int sample[4];
+    int sample_count;
+} gallery_folder_t;
 
 static gallery_item_t g_items[GALLERY_MAX_ITEMS];
 static int g_count;
+static gallery_folder_t g_folders[GALLERY_MAX_FOLDERS];
+static int g_folder_count;
 static int g_visited_dirs;
 static int g_next_thumb;
-static lv_obj_t * g_parent;
-static lv_obj_t * g_grid;
-static lv_obj_t * g_status;
-static lv_obj_t * g_empty;
-static lv_timer_t * g_timer;
+static int g_wall_indices[GALLERY_MAX_ITEMS];
+static int g_wall_count;
+static int g_view = GALLERY_VIEW_HOME;
+static int g_view_folder = -1;
 static char g_root[512];
+
+static lv_obj_t * g_parent;
+static lv_obj_t * g_content;
+static lv_obj_t * g_grid;
+static lv_obj_t * g_empty;
+static lv_obj_t * g_bar;
+static lv_obj_t * g_bar_pills[3];
+static lv_obj_t * g_settings_switch;
+static lv_obj_t * g_settings_knob;
+static lv_timer_t * g_timer;
+
+static char (*g_cover_paths)[GALLERY_PATH_MAX];
+static int g_cover_count;
+static bool g_exclude_album_covers = true;
+static bool g_config_loaded;
+
+static struct {
+    lv_obj_t * obj;
+    int sx, sy, sw, sh;
+    int ex, ey, ew, eh;
+} g_zoom;
+static bool g_zoom_active;
+
+static void gallery_render_view(void);
 
 static lv_obj_t * g_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -70,27 +136,128 @@ static void set_font(lv_obj_t * l, lv_font_t * f)
     if (f) lv_obj_set_style_text_font(l, f, 0);
 }
 
+static void gallery_config_load(void)
+{
+    if (g_config_loaded) return;
+    g_config_loaded = true;
+    char path[640];
+    shelf_path(path, sizeof(path), "/gallery.cfg");
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char * nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        if (strncmp(line, "exclude_album_covers=", 21) == 0)
+            g_exclude_album_covers = atoi(line + 21) != 0;
+    }
+    fclose(f);
+}
+
+static void gallery_config_save(void)
+{
+    char path[640], tmp[650];
+    shelf_path(path, sizeof(path), "/gallery.cfg");
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) {
+        shelf_log("gallery: cannot write %s: %s", path, strerror(errno));
+        return;
+    }
+    fprintf(f, "# shelf gallery\n");
+    fprintf(f, "exclude_album_covers=%d\n", g_exclude_album_covers ? 1 : 0);
+    if (fflush(f) != 0) {
+        fclose(f);
+        unlink(tmp);
+        return;
+    }
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (rename(tmp, path) != 0) unlink(tmp);
+}
+
 static bool skip_dir_name(const char * name)
 {
     if (!name || name[0] == '.') return true;
     static const char * const skip[] = {
-        "apps", "assets", "data", "music", "Music", "Videos", "videos",
-        "System Volume Information", "$RECYCLE.BIN", "Android", "LOST.DIR",
+        "apps", "assets", "data", "Videos", "videos",
+        "video_thumbs", "System Volume Information", "$RECYCLE.BIN",
+        "Android", "LOST.DIR",
     };
     for (size_t i = 0; i < sizeof(skip) / sizeof(skip[0]); i++)
         if (strcasecmp(name, skip[i]) == 0) return true;
     return false;
 }
 
+static void dir_of_path(const char * path, char * out, size_t cap)
+{
+    const char * slash = strrchr(path, '/');
+    if (!slash) {
+        snprintf(out, cap, ".");
+        return;
+    }
+    size_t n = (size_t) (slash - path);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, path, n);
+    out[n] = '\0';
+}
+
+static const char * base_of_path(const char * path)
+{
+    const char * slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+static bool is_album_cover(const char * path)
+{
+    if (!g_exclude_album_covers || g_cover_count <= 0) return false;
+    for (int i = 0; i < g_cover_count; i++)
+        if (strcmp(path, g_cover_paths[i]) == 0) return true;
+    return false;
+}
+
+static void build_cover_filter(void)
+{
+    g_cover_count = 0;
+    if (!g_exclude_album_covers) return;
+    shelf_audio_track_t * tracks = NULL;
+    int n = 0;
+    if (!shelf_audio_read_list(&tracks, &n) || !tracks || n <= 0) {
+        free(tracks);
+        return;
+    }
+    g_cover_paths = (char (*)[GALLERY_PATH_MAX]) calloc(
+        (size_t) n, sizeof(*g_cover_paths));
+    if (!g_cover_paths) {
+        free(tracks);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        char found[GALLERY_PATH_MAX];
+        if (shelf_cover_find_file(tracks[i].path, found, sizeof(found)))
+            snprintf(g_cover_paths[g_cover_count++], GALLERY_PATH_MAX, "%s", found);
+    }
+    free(tracks);
+}
+
+static void free_cover_filter(void)
+{
+    free(g_cover_paths);
+    g_cover_paths = NULL;
+    g_cover_count = 0;
+}
+
 static void add_image(const char * path, const char * name, const struct stat * st)
 {
     if (g_count >= GALLERY_MAX_ITEMS) return;
+    if (is_album_cover(path)) return;
     gallery_item_t * it = &g_items[g_count];
     memset(it, 0, sizeof(*it));
     if (snprintf(it->name, sizeof(it->name), "%s", name) >= (int) sizeof(it->name)) return;
     if (snprintf(it->path, sizeof(it->path), "%s", path) >= (int) sizeof(it->path)) return;
     it->mtime = (int64_t) st->st_mtime;
-    it->info.file_size = (uint64_t) st->st_size;
+    it->folder = -1;
     g_count++;
 }
 
@@ -126,6 +293,74 @@ static int item_cmp(const void * a, const void * b)
     return strcasecmp(x->path, y->path);
 }
 
+static int find_folder(const char * dir)
+{
+    for (int i = 0; i < g_folder_count; i++)
+        if (strcmp(g_folders[i].path, dir) == 0) return i;
+    return -1;
+}
+
+static int find_or_add_folder(const char * dir)
+{
+    int idx = find_folder(dir);
+    if (idx >= 0) return idx;
+    if (g_folder_count >= GALLERY_MAX_FOLDERS) return -1;
+    idx = g_folder_count++;
+    gallery_folder_t * f = &g_folders[idx];
+    memset(f, 0, sizeof(*f));
+    if (snprintf(f->path, sizeof(f->path), "%s", dir) >= (int) sizeof(f->path))
+        return -1;
+    if (strcmp(dir, g_root) == 0)
+        snprintf(f->name, sizeof(f->name), "存储卡");
+    else
+        snprintf(f->name, sizeof(f->name), "%s", base_of_path(dir));
+    return idx;
+}
+
+static void build_folders(void)
+{
+    g_folder_count = 0;
+    for (int i = 0; i < g_count; i++) {
+        gallery_item_t * it = &g_items[i];
+        char dir[GALLERY_PATH_MAX];
+        dir_of_path(it->path, dir, sizeof(dir));
+        int folder = find_or_add_folder(dir);
+        it->folder = folder;
+        if (folder < 0) continue;
+        gallery_folder_t * f = &g_folders[folder];
+        f->count++;
+        if (i > 0 && it->mtime > f->mtime) f->mtime = it->mtime;
+        else if (i == 0) f->mtime = it->mtime;
+        if (f->sample_count < 4) f->sample[f->sample_count++] = i;
+    }
+}
+
+static void gallery_scan(void)
+{
+    g_count = 0;
+    g_visited_dirs = 0;
+    g_folder_count = 0;
+    if (access("/card", F_OK) == 0) {
+        snprintf(g_root, sizeof(g_root), "/card");
+    } else {
+        const char * env = getenv("SHELF_ROOT");
+        snprintf(g_root, sizeof(g_root), "%s", (env && env[0]) ? env : "/");
+    }
+    build_cover_filter();
+    scan_dir(g_root, 0);
+    free_cover_filter();
+    if (g_count > 1)
+        qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
+    build_folders();
+    if (g_view == GALLERY_VIEW_FOLDER &&
+        (g_view_folder < 0 || g_view_folder >= g_folder_count))
+        g_view = GALLERY_VIEW_HOME;
+    if (g_view == GALLERY_VIEW_LIBRARY && g_count == 0)
+        g_view = GALLERY_VIEW_HOME;
+    shelf_log("gallery: scanned %d images, %d folders under %s",
+              g_count, g_folder_count, g_root);
+}
+
 static void free_thumbs(void)
 {
     for (int i = 0; i < g_count; i++) {
@@ -141,153 +376,77 @@ static void free_thumbs(void)
         it->thumb_ok = false;
         it->thumb_failed = false;
         it->probed = false;
+        it->box_w = 0;
+        it->box_h = 0;
         memset(&it->dsc, 0, sizeof(it->dsc));
     }
 }
 
-static void tile_clicked_cb(lv_event_t * e)
+static void gallery_bind_item(gallery_item_t * it, lv_obj_t * parent,
+                              int x, int y, int w, int h)
 {
-    lv_event_stop_bubbling(e);
-    int idx = (int) (intptr_t) lv_event_get_user_data(e);
-    if (idx < 0 || idx >= g_count) return;
-    const char * paths[GALLERY_MAX_ITEMS];
-    for (int i = 0; i < g_count; i++) paths[i] = g_items[i].path;
-    shelf_gallery_open_viewer(paths, g_count, idx);
-}
-
-static void update_status(const char * text)
-{
-    if (g_status) lv_label_set_text(g_status, text ? text : "");
-}
-
-static void gallery_rebuild(void)
-{
-    free_thumbs();
-    g_count = 0;
-    g_visited_dirs = 0;
-    g_next_thumb = 0;
-    if (access("/card", F_OK) == 0) {
-        snprintf(g_root, sizeof(g_root), "/card");
-    } else {
-        const char * env = getenv("SHELF_ROOT");
-        snprintf(g_root, sizeof(g_root), "%s", (env && env[0]) ? env : "/");
-    }
-    scan_dir(g_root, 0);
-    if (g_count > 1)
-        qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
-
-    if (g_grid) lv_obj_clean(g_grid);
-    g_next_thumb = 0;
-    for (int i = 0; i < g_count; i++) {
-        gallery_item_t * it = &g_items[i];
-        int col = i % GALLERY_COLS;
-        int row = i / GALLERY_COLS;
-        int x = col * (GALLERY_TILE_W + GALLERY_GAP_X);
-        int y = row * (GALLERY_TILE_H + GALLERY_GAP_Y);
-        lv_obj_t * tile = g_obj(g_grid, x, y, GALLERY_TILE_W, GALLERY_TILE_H);
-        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(tile, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(tile, lv_color_hex(LIGHT_SURFACE), 0);
-        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(tile, 16, 0);
-        lv_obj_add_event_cb(tile, tile_clicked_cb, LV_EVENT_SHORT_CLICKED,
-                            (void *) (intptr_t) i);
-
-        lv_obj_t * box = g_obj(tile, 0, 0, GALLERY_TILE_W, GALLERY_IMG_H);
-        lv_obj_set_style_bg_color(box, lv_color_hex(0x0B1220), 0);
-        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(box, 16, 0);
-        lv_obj_set_style_clip_corner(box, true, 0);
-        lv_obj_clear_flag(box, LV_OBJ_FLAG_CLICKABLE);
-
-        it->img = lv_image_create(box);
-        lv_obj_set_pos(it->img, 0, 0);
-        lv_obj_set_size(it->img, GALLERY_TILE_W, GALLERY_IMG_H);
-        lv_obj_clear_flag(it->img, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(it->img, LV_OBJ_FLAG_HIDDEN);
-
-        it->ph = shelf_icon_create(box, "image", 0, 0, 32);
-        lv_obj_set_style_opa(it->ph, 150, 0);
-        lv_obj_center(it->ph);
-
-        lv_obj_t * name = lv_label_create(tile);
-        lv_label_set_text(name, it->name);
-        set_font(name, g_font_12);
-        lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(name, 4, 148);
-        lv_obj_set_size(name, GALLERY_TILE_W - 8, 18);
-    }
-    if (g_empty) {
-        if (g_count == 0) {
-            lv_label_set_text(g_empty,
-                              "还没有图片\n把 JPG / PNG / BMP 图片放到存储卡 Pictures 文件夹，\n也可以用「文件」打开任意图片");
-            lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_move_foreground(g_empty);
-        } else {
-            lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-    int rows = (g_count + GALLERY_COLS - 1) / GALLERY_COLS;
-    if (g_grid && g_count > 0) {
-        lv_obj_t * spacer = g_obj(g_grid, 0, rows * (GALLERY_TILE_H + GALLERY_GAP_Y) + 4, 1, 30);
-        lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
-    }
-    char st[64];
-    snprintf(st, sizeof(st), "%d 张图片 · 点击查看", g_count);
-    update_status(st);
-    shelf_log("gallery: scanned %d images under %s", g_count, g_root);
+    it->box_w = w;
+    it->box_h = h;
+    it->img = lv_image_create(parent);
+    lv_obj_clear_flag(it->img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(it->img, x, y);
+    lv_obj_set_size(it->img, w, h);
+    lv_image_set_inner_align(it->img, LV_IMAGE_ALIGN_COVER);
+    lv_obj_add_flag(it->img, LV_OBJ_FLAG_HIDDEN);
+    it->ph = shelf_icon_create(parent, "image", 0, 0, 30);
+    lv_obj_clear_flag(it->ph, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(it->ph, 150, 0);
+    lv_obj_center(it->ph);
 }
 
 static void gallery_step(void)
 {
-    if (g_next_thumb >= g_count) return;
-    gallery_item_t * it = &g_items[g_next_thumb++];
-    if (it->probed) return;
-    it->probed = true;
-    bool ok = shelf_image_probe(it->path, &it->info);
-    if (!ok || !it->info.supported || !it->img) {
-        it->thumb_failed = true;
-        if (it->ph) {
-            shelf_icon_set(it->ph, "broken_image");
-            lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
-            lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
+    while (g_next_thumb < g_count) {
+        gallery_item_t * it = &g_items[g_next_thumb++];
+        if (!it->img || it->probed) continue;
+        it->probed = true;
+        if (!shelf_image_probe(it->path, &it->info) ||
+            !it->info.supported) {
+            it->thumb_failed = true;
+            if (it->ph) {
+                shelf_icon_set(it->ph, "broken_image");
+                lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
+                lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
+            }
+            return;
         }
+        uint16_t * px = NULL;
+        int w = 0, h = 0;
+        if (!shelf_image_decode_fit(it->path, it->box_w, it->box_h, &px, &w, &h) ||
+            !px) {
+            it->thumb_failed = true;
+            if (it->ph) {
+                shelf_icon_set(it->ph, "broken_image");
+                lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
+                lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
+            }
+            return;
+        }
+        it->thumb = px;
+        it->tw = w;
+        it->th = h;
+        it->thumb_ok = true;
+        memset(&it->dsc, 0, sizeof(it->dsc));
+        it->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        it->dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        it->dsc.header.w = (uint32_t) w;
+        it->dsc.header.h = (uint32_t) h;
+        it->dsc.header.stride = (uint32_t) w * 2;
+        it->dsc.data_size = (uint32_t) w * (uint32_t) h * 2;
+        it->dsc.data = (const uint8_t *) px;
+        lv_image_set_src(it->img, &it->dsc);
+        lv_image_set_inner_align(it->img, LV_IMAGE_ALIGN_COVER);
+        lv_obj_set_pos(it->img, 0, 0);
+        lv_obj_set_size(it->img, it->box_w, it->box_h);
+        lv_obj_remove_flag(it->img, LV_OBJ_FLAG_HIDDEN);
+        if (it->ph) lv_obj_add_flag(it->ph, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    uint16_t * px = NULL;
-    int w = 0, h = 0;
-    if (!shelf_image_decode_fit(it->path, GALLERY_TILE_W, GALLERY_IMG_H, &px, &w, &h) ||
-        !px) {
-        it->thumb_failed = true;
-        if (it->ph) {
-            shelf_icon_set(it->ph, "broken_image");
-            lv_obj_set_style_image_recolor(it->ph, lv_color_hex(0xB07777), 0);
-            lv_obj_set_style_image_recolor_opa(it->ph, LV_OPA_COVER, 0);
-        }
-        return;
-    }
-    it->thumb = px;
-    it->tw = w;
-    it->th = h;
-    it->thumb_ok = true;
-    memset(&it->dsc, 0, sizeof(it->dsc));
-    it->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    it->dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    it->dsc.header.w = (uint32_t) w;
-    it->dsc.header.h = (uint32_t) h;
-    it->dsc.header.stride = (uint32_t) w * 2;
-    it->dsc.data_size = (uint32_t) w * (uint32_t) h * 2;
-    it->dsc.data = (const uint8_t *) px;
-    lv_image_set_src(it->img, &it->dsc);
-    int x = (GALLERY_TILE_W - w) / 2;
-    int y = (GALLERY_IMG_H - h) / 2;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    lv_obj_set_pos(it->img, x, y);
-    lv_obj_set_size(it->img, w, h);
-    lv_obj_remove_flag(it->img, LV_OBJ_FLAG_HIDDEN);
-    if (it->ph) lv_obj_add_flag(it->ph, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void gallery_timer_cb(lv_timer_t * t)
@@ -297,69 +456,439 @@ static void gallery_timer_cb(lv_timer_t * t)
     gallery_step();
 }
 
-static void refresh_cb(lv_event_t * e)
+static void gallery_zoom_exec(void * var, int32_t v)
+{
+    (void) var;
+    if (!g_zoom.obj) return;
+    int x = g_zoom.sx + (g_zoom.ex - g_zoom.sx) * v / 1000;
+    int y = g_zoom.sy + (g_zoom.ey - g_zoom.sy) * v / 1000;
+    int w = g_zoom.sw + (g_zoom.ew - g_zoom.sw) * v / 1000;
+    int h = g_zoom.sh + (g_zoom.eh - g_zoom.sh) * v / 1000;
+    lv_obj_set_pos(g_zoom.obj, x, y);
+    lv_obj_set_size(g_zoom.obj, w, h);
+}
+
+static void gallery_zoom_done(lv_anim_t * a)
+{
+    (void) a;
+    if (g_zoom.obj) lv_obj_delete(g_zoom.obj);
+    memset(&g_zoom, 0, sizeof(g_zoom));
+    g_zoom_active = false;
+}
+
+static void gallery_zoom_cancel(void)
+{
+    if (!g_zoom_active) return;
+    lv_anim_delete(&g_zoom, gallery_zoom_exec);
+    if (g_zoom.obj) lv_obj_delete(g_zoom.obj);
+    memset(&g_zoom, 0, sizeof(g_zoom));
+    g_zoom_active = false;
+}
+
+static void gallery_zoom_start(gallery_item_t * it)
+{
+    if (!it || !it->img || !it->thumb_ok || it->tw <= 0 || it->th <= 0) return;
+    lv_area_t area;
+    lv_obj_get_coords(it->img, &area);
+    int sw = lv_area_get_width(&area);
+    int sh = lv_area_get_height(&area);
+    if (sw <= 0 || sh <= 0) return;
+    int ew, eh;
+    if ((int64_t) it->tw * SHELF_H >= (int64_t) it->th * SHELF_W) {
+        ew = SHELF_W;
+        eh = (int) ((int64_t) it->th * SHELF_W / it->tw);
+    } else {
+        eh = SHELF_H;
+        ew = (int) ((int64_t) it->tw * SHELF_H / it->th);
+    }
+    if (ew < 1) ew = 1;
+    if (eh < 1) eh = 1;
+    gallery_zoom_cancel();
+    lv_obj_t * img = lv_image_create(lv_layer_top());
+    lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
+    lv_image_set_inner_align(img, LV_IMAGE_ALIGN_COVER);
+    lv_image_set_src(img, &it->dsc);
+    lv_obj_set_pos(img, area.x1, area.y1);
+    lv_obj_set_size(img, sw, sh);
+    g_zoom.obj = img;
+    g_zoom.sx = area.x1;
+    g_zoom.sy = area.y1;
+    g_zoom.sw = sw;
+    g_zoom.sh = sh;
+    g_zoom.ex = (SHELF_W - ew) / 2;
+    g_zoom.ey = (SHELF_H - eh) / 2;
+    g_zoom.ew = ew;
+    g_zoom.eh = eh;
+    g_zoom_active = true;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &g_zoom);
+    lv_anim_set_values(&a, 0, 1000);
+    lv_anim_set_time(&a, 240);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, gallery_zoom_exec);
+    lv_anim_set_completed_cb(&a, gallery_zoom_done);
+    lv_anim_start(&a);
+}
+
+static void gallery_open_item(int display_index)
+{
+    if (display_index < 0 || display_index >= g_wall_count) return;
+    const char * paths[GALLERY_MAX_ITEMS];
+    int n = 0;
+    for (int i = 0; i < g_wall_count && n < GALLERY_MAX_ITEMS; i++) {
+        int idx = g_wall_indices[i];
+        if (idx < 0 || idx >= g_count) continue;
+        paths[n++] = g_items[idx].path;
+    }
+    if (n <= 0) return;
+    int index = display_index < n ? display_index : n - 1;
+    gallery_item_t * it = &g_items[g_wall_indices[index]];
+    shelf_gallery_open_viewer(paths, n, index);
+    gallery_zoom_start(it);
+}
+
+static void tile_clicked_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    gallery_rebuild();
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    gallery_open_item(idx);
+}
+
+static void folder_clicked_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= g_folder_count) return;
+    g_view_folder = idx;
+    g_view = GALLERY_VIEW_FOLDER;
+    gallery_render_view();
+}
+
+static void gallery_back_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_view = GALLERY_VIEW_HOME;
+    g_view_folder = -1;
+    gallery_render_view();
+}
+
+static void gallery_tab_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int view = (int) (intptr_t) lv_event_get_user_data(e);
+    if (view == g_view) return;
+    g_view = view;
+    g_view_folder = -1;
+    gallery_render_view();
+}
+
+static void settings_switch_refresh(void)
+{
+    if (g_settings_switch) {
+        lv_obj_set_style_bg_color(g_settings_switch,
+            lv_color_hex(g_exclude_album_covers ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+        lv_obj_set_style_bg_opa(g_settings_switch, LV_OPA_COVER, 0);
+    }
+    if (g_settings_knob) lv_obj_set_x(g_settings_knob, g_exclude_album_covers ? 23 : 3);
+}
+
+static void settings_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_exclude_album_covers = !g_exclude_album_covers;
+    gallery_config_save();
+    settings_switch_refresh();
+    gallery_scan();
+    gallery_render_view();
+}
+
+static void gallery_bar_refresh(void)
+{
+    if (!g_bar) return;
+    if (g_view == GALLERY_VIEW_FOLDER) {
+        lv_obj_add_flag(g_bar, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(g_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(g_bar);
+    int selected = 0;
+    if (g_view == GALLERY_VIEW_LIBRARY) selected = 1;
+    else if (g_view == GALLERY_VIEW_SETTINGS) selected = 2;
+    for (int i = 0; i < 3; i++) {
+        if (!g_bar_pills[i]) continue;
+        lv_obj_set_style_bg_opa(g_bar_pills[i],
+                                i == selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void gallery_bar_build(lv_obj_t * parent)
+{
+    g_bar = g_obj(parent, GALLERY_BAR_X, GALLERY_BAR_Y,
+                  GALLERY_BAR_W, GALLERY_BAR_H);
+    light_surface(g_bar, LIGHT_SURFACE, 40);
+    lv_obj_set_style_shadow_width(g_bar, 16, 0);
+    lv_obj_set_style_shadow_color(g_bar, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_bar, 22, 0);
+    lv_obj_set_style_shadow_ofs_y(g_bar, 4, 0);
+    static const char * const icons[3] = {"photo_library", "image", "settings"};
+    static const char * const labels[3] = {"图库", "照片墙", "设置"};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t * item = g_obj(g_bar, 8 + i * 112, 0, 112, 80);
+        lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(item, gallery_tab_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * pill = g_obj(item, 24, 12, 64, 32);
+        lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+        light_surface(pill, LIGHT_SELECTED, 16);
+        lv_obj_set_style_bg_opa(pill, i == 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        light_icon(pill, icons[i], 20, 4, 24);
+        g_bar_pills[i] = pill;
+        lv_obj_t * label = lv_label_create(item);
+        lv_label_set_text(label, labels[i]);
+        set_font(label, g_font_12);
+        lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(label, 0, 48);
+        lv_obj_set_size(label, 112, 18);
+    }
+}
+
+static void gallery_create_grid(int y)
+{
+    g_grid = g_obj(g_content, 0, y, SHELF_W, SHELF_H - y);
+    lv_obj_set_style_bg_opa(g_grid, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(g_grid, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(g_grid, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(g_grid, LV_SCROLLBAR_MODE_OFF);
+}
+
+static void gallery_add_empty(const char * text)
+{
+    g_empty = lv_label_create(g_content);
+    lv_label_set_text(g_empty, text);
+    set_font(g_empty, g_font_14);
+    lv_label_set_long_mode(g_empty, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(g_empty, 24, 320);
+    lv_obj_set_size(g_empty, 432, 150);
+}
+
+static void gallery_build_home(void)
+{
+    light_title(g_content, "图库", 77);
+    gallery_create_grid(HOME_Y);
+    if (g_folder_count == 0) {
+        gallery_add_empty("还没有图片\n把 JPG / PNG / BMP 放到存储卡的 Pictures 文件夹");
+        return;
+    }
+    for (int i = 0; i < g_folder_count; i++) {
+        const gallery_folder_t * f = &g_folders[i];
+        int col = i % HOME_COLS;
+        int row = i / HOME_COLS;
+        lv_obj_t * card = g_obj(g_grid, HOME_X + col * (HOME_CARD_W + HOME_GAP_X),
+                                row * (HOME_CARD_H + HOME_GAP_Y),
+                                HOME_CARD_W, HOME_CARD_H);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(card, folder_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * box = g_obj(card, 0, 0, HOME_IMG, HOME_IMG);
+        light_surface(box, LIGHT_SURFACE, 20);
+        lv_obj_set_style_clip_corner(box, true, 0);
+        lv_obj_clear_flag(box, LV_OBJ_FLAG_CLICKABLE);
+        if (f->sample_count >= 4) {
+            int slot = (HOME_IMG - 2) / 2;
+            for (int j = 0; j < 4; j++) {
+                int sx = (j % 2) * (slot + 2);
+                int sy = (j / 2) * (slot + 2);
+                lv_obj_t * cell = g_obj(box, sx, sy, slot, slot);
+                int idx = f->sample[j];
+                if (idx >= 0 && idx < g_count)
+                    gallery_bind_item(&g_items[idx], cell, 0, 0, slot, slot);
+            }
+        } else if (f->sample_count > 0) {
+            int idx = f->sample[0];
+            if (idx >= 0 && idx < g_count)
+                gallery_bind_item(&g_items[idx], box, 0, 0, HOME_IMG, HOME_IMG);
+        }
+        lv_obj_t * name = lv_label_create(card);
+        lv_label_set_text(name, f->name);
+        set_font(name, g_font_18 ? g_font_18 : g_font_14);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(name, 4, HOME_IMG + 4);
+        lv_obj_set_size(name, HOME_CARD_W - 8, 24);
+    }
+    int rows = (g_folder_count + HOME_COLS - 1) / HOME_COLS;
+    lv_obj_t * spacer = g_obj(g_grid, 0,
+                              rows * (HOME_CARD_H + HOME_GAP_Y) + 4, 1, 120);
+    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void gallery_fill_wall_indices(void)
+{
+    g_wall_count = 0;
+    if (g_view == GALLERY_VIEW_LIBRARY) {
+        for (int i = 0; i < g_count; i++)
+            g_wall_indices[g_wall_count++] = i;
+    } else if (g_view == GALLERY_VIEW_FOLDER) {
+        for (int i = 0; i < g_count; i++)
+            if (g_items[i].folder == g_view_folder)
+                g_wall_indices[g_wall_count++] = i;
+    }
+}
+
+static void gallery_build_wall(void)
+{
+    int grid_y = WALL_Y;
+    if (g_view == GALLERY_VIEW_FOLDER) {
+        lv_obj_t * back = g_obj(g_content, 8, 84, 48, 48);
+        lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        light_surface(back, LIGHT_SURFACE, 24);
+        lv_obj_add_event_cb(back, gallery_back_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        light_icon(back, "arrow_back", 12, 12, 24);
+        lv_obj_t * t = lv_label_create(g_content);
+        const char * name = (g_view_folder >= 0 && g_view_folder < g_folder_count)
+                                ? g_folders[g_view_folder].name : "";
+        lv_label_set_text(t, name);
+        set_font(t, g_font_40 ? g_font_40 : g_font_30);
+        lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(t, 72, 78);
+        lv_obj_set_size(t, 392, 64);
+        grid_y = 180;
+    } else {
+        light_title(g_content, "照片墙", 77);
+    }
+    gallery_fill_wall_indices();
+    gallery_create_grid(grid_y);
+    if (g_wall_count == 0) {
+        gallery_add_empty("这里还没有图片");
+        return;
+    }
+    for (int i = 0; i < g_wall_count; i++) {
+        int item_index = g_wall_indices[i];
+        gallery_item_t * it = &g_items[item_index];
+        int col = i % WALL_COLS;
+        int row = i / WALL_COLS;
+        lv_obj_t * tile = g_obj(g_grid, WALL_X + col * (WALL_TILE + WALL_GAP),
+                                row * (WALL_TILE + WALL_GAP),
+                                WALL_TILE, WALL_TILE);
+        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        light_surface(tile, LIGHT_SURFACE, 20);
+        lv_obj_set_style_clip_corner(tile, true, 0);
+        lv_obj_add_event_cb(tile, tile_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        gallery_bind_item(it, tile, 0, 0, WALL_TILE, WALL_TILE);
+    }
+    int rows = (g_wall_count + WALL_COLS - 1) / WALL_COLS;
+    lv_obj_t * spacer = g_obj(g_grid, 0,
+                              rows * (WALL_TILE + WALL_GAP) + 4, 1, 120);
+    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void gallery_build_settings(void)
+{
+    light_title(g_content, "图库设置", 77);
+    lv_obj_t * section = lv_label_create(g_content);
+    lv_label_set_text(section, "扫描");
+    set_font(section, g_font_30);
+    lv_obj_set_style_text_color(section, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(section, 28, 233);
+
+    lv_obj_t * card = g_obj(g_content, SETTINGS_CARD_X, SETTINGS_CARD_Y,
+                            SETTINGS_CARD_W, SETTINGS_CARD_H);
+    light_surface(card, 0xFAF9FC, 24);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, settings_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * label = lv_label_create(card);
+    lv_label_set_text(label, "排除音乐的专辑封面");
+    set_font(label, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(label, 30, 20);
+    lv_obj_set_size(label, 300, 36);
+
+    g_settings_switch = g_obj(card, 360, 22, 52, 32);
+    lv_obj_clear_flag(g_settings_switch, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_settings_switch, 16, 0);
+    lv_obj_set_style_bg_opa(g_settings_switch, LV_OPA_COVER, 0);
+    g_settings_knob = g_obj(g_settings_switch, 3, 3, 26, 26);
+    lv_obj_clear_flag(g_settings_knob, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_settings_knob, 13, 0);
+    lv_obj_set_style_bg_color(g_settings_knob, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_settings_knob, LV_OPA_COVER, 0);
+    lv_obj_set_style_shadow_width(g_settings_knob, 6, 0);
+    lv_obj_set_style_shadow_color(g_settings_knob, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_settings_knob, 30, 0);
+    settings_switch_refresh();
+
+    lv_obj_t * note = lv_label_create(g_content);
+    lv_label_set_text(note, "对于已经有对应歌曲的专辑封面，不在图库里显示。");
+    set_font(note, g_font_14);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note, 34, 369);
+    lv_obj_set_size(note, 412, 70);
+}
+
+static void gallery_render_view(void)
+{
+    free_thumbs();
+    lv_obj_clean(g_content);
+    g_grid = NULL;
+    g_empty = NULL;
+    g_settings_switch = NULL;
+    g_settings_knob = NULL;
+    g_wall_count = 0;
+    g_next_thumb = 0;
+    if (g_view == GALLERY_VIEW_FOLDER &&
+        (g_view_folder < 0 || g_view_folder >= g_folder_count))
+        g_view = GALLERY_VIEW_HOME;
+    if (g_view == GALLERY_VIEW_HOME) gallery_build_home();
+    else if (g_view == GALLERY_VIEW_LIBRARY) gallery_build_wall();
+    else if (g_view == GALLERY_VIEW_FOLDER) gallery_build_wall();
+    else gallery_build_settings();
+    gallery_bar_refresh();
+    lv_obj_update_layout(g_content);
 }
 
 static void app_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
     g_parent = parent;
-    g_grid = NULL;
-    g_status = NULL;
-    g_empty = NULL;
-    g_timer = NULL;
     g_count = 0;
+    g_folder_count = 0;
+    g_visited_dirs = 0;
+    g_next_thumb = 0;
+    g_wall_count = 0;
+    g_view = GALLERY_VIEW_HOME;
+    g_view_folder = -1;
+    g_bar = NULL;
+    g_timer = NULL;
+    g_empty = NULL;
+    g_grid = NULL;
+    g_settings_switch = NULL;
+    g_settings_knob = NULL;
+    memset(g_bar_pills, 0, sizeof(g_bar_pills));
     memset(g_items, 0, sizeof(g_items));
+    memset(g_folders, 0, sizeof(g_folders));
 
     light_page(parent);
-    light_title(parent, "图库", 52);
-
-    lv_obj_t * refresh = g_obj(parent, 350, 58, 110, 48);
-    lv_obj_add_flag(refresh, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(refresh, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(refresh, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_bg_opa(refresh, 230, 0);
-    lv_obj_set_style_radius(refresh, 24, 0);
-    lv_obj_add_event_cb(refresh, refresh_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * rl = lv_label_create(refresh);
-    lv_label_set_text(rl, "刷新");
-    set_font(rl, g_font_14);
-    lv_obj_set_style_text_color(rl, lv_color_white(), 0);
-    lv_obj_center(rl);
-
-    g_status = lv_label_create(parent);
-    lv_label_set_text(g_status, "");
-    set_font(g_status, g_font_12);
-    lv_obj_set_style_text_color(g_status, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_status, 28, 128);
-    lv_obj_set_size(g_status, 430, 18);
-
-    g_grid = lv_obj_create(parent);
-    lv_obj_remove_style_all(g_grid);
-    lv_obj_set_pos(g_grid, 16, 154);
-    lv_obj_set_size(g_grid, 448, SHELF_H - 154 - 46);
-    lv_obj_set_style_bg_opa(g_grid, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(g_grid, 0, 0);
-    lv_obj_set_style_pad_all(g_grid, 0, 0);
-    lv_obj_add_flag(g_grid, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_scroll_dir(g_grid, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(g_grid, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_bg_color(g_grid, lv_color_hex(LIGHT_PRIMARY), 0);
-
-    g_empty = lv_label_create(parent);
-    set_font(g_empty, g_font_14);
-    lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_empty, 24, 320);
-    lv_obj_set_size(g_empty, 432, 150);
-    lv_label_set_text(g_empty, "");
-    lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-
-    gallery_rebuild();
+    gallery_config_load();
+    gallery_scan();
+    g_content = g_obj(parent, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_clear_flag(g_content, LV_OBJ_FLAG_CLICKABLE);
+    gallery_bar_build(parent);
+    gallery_render_view();
+    g_next_thumb = 0;
     g_timer = lv_timer_create(gallery_timer_cb, 50, NULL);
 }
 
@@ -373,12 +902,19 @@ static void app_destroy(void)
         lv_timer_delete(g_timer);
         g_timer = NULL;
     }
+    gallery_zoom_cancel();
     free_thumbs();
     g_parent = NULL;
+    g_content = NULL;
     g_grid = NULL;
-    g_status = NULL;
     g_empty = NULL;
+    g_bar = NULL;
+    g_settings_switch = NULL;
+    g_settings_knob = NULL;
+    memset(g_bar_pills, 0, sizeof(g_bar_pills));
     g_count = 0;
+    g_folder_count = 0;
+    g_wall_count = 0;
 }
 
 static const shelf_app_ops_t g_gallery_ops = {

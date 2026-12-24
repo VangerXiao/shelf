@@ -493,10 +493,191 @@ static void input_poll(input_t * in, screen_t * scr)
     }
 }
 
+/* ---------------- thumbnail ---------------- */
+
+static void put_le16(uint8_t * p, unsigned v)
+{
+    p[0] = (uint8_t) (v & 0xff);
+    p[1] = (uint8_t) ((v >> 8) & 0xff);
+}
+
+static void put_le32(uint8_t * p, unsigned long v)
+{
+    p[0] = (uint8_t) (v & 0xff);
+    p[1] = (uint8_t) ((v >> 8) & 0xff);
+    p[2] = (uint8_t) ((v >> 16) & 0xff);
+    p[3] = (uint8_t) ((v >> 24) & 0xff);
+}
+
+static bool write_bmp24(const char * path, const uint16_t * pixels, int w, int h)
+{
+    if (!path || !pixels || w <= 0 || h <= 0) return false;
+    FILE * f = fopen(path, "wb");
+    if (!f) return false;
+    size_t stride = ((size_t) w * 3u + 3u) & ~(size_t) 3u;
+    uint8_t hdr[54];
+    memset(hdr, 0, sizeof(hdr));
+    hdr[0] = 'B';
+    hdr[1] = 'M';
+    put_le32(hdr + 2, (unsigned long) (54u + stride * (size_t) h));
+    put_le32(hdr + 10, 54);
+    put_le32(hdr + 14, 40);
+    put_le32(hdr + 18, (unsigned long) w);
+    put_le32(hdr + 22, (unsigned long) h);
+    put_le16(hdr + 26, 1);
+    put_le16(hdr + 28, 24);
+    put_le32(hdr + 34, (unsigned long) (stride * (size_t) h));
+    fwrite(hdr, 1, sizeof(hdr), f);
+    uint8_t * row = (uint8_t *) calloc(1, stride);
+    if (!row) {
+        fclose(f);
+        unlink(path);
+        return false;
+    }
+    bool ok = true;
+    for (int y = h - 1; y >= 0 && ok; y--) {
+        const uint16_t * src = pixels + (size_t) y * (size_t) w;
+        for (int x = 0; x < w; x++) {
+            uint16_t v = src[x];
+            unsigned r = ((v >> 11) & 31u) * 255u / 31u;
+            unsigned g = ((v >> 5) & 63u) * 255u / 63u;
+            unsigned b = (v & 31u) * 255u / 31u;
+            row[(size_t) x * 3u] = (uint8_t) b;
+            row[(size_t) x * 3u + 1] = (uint8_t) g;
+            row[(size_t) x * 3u + 2] = (uint8_t) r;
+        }
+        if (fwrite(row, 1, stride, f) != stride) ok = false;
+    }
+    free(row);
+    if (fclose(f) != 0) ok = false;
+    if (!ok) unlink(path);
+    return ok;
+}
+
+static void render_thumb(uint16_t * out, int tw, int th,
+                         const mpeg2_sequence_t * seq, const mpeg2_fbuf_t * fbuf)
+{
+    if (!out || tw <= 0 || th <= 0) return;
+    memset(out, 0, (size_t) tw * (size_t) th * sizeof(uint16_t));
+    if (!seq || !fbuf || !fbuf->buf[0] || !fbuf->buf[1] || !fbuf->buf[2]) return;
+    const uint8_t * yp = fbuf->buf[0];
+    const uint8_t * up = fbuf->buf[1];
+    const uint8_t * vp = fbuf->buf[2];
+    int cw = (int) seq->width;
+    int ch = (int) seq->height;
+    int cw_chroma = (int) seq->chroma_width;
+    int dw = (int) seq->display_width;
+    int dh = (int) seq->display_height;
+    if (dw <= 0 || dh <= 0) { dw = cw; dh = ch; }
+    if (dw > cw) dw = cw;
+    if (dh > ch) dh = ch;
+    if (dw <= 0 || dh <= 0) return;
+    int fit_w = tw * 256 / dw;
+    int fit_h = th * 256 / dh;
+    int scale = fit_w < fit_h ? fit_w : fit_h;
+    if (scale <= 0) scale = 1;
+    int dest_w = (dw * scale) >> 8;
+    int dest_h = (dh * scale) >> 8;
+    if (dest_w > tw) dest_w = tw;
+    if (dest_h > th) dest_h = th;
+    int x0 = (tw - dest_w) / 2;
+    int y0 = (th - dest_h) / 2;
+    for (int sy = 0; sy < dest_h; sy++) {
+        int src_y = sy * dh / dest_h;
+        if (src_y >= ch) src_y = ch - 1;
+        uint16_t * row = out + (size_t) (y0 + sy) * (size_t) tw + x0;
+        for (int sx = 0; sx < dest_w; sx++) {
+            int src_x = sx * dw / dest_w;
+            if (src_x >= cw) src_x = cw - 1;
+            int yv = yp[(size_t) src_y * (size_t) cw + (size_t) src_x];
+            int cu = up[(size_t) (src_y >> 1) * (size_t) cw_chroma + (size_t) (src_x >> 1)];
+            int cv = vp[(size_t) (src_y >> 1) * (size_t) cw_chroma + (size_t) (src_x >> 1)];
+            row[sx] = yuv_to_rgb565(yv, cu, cv);
+        }
+    }
+}
+
+static int thumbnail_main(const char * path, const char * out,
+                          int tw, int th)
+{
+    if (!path || !out || tw <= 0 || th <= 0) return 2;
+    shelf_mpegps_t * ps = shelf_mpegps_open(path);
+    mpeg2dec_t * dec = mpeg2_init();
+    if (!ps || !dec) {
+        if (ps) shelf_mpegps_close(ps);
+        if (dec) mpeg2_close(dec);
+        return 1;
+    }
+    uint16_t * pixels = (uint16_t *) calloc((size_t) tw * (size_t) th,
+                                            sizeof(uint16_t));
+    if (!pixels) {
+        mpeg2_close(dec);
+        shelf_mpegps_close(ps);
+        return 1;
+    }
+    const mpeg2_info_t * info = mpeg2_info(dec);
+    const mpeg2_sequence_t * seq = NULL;
+    const mpeg2_fbuf_t * last = NULL;
+    bool captured = false;
+    while (!captured) {
+        shelf_mpegps_type_t type;
+        const uint8_t * data = NULL;
+        size_t len = 0;
+        bool got = false;
+        while (shelf_mpegps_next(ps, &type, &data, &len)) {
+            if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+            got = true;
+            mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
+            for (;;) {
+                mpeg2_state_t state = mpeg2_parse(dec);
+                if (state == STATE_BUFFER) break;
+                if (state == STATE_SEQUENCE || state == STATE_SEQUENCE_REPEATED ||
+                    state == STATE_SEQUENCE_MODIFIED) {
+                    if (info->sequence) seq = info->sequence;
+                }
+                if ((state == STATE_SLICE || state == STATE_END ||
+                     state == STATE_INVALID_END) && info->display_fbuf) {
+                    last = info->display_fbuf;
+                    if (shelf_mpegps_progress(ps) >= 0.10) {
+                        render_thumb(pixels, tw, th, seq, last);
+                        captured = true;
+                        break;
+                    }
+                }
+            }
+            if (captured) break;
+        }
+        if (captured || !got) break;
+    }
+    if (!captured && last) {
+        render_thumb(pixels, tw, th, seq, last);
+        captured = true;
+    }
+    char tmp[820];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", out);
+    bool ok = captured && write_bmp24(tmp, pixels, tw, th);
+    if (ok && rename(tmp, out) != 0) {
+        unlink(tmp);
+        ok = false;
+    }
+    free(pixels);
+    mpeg2_close(dec);
+    shelf_mpegps_close(ps);
+    return ok ? 0 : 1;
+}
+
 /* ---------------- main ---------------- */
 
 int main(int argc, char ** argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "--thumb") == 0) {
+        if (argc < 6) {
+            fprintf(stderr, "usage: %s --thumb <file.mpg> <out.bmp> <width> <height>\n",
+                    argv[0]);
+            return 2;
+        }
+        return thumbnail_main(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]));
+    }
     if (argc < 2 || !argv[1][0]) {
         fprintf(stderr, "usage: %s <file.mpg>\n", argv[0]);
         return 2;

@@ -2805,8 +2805,8 @@ static void browse_scroll_cb(lv_event_t * e)
 #define COL_CARD_STEP 244
 #define COL_CARD_X 22
 #define COL_CARD_POOL 12
-#define COL_ROW_X 14
-#define COL_ROW_W 420
+#define COL_ROW_X 22
+#define COL_ROW_W 436
 #define COL_ROW_H 92
 #define COL_ROW_STEP 100
 #define COL_ROW_POOL 8

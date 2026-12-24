@@ -9,6 +9,7 @@ struct shelf_mpegps {
     FILE * f;
     uint8_t * buf;
     size_t cap;
+    off_t size;
 };
 
 static bool read_exact(FILE * f, void * out, size_t len)
@@ -110,6 +111,11 @@ shelf_mpegps_t * shelf_mpegps_open(const char * path)
         return NULL;
     }
     ps->f = f;
+    if (fseeko(f, 0, SEEK_END) == 0) {
+        off_t end = ftello(f);
+        if (end > 0) ps->size = end;
+    }
+    fseeko(f, 0, SEEK_SET);
     return ps;
 }
 
@@ -119,6 +125,15 @@ void shelf_mpegps_close(shelf_mpegps_t * ps)
     if (ps->f) fclose(ps->f);
     free(ps->buf);
     free(ps);
+}
+
+double shelf_mpegps_progress(const shelf_mpegps_t * ps)
+{
+    if (!ps || !ps->f || ps->size <= 0) return 0.0;
+    off_t pos = ftello(ps->f);
+    if (pos <= 0) return 0.0;
+    if (pos >= ps->size) return 1.0;
+    return (double) pos / (double) ps->size;
 }
 
 bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,

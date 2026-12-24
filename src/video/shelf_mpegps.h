@@ -23,4 +23,7 @@ void shelf_mpegps_close(shelf_mpegps_t * ps);
 bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,
                        const uint8_t ** data, size_t * len);
 
+/* Current read position as a fraction of the whole file (0..1). */
+double shelf_mpegps_progress(const shelf_mpegps_t * ps);
+
 #endif

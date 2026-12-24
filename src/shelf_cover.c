@@ -112,6 +112,12 @@ bool shelf_cover_load_source(const char * track_path, uint8_t ** data, size_t * 
     return true;
 }
 
+bool shelf_cover_find_file(const char * track_path, char * out, size_t cap)
+{
+    if (!track_path || !track_path[0] || !out || cap == 0) return false;
+    return find_disk_cover(track_path, out, cap);
+}
+
 bool shelf_cover_is_jpeg_file(const char * path)
 {
     if (!path || !path[0]) return false;
