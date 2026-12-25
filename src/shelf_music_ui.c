@@ -13,6 +13,7 @@
 #include "shelf_lyrics.h"
 #include "shelf_music_style.h"
 #include "shelf_wps.h"
+#include "shelf_wps_xml.h"
 #include "shelf_image.h"
 #include "shelf_pinyin_lut.inc"
 
@@ -398,6 +399,9 @@ static lv_obj_t * g_wps_queue_btn;
 static bool g_wps_open;
 static bool g_wps_lyrics_mode;
 static int g_wps_layout;
+static shelf_wps_xml_t * g_wps_xml;
+static bool g_wps_xml_mode;
+static char g_wps_xml_path[640];
 static int g_wps_last_state = -1;
 static int g_wps_lyrics_start = -1;
 static int g_wps_lyrics_active = -2;
@@ -6247,6 +6251,10 @@ static void wps_set_lyrics_mode(bool lyrics, bool animate)
 {
     if (!g_wps_root) return;
     g_wps_lyrics_mode = lyrics;
+    if (g_wps_xml_mode && g_wps_xml) {
+        shelf_wps_xml_set_lyrics(g_wps_xml, lyrics, animate);
+        return;
+    }
     if (g_wps_lyrics_panel) {
         lv_obj_set_style_opa(g_wps_lyrics_panel, LV_OPA_COVER, 0);
         if (lyrics) {
@@ -6267,6 +6275,66 @@ static void wps_cover_clicked_cb(lv_event_t * e)
     if (g_wps_dragging && (g_wps_drag_dy > 40 || g_wps_drag_dy < -40)) return;
     wps_set_lyrics_mode(!g_wps_lyrics_mode, true);
 }
+
+static void wps_xml_cover_cb(void * user)
+{
+    (void) user;
+    wps_set_lyrics_mode(!g_wps_lyrics_mode, true);
+}
+
+static void wps_xml_play_cb(void * user)
+{
+    (void) user;
+    play_clicked_cb(NULL);
+}
+
+static void wps_xml_prev_cb(void * user)
+{
+    (void) user;
+    prev_clicked_cb(NULL);
+}
+
+static void wps_xml_next_cb(void * user)
+{
+    (void) user;
+    next_clicked_cb(NULL);
+}
+
+static void wps_xml_seek_cb(void * user, uint64_t ms)
+{
+    (void) user;
+    shelf_audio_command("seek %llu", (unsigned long long) ms);
+}
+
+static void wps_xml_order_cb(void * user)
+{
+    (void) user;
+    mode_clicked_cb(NULL);
+}
+
+static void wps_xml_more_cb(void * user)
+{
+    (void) user;
+    queue_open();
+}
+
+static void wps_xml_dismiss_cb(void * user)
+{
+    (void) user;
+    close_wps();
+}
+
+static const shelf_wps_xml_ops_t g_wps_xml_ops = {
+    .cover_clicked = wps_xml_cover_cb,
+    .play = wps_xml_play_cb,
+    .prev = wps_xml_prev_cb,
+    .next = wps_xml_next_cb,
+    .seek = wps_xml_seek_cb,
+    .order = wps_xml_order_cb,
+    .more = wps_xml_more_cb,
+    .dismiss = wps_xml_dismiss_cb,
+    .user = NULL,
+};
 
 static void wps_gesture_cb(lv_event_t * e)
 {
@@ -6353,6 +6421,25 @@ static void wps_close_cb(lv_event_t * e)
 static void wps_build(void)
 {
     if (g_wps_root) return;
+    const char * xml_sel = shelf_wps_xml_selected();
+    if (xml_sel && xml_sel[0]) {
+        g_wps_xml = shelf_wps_xml_create(g_parent_page, xml_sel, &g_wps_xml_ops);
+        if (g_wps_xml) {
+            g_wps_root = shelf_wps_xml_root(g_wps_xml);
+            g_wps_xml_mode = true;
+            snprintf(g_wps_xml_path, sizeof(g_wps_xml_path), "%s", xml_sel);
+            if (g_wps_root) {
+                lv_obj_add_flag(g_wps_root, LV_OBJ_FLAG_HIDDEN);
+                shelf_log("music UI: WPS XML %s", xml_sel);
+                return;
+            }
+            shelf_wps_xml_destroy(g_wps_xml);
+            g_wps_xml = NULL;
+        }
+        shelf_log("music UI: XML layout failed, fallback to built-in (%s)", xml_sel);
+    }
+    g_wps_xml_mode = false;
+    g_wps_xml_path[0] = '\0';
     g_wps_lyrics_start = -1;
     g_wps_lyrics_active = -2;
     g_wps_lyrics_track_key[0] = '\0';
@@ -6645,6 +6732,35 @@ static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
 static void wps_update(const shelf_audio_state_t * st, bool have_track)
 {
     if (!g_wps_root) return;
+    if (g_wps_xml_mode && g_wps_xml) {
+        shelf_wps_xml_state_t xs;
+        memset(&xs, 0, sizeof(xs));
+        xs.have_track = have_track;
+        xs.playing = have_track && st->state == SHELF_AUDIO_PLAYING;
+        xs.position_ms = st->position_ms;
+        xs.duration_ms = st->duration_ms;
+        xs.title = have_track && st->title[0] ? st->title : "未播放";
+        xs.artist = have_track && st->artist[0] ? st->artist : "Shelf 音乐";
+        xs.album = have_track ? st->album : "";
+        xs.format = "";
+        xs.track_no = st->track;
+        xs.total = st->total;
+        if (have_track && st->track >= 0 && st->track < g_track_count && g_tracks) {
+            const shelf_audio_track_t * t = &g_tracks[st->track];
+            if (t->artist[0]) xs.artist = t->artist;
+            if (t->album[0]) xs.album = t->album;
+            xs.format = t->format;
+            xs.track_no = t->track;
+        }
+        xs.lyrics = &g_lyrics;
+        xs.lyrics_key = g_lyrics_track_key;
+        xs.cover_valid = have_track && g_cover_valid;
+        xs.cover_pixels = g_cover_pixels_mode;
+        xs.cover_path = g_cover_path_src;
+        xs.cover_dsc = &g_cover_dsc;
+        shelf_wps_xml_update(g_wps_xml, &xs);
+        return;
+    }
     const char * title = (have_track && st->title[0]) ? st->title : "未播放";
     lv_label_set_text(g_wps_title, title);
     char artist[256] = "Shelf 音乐";
@@ -6702,6 +6818,36 @@ static void wps_close_anim_done(lv_anim_t * a)
 
 static void open_wps(void)
 {
+    const char * xml_sel = shelf_wps_xml_selected();
+    bool want_xml = xml_sel && xml_sel[0];
+    bool need_xml_rebuild = g_wps_root &&
+        (want_xml ? (!g_wps_xml_mode || strcmp(g_wps_xml_path, xml_sel) != 0) : g_wps_xml_mode);
+    if (need_xml_rebuild) {
+        lv_obj_delete(g_wps_root);
+        g_wps_root = NULL;
+        g_wps_xml_mode = false;
+        g_wps_xml_path[0] = '\0';
+        if (g_wps_xml) {
+            shelf_wps_xml_destroy(g_wps_xml);
+            g_wps_xml = NULL;
+        }
+        g_wps_cover = NULL;
+        g_wps_cover_img = NULL;
+        g_wps_cover_art = NULL;
+        g_wps_cover_art_label = NULL;
+        g_wps_cover_title = NULL;
+        g_wps_title = NULL;
+        g_wps_artist = NULL;
+        g_wps_lyrics_panel = NULL;
+        for (int i = 0; i < LYRIC_SLOTS; i++) g_wps_lyrics_labels[i] = NULL;
+        g_wps_lyrics_msg = NULL;
+        g_wps_play_icon = NULL;
+        g_wps_progress_fill = NULL;
+        g_wps_elapsed = NULL;
+        g_wps_total = NULL;
+        g_wps_back_btn = NULL;
+        g_wps_queue_btn = NULL;
+    }
     if (!g_wps_root) wps_build();
     if (!g_wps_root) return;
     maybe_restore_last_queue();
@@ -7662,6 +7808,12 @@ void shelf_music_ui_reset(void)
     g_home_hero_cover_key[0] = '\0';
     g_home_hero_cover_src[0] = '\0';
     g_home_tracks_built = false;
+    if (g_wps_xml) {
+        shelf_wps_xml_destroy(g_wps_xml);
+        g_wps_xml = NULL;
+    }
+    g_wps_xml_mode = false;
+    g_wps_xml_path[0] = '\0';
     g_wps_root = NULL;
     g_wps_cover = NULL;
     g_wps_cover_img = NULL;

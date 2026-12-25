@@ -49,11 +49,14 @@ include $(OPUS_DIR)/silk_sources.mk
 
 HOST_CFLAGS := -O2 -g -Wall -DLV_CONF_INCLUDE_SIMPLE -DHOST_PREVIEW \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
-	-Ithird_party/alac
+	-Ithird_party/alac -Ithird_party/lv_xml/src/others/xml \
+	-I$(LVGL_DIR)/src/others/translation
 TARGET_ARCH_CFLAGS := -O2 -g -Wall -march=mips32r2 -mabi=32 -mfp32 -mno-odd-spreg -ffp-contract=off
 TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -DLV_CONF_INCLUDE_SIMPLE -DSHELF_TARGET_AUDIO_DECODERS \
 	-I. -I$(LVGL_DIR) -I$(LVGL_DIR)/src -Ithird_party/dr_libs -Ithird_party/stb_vorbis \
 	-Ithird_party/alac -Ithird_party/tinyalsa/include -Ithird_party/tinyalsa/src \
+	-Ithird_party/lv_xml/src/others/xml \
+	-I$(LVGL_DIR)/src/others/translation \
 	-I$(DBUS_CONFIG_DIR) -I$(DBUS_DIR) -I$(JPEG_CONFIG_DIR) -I$(JPEG_DIR) \
 	$(FAAD2_INC) $(OPUS_INC) $(OPUSFILE_INC)
 
@@ -117,6 +120,15 @@ LVGL_SRCS := $(sort $(shell find $(LVGL_DIR)/src -name '*.c'))
 HOST_LVGL_OBJS := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD_HOST)/lvgl/%.o,$(LVGL_SRCS))
 TARGET_LVGL_OBJS := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD_TARGET)/lvgl/%.o,$(LVGL_SRCS))
 
+# LVGL 9.5 removed the upstream XML engine. Compas's LVGL 9.4 backport is
+# vendored under third_party/lv_xml (Expat is bundled inside it).
+LV_XML_DIR := third_party/lv_xml
+LV_XML_SRCS := $(sort $(filter-out %/lv_xml_test.c %/xmltok_impl.c %/xmltok_ns.c, \
+	$(shell find $(LV_XML_DIR)/src -name '*.c')))
+LV_XML_CFLAGS := -Os -I$(LVGL_DIR)/src/others/translation
+HOST_LV_XML_OBJS := $(patsubst $(LV_XML_DIR)/src/%.c,$(BUILD_HOST)/lv_xml/%.o,$(LV_XML_SRCS))
+TARGET_LV_XML_OBJS := $(patsubst $(LV_XML_DIR)/src/%.c,$(BUILD_TARGET)/lv_xml/%.o,$(LV_XML_SRCS))
+
 TINYALSA_SRCS := $(sort $(shell find third_party/tinyalsa/src -name '*.c'))
 TARGET_TINYALSA_OBJS := $(patsubst third_party/tinyalsa/src/%.c,$(BUILD_TARGET)/tinyalsa/%.o,$(TINYALSA_SRCS))
 
@@ -144,7 +156,7 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_artist.c src/shelf_database.c src/shelf_ui_config.c src/shelf_embedded.c src/shelf_lyrics.c \
 	src/shelf_music_style.c src/shelf_blur.c src/shelf_drawer.c src/shelf_fx_ui.c \
 	src/shelf_power.c src/shelf_battery.c src/shelf_keys.c src/shelf_ime.c \
-	src/shelf_notes.c src/shelf_clock.c src/shelf_video_launcher.c src/shelf_wps.c \
+	src/shelf_notes.c src/shelf_clock.c src/shelf_video_launcher.c src/shelf_wps.c src/shelf_wps_xml.c \
 	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c src/shelf_wallpaper.c \
 	src/shelf_lockscreen.c \
 	src/shelf_net.c src/shelf_wifi.c src/shelf_bt.c src/shelf_otg.c \
@@ -232,6 +244,14 @@ $(BUILD_HOST)/lvgl/%.o: $(LVGL_DIR)/src/%.c
 $(BUILD_TARGET)/lvgl/%.o: $(LVGL_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c $< -o $@
+
+$(BUILD_HOST)/lv_xml/%.o: $(LV_XML_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) $(LV_XML_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/lv_xml/%.o: $(LV_XML_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) $(LV_XML_CFLAGS) -c $< -o $@
 
 $(BUILD_TARGET)/tinyalsa/%.o: third_party/tinyalsa/src/%.c
 	@mkdir -p $(dir $@)
@@ -325,7 +345,7 @@ $(BUILD_TARGET)/emu/%.o: src/emu/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(PYMO_TARGET_CFLAGS) -c $< -o $@
 
-$(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_CJSON)
+$(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_LV_XML_OBJS) $(HOST_CJSON)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
@@ -334,7 +354,7 @@ $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
 $(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST) $(HOST_ALAC_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
-$(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_CJSON) $(TARGET_DBUS_OBJS) $(TARGET_JPEG_OBJS)
+$(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_LV_XML_OBJS) $(TARGET_CJSON) $(TARGET_DBUS_OBJS) $(TARGET_JPEG_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)

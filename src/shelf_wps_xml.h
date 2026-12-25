@@ -1,0 +1,58 @@
+#ifndef SHELF_WPS_XML_H
+#define SHELF_WPS_XML_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "lvgl.h"
+#include "shelf_lyrics.h"
+
+typedef struct shelf_wps_xml shelf_wps_xml_t;
+
+typedef struct {
+    void (*cover_clicked)(void * user);
+    void (*play)(void * user);
+    void (*prev)(void * user);
+    void (*next)(void * user);
+    void (*seek)(void * user, uint64_t ms);
+    void (*order)(void * user);
+    void (*more)(void * user);
+    void (*dismiss)(void * user);
+    void * user;
+} shelf_wps_xml_ops_t;
+
+typedef struct {
+    const char * title;
+    const char * artist;
+    const char * album;
+    const char * format;
+    bool have_track;
+    bool playing;
+    uint64_t position_ms;
+    uint64_t duration_ms;
+    int track_no;
+    int total;
+    const shelf_lyrics_t * lyrics;
+    const char * lyrics_key;
+    const char * cover_path;
+    const lv_image_dsc_t * cover_dsc;
+    bool cover_pixels;
+    bool cover_valid;
+} shelf_wps_xml_state_t;
+
+void shelf_wps_xml_init(void);
+int shelf_wps_xml_scan(void);
+int shelf_wps_xml_count(void);
+const char * shelf_wps_xml_layout_path(int index);
+const char * shelf_wps_xml_layout_title(int index);
+const char * shelf_wps_xml_selected(void);
+void shelf_wps_xml_select(const char * path);
+
+shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
+                                       const shelf_wps_xml_ops_t * ops);
+void shelf_wps_xml_destroy(shelf_wps_xml_t * xml);
+lv_obj_t * shelf_wps_xml_root(shelf_wps_xml_t * xml);
+void shelf_wps_xml_update(shelf_wps_xml_t * xml, const shelf_wps_xml_state_t * state);
+void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * xml, bool open, bool animate);
+
+#endif

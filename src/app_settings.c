@@ -17,6 +17,7 @@
 #include "shelf_otg.h"
 #include "shelf_wifi.h"
 #include "shelf_wps.h"
+#include "shelf_wps_xml.h"
 #include "shelf_icon.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -42,6 +43,7 @@ enum {
     PAGE_ARTIST,
     PAGE_MUSIC_UI,
     PAGE_WPS,
+    PAGE_WPS_XML,
     PAGE_KEYS,
     PAGE_WIFI,
     PAGE_BT,
@@ -136,6 +138,7 @@ static void build_play_page(void);
 static void build_artist_page(void);
 static void build_music_ui_page(void);
 static void build_wps_page(void);
+static void build_wps_xml_page(void);
 static void build_keys_page(void);
 static void build_wifi_page(void);
 static void build_bt_page(void);
@@ -510,6 +513,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_ARTIST) build_artist_page();
     else if (g_page == PAGE_MUSIC_UI) build_music_ui_page();
     else if (g_page == PAGE_WPS) build_wps_page();
+    else if (g_page == PAGE_WPS_XML) build_wps_xml_page();
     else if (g_page == PAGE_KEYS) build_keys_page();
     else if (g_page == PAGE_WIFI) build_wifi_page();
     else if (g_page == PAGE_BT) build_bt_page();
@@ -1992,7 +1996,90 @@ static void wps_cb(lv_event_t * e)
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     if (idx < 0 || idx >= SHELF_WPS_COUNT) return;
     shelf_wps_set(idx);
+    shelf_wps_xml_select("");
     wps_apply_marks(idx);
+}
+
+static lv_obj_t * g_wps_xml_rows[48];
+static lv_obj_t * g_wps_xml_marks[48];
+
+static void wps_xml_open_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    request_page(PAGE_WPS_XML);
+}
+
+static void wps_xml_select_cb(lv_event_t * e)
+{
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= 48) return;
+    const char * path = shelf_wps_xml_layout_path(idx);
+    if (!path || !path[0]) return;
+    shelf_wps_xml_select(path);
+    for (int i = 0; i < 48; i++) {
+        if (g_wps_xml_rows[i])
+            lv_obj_set_style_bg_opa(g_wps_xml_rows[i], i == idx ? 20 : 8, 0);
+        if (g_wps_xml_marks[i])
+            lv_obj_set_style_text_opa(g_wps_xml_marks[i],
+                                      i == idx ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void build_wps_xml_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("Compas XML 布局");
+    for (int i = 0; i < 48; i++) {
+        g_wps_xml_rows[i] = NULL;
+        g_wps_xml_marks[i] = NULL;
+    }
+    int count = shelf_wps_xml_count();
+    const char * selected = shelf_wps_xml_selected();
+    if (count <= 0) {
+        lv_obj_t * none = lv_label_create(sc);
+        lv_label_set_text(none,
+            "未找到 Compas 布局。请把插件放到卡根目录 .plugins/<插件>/player_layouts/ 下。");
+        set_font(none, g_font_14);
+        lv_label_set_long_mode(none, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(none, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(none, 30, 170);
+        lv_obj_set_size(none, 420, 120);
+        return;
+    }
+    for (int i = 0; i < count && i < 48; i++) {
+        const char * path = shelf_wps_xml_layout_path(i);
+        bool on = selected && selected[0] && strcmp(selected, path) == 0;
+        lv_obj_t * row = ui_obj(sc, 20, 160 + i * 78, 440, 68);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_bg_opa(row, on ? 20 : 8, 0);
+        lv_obj_set_style_radius(row, 18, 0);
+        lv_obj_add_event_cb(row, wps_xml_select_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_wps_xml_rows[i] = row;
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, shelf_wps_xml_layout_title(i));
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(title, 20, 10);
+        lv_obj_set_size(title, 330, 24);
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, path);
+        set_font(sub, g_font_12);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(sub, 20, 36);
+        lv_obj_set_size(sub, 330, 18);
+        lv_obj_t * mark = lv_label_create(row);
+        lv_label_set_text(mark, "已选");
+        set_font(mark, g_font_12);
+        lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_text_opa(mark, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(mark, 380, 26);
+        g_wps_xml_marks[i] = mark;
+    }
 }
 
 static void build_wps_page(void)
@@ -2041,6 +2128,28 @@ static void build_wps_page(void)
         lv_obj_set_pos(mark, 386, 34);
         g_wps_marks[i] = mark;
     }
+
+    lv_obj_t * xmlrow = ui_obj(g_root, 20, 496, 440, 78);
+    lv_obj_add_flag(xmlrow, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(xmlrow, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(xmlrow, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_bg_opa(xmlrow,
+                            shelf_wps_xml_selected()[0] ? 20 : 8, 0);
+    lv_obj_set_style_radius(xmlrow, 18, 0);
+    lv_obj_add_event_cb(xmlrow, wps_xml_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * xt = lv_label_create(xmlrow);
+    lv_label_set_text(xt, "Compas XML 布局");
+    set_font(xt, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(xt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(xt, 22, 12);
+    lv_obj_t * xs = lv_label_create(xmlrow);
+    const char * selpath = shelf_wps_xml_selected();
+    lv_label_set_text(xs, selpath && selpath[0] ? selpath : "从卡内 .plugins 选择 Compas 布局");
+    set_font(xs, g_font_12);
+    lv_label_set_long_mode(xs, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(xs, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(xs, 22, 42);
+    lv_obj_set_size(xs, 380, 20);
 }
 
 static void key_binding_refresh_row(int key, int gesture)

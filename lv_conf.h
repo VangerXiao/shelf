@@ -218,7 +218,7 @@
  * LVGL 9.5's own headers ignore it. The observer (subjects) is on by
  * default in 9.5; the XML engine requires it. */
 #define LV_USE_OBJ_NAME 1
-#define LV_USE_XML 0
+#define LV_USE_XML 1
 
 /* Platform-specific driver settings */
 #ifdef HOST_PREVIEW

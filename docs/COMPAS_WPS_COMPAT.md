@@ -22,6 +22,31 @@ A temporary worktree (`D:/repos/shelf-xml-poc`) vendored Compas's
 - The worktree only proves engine integration. Layout scanning, role binding,
   asset aliases, timelines, and the picker are not implemented yet.
 
+## Implementation status (2026-12-25)
+
+Shelf now loads Compas XML player layouts directly:
+
+- `third_party/lv_xml` is vendored and `LV_USE_XML=1`; target binary grows by
+  roughly 210 KB.
+- `src/shelf_wps_xml.c` scans `/card/.plugins/<plugin>/player_layouts/` (and
+  `SHELF_ROOT/.plugins`) for base (R1 480x800) XML layouts.
+- Settings → 播放界面 → **Compas XML 布局** lists discovered layouts and saves
+  the choice to `/wps_xml.cfg`.
+- The role binder covers `cover_card`, `cover_img`, `title`, `artist`,
+  `album`, `play_btn`, `play_circle`, `prev_btn`, `next_btn`, `order_btn`,
+  `more_btn`, `dismiss_btn`, `progress_slider` (slider/arc), `pos_label`,
+  `dur_label`, `song_count`, `format_badge`, `quality_pill`, `favorite_*`,
+  `background_img`, `cover_thumbnail`, `lyrics_area`, `lyrics_active`,
+  `lyrics_dim`, and `lyrics_toggle`.
+- `lyrics_open`/`lyrics_close` timelines play on cover tap; layouts without a
+  `lyrics_area` get a fallback lyrics overlay.
+- Built-in Compas/classic/minimal layouts remain as fallback. Invalid XML falls
+  back automatically.
+- Known limits: `compas_action` plugin actions are no-ops; only the standard
+  transport/mode/queue/close actions are bound; custom images are read from the
+  `<layout>/` folder next to the XML; `compas_scrim_*` constants have defaults
+  and layouts that rely on newer scrim animations are only approximated.
+
 ## Short answer
 
 - Compás WPS layouts are **not `.wps` files**. They are **LVGL XML
