@@ -6250,6 +6250,8 @@ static void wps_apply_layout(void)
 static void wps_set_lyrics_mode(bool lyrics, bool animate)
 {
     if (!g_wps_root) return;
+    if (lyrics && g_wps_xml_mode && g_wps_xml && !shelf_wps_xml_lyrics_enabled(g_wps_xml))
+        return;
     g_wps_lyrics_mode = lyrics;
     if (g_wps_xml_mode && g_wps_xml) {
         shelf_wps_xml_set_lyrics(g_wps_xml, lyrics, animate);

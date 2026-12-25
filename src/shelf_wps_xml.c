@@ -95,6 +95,8 @@ struct shelf_wps_xml {
     uint16_t * full_pixels;
     lv_image_dsc_t full_dsc;
     bool full_active;
+    bool lyrics_enabled;
+    bool full_lyrics;
     shelf_wps_xml_ops_t ops;
     xml_roles_t roles;
     lv_anim_timeline_t * open_tl;
@@ -432,7 +434,7 @@ static void xml_seek_cb(lv_event_t * e)
 
 static void xml_scroll_event_cb(lv_event_t * e)
 {
-    (void) e;
+    xml_cover_cb(e);
 }
 
 static void xml_lyrics_reset(xml_roles_t * r)
@@ -563,6 +565,52 @@ static lv_anim_timeline_t * xml_find_timeline(lv_obj_t * root, const char * name
     return NULL;
 }
 
+static bool xml_has_local_prop(lv_obj_t * obj, lv_style_prop_t prop)
+{
+    lv_style_value_t v;
+    return lv_obj_get_local_style_prop(obj, prop, &v, 0) == LV_STYLE_RES_FOUND;
+}
+
+/* Compas runs a dark theme, so XML widgets that omit colors expect light text
+ * and a dark/transparent backdrop. Shelf does not install that theme; apply
+ * the same defaults only to the XML tree so the rest of the UI is untouched. */
+static void xml_prepare_children(lv_obj_t * parent)
+{
+    uint32_t n = lv_obj_get_child_count(parent);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t) i);
+        if (!child) continue;
+        if (!xml_has_local_prop(child, LV_STYLE_BG_COLOR)) {
+            lv_opa_t opa = lv_obj_get_style_bg_opa(child, 0);
+            if (opa > LV_OPA_TRANSP)
+                lv_obj_set_style_bg_color(child, lv_color_hex(0x090d11), 0);
+        }
+        xml_prepare_children(child);
+    }
+}
+
+static void xml_prepare_root(shelf_wps_xml_t * x)
+{
+    if (!x || !x->root || !x->xml_root) return;
+    lv_obj_set_style_text_color(x->root, lv_color_hex(0xf2f3f4), 0);
+    if (!xml_has_local_prop(x->xml_root, LV_STYLE_TEXT_COLOR))
+        lv_obj_set_style_text_color(x->xml_root, lv_color_hex(0xf2f3f4), 0);
+
+    lv_opa_t opa = lv_obj_get_style_bg_opa(x->xml_root, 0);
+    if (opa > LV_OPA_TRANSP) {
+        bool transparent = false;
+        if (!xml_has_local_prop(x->xml_root, LV_STYLE_BG_COLOR)) {
+            transparent = true;
+        } else {
+            lv_color_t bg = lv_obj_get_style_bg_color(x->xml_root, 0);
+            if ((lv_color_to_u32(bg) & 0xffffffu) == 0x090d11u) transparent = true;
+        }
+        if (transparent)
+            lv_obj_set_style_bg_opa(x->xml_root, LV_OPA_TRANSP, 0);
+    }
+    xml_prepare_children(x->xml_root);
+}
+
 shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
                                        const shelf_wps_xml_ops_t * ops)
 {
@@ -619,6 +667,9 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
         return NULL;
     }
     x->ops = ops ? *ops : (shelf_wps_xml_ops_t) {0};
+    x->lyrics_enabled = true;
+    const char * lyrics_const = scope ? lv_xml_get_const(scope, "compas_lyrics_enabled") : NULL;
+    if (lyrics_const && strcmp(lyrics_const, "false") == 0) x->lyrics_enabled = false;
     snprintf(x->path, sizeof(x->path), "%s", path);
     xml_roles_t * r = &x->roles;
     xml_lyrics_reset(r);
@@ -654,6 +705,7 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     lv_obj_set_size(x->xml_root, 480, 800);
     lv_obj_clear_flag(x->xml_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_move_foreground(x->xml_root);
+    xml_prepare_root(x);
 
     r->card = role(x->xml_root, "cover_card");
     r->cover = role(x->xml_root, "cover_img");
@@ -703,13 +755,22 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     bind_click(r->more, xml_more_cb, x);
     bind_click(r->dismiss, xml_dismiss_cb, x);
     if (r->progress) {
-        lv_obj_add_flag(r->progress, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(r->progress, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_add_event_cb(r->progress, xml_seek_cb, LV_EVENT_VALUE_CHANGED, x);
+        /* A full-screen arc (Orbit/Gallery) sits above the cover. Respect its
+         * XML clickable flag instead of forcing it to steal cover taps. */
+        if (lv_obj_check_type(r->progress, &lv_arc_class))
+            lv_obj_clear_flag(r->progress, LV_OBJ_FLAG_CLICKABLE);
+        if (lv_obj_has_flag(r->progress, LV_OBJ_FLAG_CLICKABLE)) {
+            lv_obj_clear_flag(r->progress, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            lv_obj_add_event_cb(r->progress, xml_seek_cb, LV_EVENT_VALUE_CHANGED, x);
+        }
     }
-    if (r->title) lv_label_set_long_mode(r->title, LV_LABEL_LONG_MODE_DOTS);
-    if (r->artist) lv_label_set_long_mode(r->artist, LV_LABEL_LONG_MODE_DOTS);
-    if (r->album) lv_label_set_long_mode(r->album, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_t * one_line[] = { r->title, r->artist, r->album };
+    for (size_t i = 0; i < sizeof(one_line) / sizeof(one_line[0]); i++) {
+        if (!one_line[i]) continue;
+        const lv_font_t * font = lv_obj_get_style_text_font(one_line[i], 0);
+        if (font) lv_obj_set_height(one_line[i], lv_font_get_line_height(font));
+        lv_label_set_long_mode(one_line[i], LV_LABEL_LONG_MODE_DOTS);
+    }
 
     if (r->lyrics_area) {
         lv_obj_add_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);
@@ -719,6 +780,11 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     }
     shelf_log("wps xml: clicks bound");
     xml_create_lyrics_area(r, x->root);
+    if (r->lyrics_owned && r->lyrics_area) {
+        lv_obj_add_flag(r->lyrics_area, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(r->lyrics_area, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(r->lyrics_area, xml_scroll_event_cb, LV_EVENT_CLICKED, x);
+    }
     shelf_log("wps xml: lyrics area built");
 
     (void) scope;
@@ -845,6 +911,51 @@ static bool xml_make_full_cover(const lv_image_dsc_t * dsc, uint16_t * out)
     return true;
 }
 
+/* Fullbleed stacks 24 full-width black scrim layers over the screen-size
+ * cover. Baking their combined alpha into the pre-scaled cover turns every
+ * full-screen redraw into one image blit instead of 25 alpha blends. */
+static void xml_bake_full_scrims(shelf_wps_xml_t * x)
+{
+    if (!x || !x->full_pixels || !x->xml_root) return;
+    uint8_t alpha[800];
+    memset(alpha, 0, sizeof(alpha));
+    lv_area_t root_area;
+    lv_obj_get_coords(x->xml_root, &root_area);
+    uint32_t count = lv_obj_get_child_count(x->xml_root);
+    for (uint32_t i = 0; i < count; i++) {
+        lv_obj_t * child = lv_obj_get_child(x->xml_root, (int32_t) i);
+        if (!child) continue;
+        const char * name = lv_obj_get_name(child);
+        if (!name || strncmp(name, "scrim_", 6) != 0) continue;
+        lv_opa_t opa = lv_obj_get_style_bg_opa(child, 0);
+        if (opa == LV_OPA_TRANSP) continue;
+        lv_area_t a;
+        lv_obj_get_coords(child, &a);
+        int y1 = (int) a.y1 - (int) root_area.y1;
+        int y2 = (int) a.y2 - (int) root_area.y1;
+        if (y2 < 0 || y1 >= 800) continue;
+        if (y1 < 0) y1 = 0;
+        if (y2 > 799) y2 = 799;
+        for (int y = y1; y <= y2; y++) {
+            uint32_t inv = 255u - alpha[y];
+            alpha[y] = (uint8_t) (255u - (inv * (255u - opa)) / 255u);
+        }
+        lv_obj_add_flag(child, LV_OBJ_FLAG_HIDDEN);
+    }
+    for (int y = 0; y < 800; y++) {
+        if (!alpha[y]) continue;
+        uint32_t f = 255u - alpha[y];
+        uint16_t * row = x->full_pixels + (size_t) y * 480;
+        for (int px = 0; px < 480; px++) {
+            uint16_t p = row[px];
+            uint32_t r = ((p >> 11) & 31) * f / 255u;
+            uint32_t g = ((p >> 5) & 63) * f / 255u;
+            uint32_t b = (p & 31) * f / 255u;
+            row[px] = (uint16_t) ((r << 11) | (g << 5) | b);
+        }
+    }
+}
+
 static bool xml_set_cover(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
 {
     xml_roles_t * r = &x->roles;
@@ -864,6 +975,7 @@ static bool xml_set_cover(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
             if (!x->full_pixels)
                 x->full_pixels = (uint16_t *) malloc(480u * 800u * 2u);
             if (x->full_pixels && xml_make_full_cover(st->cover_dsc, x->full_pixels)) {
+                xml_bake_full_scrims(x);
                 memset(&x->full_dsc, 0, sizeof(x->full_dsc));
                 x->full_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
                 x->full_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
@@ -1140,6 +1252,16 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
     }
 }
 
+static void xml_set_main_visible(xml_roles_t * r, bool visible)
+{
+    lv_obj_t * main_objs[] = { r->card, r->title, r->artist, r->album };
+    for (size_t i = 0; i < sizeof(main_objs) / sizeof(main_objs[0]); i++) {
+        if (!main_objs[i]) continue;
+        if (visible) lv_obj_remove_flag(main_objs[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(main_objs[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void xml_set_controls_visible(xml_roles_t * r, bool visible)
 {
     lv_obj_t * controls[] = {
@@ -1154,11 +1276,19 @@ static void xml_set_controls_visible(xml_roles_t * r, bool visible)
     }
 }
 
+bool shelf_wps_xml_lyrics_enabled(shelf_wps_xml_t * x)
+{
+    return x && x->lyrics_enabled;
+}
+
 void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * x, bool open, bool animate)
 {
     if (!x) return;
     xml_roles_t * r = &x->roles;
     r->lyrics_open = open;
+    bool full_lyrics = open && r->lyrics_owned && !x->open_tl;
+    x->full_lyrics = full_lyrics;
+    xml_set_main_visible(r, !full_lyrics);
     xml_set_controls_visible(r, !open);
     if (r->lyrics_area) {
         if (open) lv_obj_remove_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);

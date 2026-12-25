@@ -55,5 +55,6 @@ void shelf_wps_xml_destroy(shelf_wps_xml_t * xml);
 lv_obj_t * shelf_wps_xml_root(shelf_wps_xml_t * xml);
 void shelf_wps_xml_update(shelf_wps_xml_t * xml, const shelf_wps_xml_state_t * state);
 void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * xml, bool open, bool animate);
+bool shelf_wps_xml_lyrics_enabled(shelf_wps_xml_t * xml);
 
 #endif

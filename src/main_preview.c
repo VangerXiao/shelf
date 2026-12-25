@@ -586,9 +586,11 @@ int main(int argc, char ** argv)
         click_at(240, 300);
         advance(600);
         save(dir, "cycle_lyrics.raw");
-        click_at(32, 80);
+        click_at(240, 300);
         advance(600);
         save(dir, "cycle_closed.raw");
+        click_at(32, 80);
+        advance(600);
         shelf_music_ui_preview_wps();
         advance(600);
         save(dir, "cycle_reopen.raw");
