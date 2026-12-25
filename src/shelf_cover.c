@@ -3,6 +3,12 @@
 
 #include "libs/tjpgd/tjpgd.h"
 
+#ifndef HOST_PREVIEW
+#include <stdio.h>
+#include <setjmp.h>
+#include <jpeglib.h>
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,8 +174,8 @@ static int jpg_mem_out(JDEC * jd, void * bitmap, JRECT * rect)
     return 1;
 }
 
-bool shelf_cover_decode_jpeg_mem(const uint8_t * data, size_t size, int side,
-                                 uint16_t * out)
+static bool cover_decode_jpeg_mem_tjpgd(const uint8_t * data, size_t size,
+                                        int side, uint16_t * out)
 {
     if (!data || size < 4 || !out || side <= 0 || side > 512) return false;
 
@@ -243,6 +249,103 @@ bool shelf_cover_decode_jpeg_mem(const uint8_t * data, size_t size, int side,
     }
     free(rgb);
     return true;
+}
+
+#ifndef HOST_PREVIEW
+typedef struct {
+    struct jpeg_error_mgr pub;
+    jmp_buf jump;
+} cover_jpeg_err_t;
+
+static void cover_jpeg_error_exit(j_common_ptr cinfo)
+{
+    cover_jpeg_err_t * err = (cover_jpeg_err_t *) cinfo->err;
+    longjmp(err->jump, 1);
+}
+
+static bool cover_decode_jpeg_mem_libjpeg(const uint8_t * data, size_t size,
+                                          int side, uint16_t * out)
+{
+    struct jpeg_decompress_struct cinfo;
+    cover_jpeg_err_t err;
+    memset(&cinfo, 0, sizeof(cinfo));
+    memset(&err, 0, sizeof(err));
+    cinfo.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = cover_jpeg_error_exit;
+    uint8_t * volatile rgb = NULL;
+    volatile bool created = false;
+    if (setjmp(err.jump)) {
+        free(rgb);
+        if (created) jpeg_destroy_decompress(&cinfo);
+        return false;
+    }
+    jpeg_create_decompress(&cinfo);
+    created = true;
+    jpeg_mem_src(&cinfo, data, (unsigned long) size);
+    jpeg_read_header(&cinfo, TRUE);
+    cinfo.out_color_space = JCS_RGB;
+    unsigned denom = 1;
+    while (denom < 8 &&
+           (cinfo.image_width / denom > (unsigned) side * 4u ||
+            cinfo.image_height / denom > (unsigned) side * 4u))
+        denom <<= 1;
+    cinfo.scale_num = 1;
+    cinfo.scale_denom = denom;
+    jpeg_start_decompress(&cinfo);
+    int sw = (int) cinfo.output_width;
+    int sh = (int) cinfo.output_height;
+    if (sw <= 0 || sh <= 0 || sw > 4096 || sh > 4096) {
+        jpeg_destroy_decompress(&cinfo);
+        created = false;
+        return false;
+    }
+    rgb = (uint8_t *) malloc((size_t) sw * (size_t) sh * 3u);
+    if (!rgb) {
+        jpeg_destroy_decompress(&cinfo);
+        created = false;
+        return false;
+    }
+    while (cinfo.output_scanline < cinfo.output_height) {
+        JSAMPROW row = rgb + (size_t) cinfo.output_scanline * (size_t) sw * 3u;
+        if (jpeg_read_scanlines(&cinfo, &row, 1) != 1) {
+            free(rgb);
+            jpeg_destroy_decompress(&cinfo);
+            created = false;
+            return false;
+        }
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    created = false;
+    int square = sw < sh ? sw : sh;
+    int ox = (sw - square) / 2;
+    int oy = (sh - square) / 2;
+    for (int y = 0; y < side; y++) {
+        int sy = oy + (int) (((int64_t) (2 * y + 1) * square) / (2 * side));
+        if (sy >= oy + square) sy = oy + square - 1;
+        for (int x = 0; x < side; x++) {
+            int sx = ox + (int) (((int64_t) (2 * x + 1) * square) / (2 * side));
+            if (sx >= ox + square) sx = ox + square - 1;
+            const uint8_t * p = rgb + ((size_t) sy * (size_t) sw + (size_t) sx) * 3u;
+            out[(size_t) y * (size_t) side + (size_t) x] =
+                (uint16_t) (((p[0] >> 3) << 11) |
+                            ((p[1] >> 2) << 5) | (p[2] >> 3));
+        }
+    }
+    free(rgb);
+    return true;
+}
+#endif
+
+bool shelf_cover_decode_jpeg_mem(const uint8_t * data, size_t size, int side,
+                                 uint16_t * out)
+{
+    if (cover_decode_jpeg_mem_tjpgd(data, size, side, out)) return true;
+#ifndef HOST_PREVIEW
+    return cover_decode_jpeg_mem_libjpeg(data, size, side, out);
+#else
+    return false;
+#endif
 }
 
 bool shelf_cover_decode_jpeg_file(const char * path, int side, uint16_t * out)

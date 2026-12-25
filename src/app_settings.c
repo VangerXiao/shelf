@@ -2597,7 +2597,10 @@ static void bt_update_art(const char * path)
     if (g_bt_art_ph) lv_obj_clear_flag(g_bt_art_ph, LV_OBJ_FLAG_HIDDEN);
     if (!path[0]) return;
     if (shelf_cover_is_jpeg_file(path)) {
-        if (!shelf_cover_decode_jpeg_file(path, 92, g_bt_art_pixels)) return;
+        if (!shelf_cover_decode_jpeg_file(path, 92, g_bt_art_pixels)) {
+            shelf_log("bt: DAC cover decode failed: %s", path);
+            return;
+        }
         memset(&g_bt_art_dsc, 0, sizeof(g_bt_art_dsc));
         g_bt_art_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
         g_bt_art_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
