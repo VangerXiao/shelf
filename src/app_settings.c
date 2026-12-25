@@ -87,6 +87,8 @@ static lv_obj_t * g_style_rows[3];
 static lv_obj_t * g_style_marks[3];
 static lv_obj_t * g_wps_rows[SHELF_WPS_COUNT];
 static lv_obj_t * g_wps_marks[SHELF_WPS_COUNT];
+static lv_obj_t * g_wps_xml_rows[48];
+static lv_obj_t * g_wps_xml_marks[48];
 static lv_obj_t * g_key_rows[SHELF_KEY_COUNT][3];
 static lv_obj_t * g_key_action_labels[SHELF_KEY_COUNT][3];
 static lv_obj_t * g_search_ta;
@@ -1924,6 +1926,13 @@ static void style_cb(lv_event_t * e)
     style_apply_marks(idx);
 }
 
+static void music_ui_wps_open_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    request_page(PAGE_WPS);
+}
+
 static void build_music_ui_page(void)
 {
     build_header("音乐界面", "选择音乐主界面外观");
@@ -1978,6 +1987,26 @@ static void build_music_ui_page(void)
         lv_obj_set_pos(mark, 386, 32);
         g_style_marks[i] = mark;
     }
+
+    lv_obj_t * wpsrow = ui_obj(g_root, 20, 462, 440, 82);
+    lv_obj_add_flag(wpsrow, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(wpsrow, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(wpsrow, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_bg_opa(wpsrow, 8, 0);
+    lv_obj_set_style_radius(wpsrow, 20, 0);
+    lv_obj_add_event_cb(wpsrow, music_ui_wps_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * wt = lv_label_create(wpsrow);
+    lv_label_set_text(wt, "正在播放界面 (WPS)");
+    set_font(wt, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(wt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(wt, 22, 12);
+    lv_obj_t * ws = lv_label_create(wpsrow);
+    lv_label_set_text(ws, "内置布局 + 卡内 Compas XML 布局");
+    set_font(ws, g_font_12);
+    lv_obj_set_style_text_color(ws, lv_color_hex(LIGHT_MUTED), 0);
+    lv_label_set_long_mode(ws, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(ws, 22, 46);
+    lv_obj_set_size(ws, 350, 18);
 }
 
 static void wps_apply_marks(int sel)
@@ -1991,6 +2020,20 @@ static void wps_apply_marks(int sel)
     }
 }
 
+static void wps_xml_apply_marks(const char * path)
+{
+    for (int i = 0; i < 48; i++) {
+        if (g_wps_xml_rows[i]) {
+            bool on = path && path[0] && strcmp(path, shelf_wps_xml_layout_path(i)) == 0;
+            lv_obj_set_style_bg_opa(g_wps_xml_rows[i], on ? 20 : 8, 0);
+        }
+        if (g_wps_xml_marks[i]) {
+            bool on = path && path[0] && strcmp(path, shelf_wps_xml_layout_path(i)) == 0;
+            lv_obj_set_style_text_opa(g_wps_xml_marks[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        }
+    }
+}
+
 static void wps_cb(lv_event_t * e)
 {
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
@@ -1998,16 +2041,7 @@ static void wps_cb(lv_event_t * e)
     shelf_wps_set(idx);
     shelf_wps_xml_select("");
     wps_apply_marks(idx);
-}
-
-static lv_obj_t * g_wps_xml_rows[48];
-static lv_obj_t * g_wps_xml_marks[48];
-
-static void wps_xml_open_cb(lv_event_t * e)
-{
-    lv_event_stop_bubbling(e);
-    nav_push(g_page);
-    request_page(PAGE_WPS_XML);
+    wps_xml_apply_marks("");
 }
 
 static void wps_xml_select_cb(lv_event_t * e)
@@ -2017,13 +2051,8 @@ static void wps_xml_select_cb(lv_event_t * e)
     const char * path = shelf_wps_xml_layout_path(idx);
     if (!path || !path[0]) return;
     shelf_wps_xml_select(path);
-    for (int i = 0; i < 48; i++) {
-        if (g_wps_xml_rows[i])
-            lv_obj_set_style_bg_opa(g_wps_xml_rows[i], i == idx ? 20 : 8, 0);
-        if (g_wps_xml_marks[i])
-            lv_obj_set_style_text_opa(g_wps_xml_marks[i],
-                                      i == idx ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    }
+    wps_apply_marks(-1);
+    wps_xml_apply_marks(path);
 }
 
 static void build_wps_xml_page(void)
@@ -2085,23 +2114,31 @@ static void build_wps_xml_page(void)
 static void build_wps_page(void)
 {
     build_header("播放界面", "选择正在播放 (WPS) 页面布局");
+    lv_obj_t * sc = build_scroll_content();
 
-    lv_obj_t * desc = lv_label_create(g_root);
-    lv_label_set_text(desc, "每种布局都支持封面/歌词两种模式，点封面进入歌词");
-    set_font(desc, g_font_12);
-    lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(desc, 30, 136);
-    lv_obj_set_width(desc, 430);
-    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
+    for (int i = 0; i < SHELF_WPS_COUNT; i++) {
+        g_wps_rows[i] = NULL;
+        g_wps_marks[i] = NULL;
+    }
+    for (int i = 0; i < 48; i++) {
+        g_wps_xml_rows[i] = NULL;
+        g_wps_xml_marks[i] = NULL;
+    }
+
+    lv_obj_t * h1 = lv_label_create(sc);
+    lv_label_set_text(h1, "内置布局");
+    set_font(h1, g_font_14);
+    lv_obj_set_style_text_color(h1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(h1, 30, 4);
 
     int sel = shelf_wps_get();
     for (int i = 0; i < SHELF_WPS_COUNT; i++) {
-        lv_obj_t * row = ui_obj(g_root, 20, 184 + i * 104, 440, 88);
+        lv_obj_t * row = ui_obj(sc, 20, 36 + i * 78, 440, 70);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), 0);
         lv_obj_set_style_bg_opa(row, i == sel ? 20 : 8, 0);
-        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_set_style_radius(row, 18, 0);
         lv_obj_add_event_cb(row, wps_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
         g_wps_rows[i] = row;
@@ -2110,46 +2147,80 @@ static void build_wps_page(void)
         lv_label_set_text(title, shelf_wps_title(i));
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(title, 22, 12);
+        lv_obj_set_pos(title, 22, 8);
 
         lv_obj_t * sub = lv_label_create(row);
         lv_label_set_text(sub, shelf_wps_subtitle(i));
         set_font(sub, g_font_12);
         lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_pos(sub, 22, 42);
-        lv_obj_set_size(sub, 360, 36);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(sub, 22, 36);
+        lv_obj_set_size(sub, 340, 18);
 
         lv_obj_t * mark = lv_label_create(row);
         lv_label_set_text(mark, "已选");
         set_font(mark, g_font_12);
         lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
         lv_obj_set_style_text_opa(mark, i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_pos(mark, 386, 34);
+        lv_obj_set_pos(mark, 386, 24);
         g_wps_marks[i] = mark;
     }
 
-    lv_obj_t * xmlrow = ui_obj(g_root, 20, 496, 440, 78);
-    lv_obj_add_flag(xmlrow, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(xmlrow, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(xmlrow, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_bg_opa(xmlrow,
-                            shelf_wps_xml_selected()[0] ? 20 : 8, 0);
-    lv_obj_set_style_radius(xmlrow, 18, 0);
-    lv_obj_add_event_cb(xmlrow, wps_xml_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * xt = lv_label_create(xmlrow);
-    lv_label_set_text(xt, "Compas XML 布局");
-    set_font(xt, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(xt, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(xt, 22, 12);
-    lv_obj_t * xs = lv_label_create(xmlrow);
+    lv_obj_t * h2 = lv_label_create(sc);
+    lv_label_set_text(h2, "卡内 Compas XML 布局");
+    set_font(h2, g_font_14);
+    lv_obj_set_style_text_color(h2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(h2, 30, 286);
+
+    int count = shelf_wps_xml_count();
+    if (count > 48) count = 48;
     const char * selpath = shelf_wps_xml_selected();
-    lv_label_set_text(xs, selpath && selpath[0] ? selpath : "从卡内 .plugins 选择 Compas 布局");
-    set_font(xs, g_font_12);
-    lv_label_set_long_mode(xs, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(xs, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(xs, 22, 42);
-    lv_obj_set_size(xs, 380, 20);
+    if (count <= 0) {
+        lv_obj_t * none = lv_label_create(sc);
+        lv_label_set_text(none, "未找到布局。请把插件放到卡根目录 .plugins/<插件>/player_layouts/ 下。");
+        set_font(none, g_font_12);
+        lv_label_set_long_mode(none, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(none, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(none, 30, 324);
+        lv_obj_set_size(none, 420, 80);
+    }
+    for (int i = 0; i < count; i++) {
+        const char * path = shelf_wps_xml_layout_path(i);
+        bool on = selpath && selpath[0] && strcmp(selpath, path) == 0;
+        lv_obj_t * row = ui_obj(sc, 20, 322 + i * 70, 440, 62);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_bg_opa(row, on ? 20 : 8, 0);
+        lv_obj_set_style_radius(row, 18, 0);
+        lv_obj_add_event_cb(row, wps_xml_select_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_wps_xml_rows[i] = row;
+
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, shelf_wps_xml_layout_title(i));
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(title, 20, 6);
+        lv_obj_set_size(title, 330, 22);
+
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, path);
+        set_font(sub, g_font_12);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(sub, 20, 34);
+        lv_obj_set_size(sub, 350, 16);
+
+        lv_obj_t * mark = lv_label_create(row);
+        lv_label_set_text(mark, "已选");
+        set_font(mark, g_font_12);
+        lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_text_opa(mark, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(mark, 386, 22);
+        g_wps_xml_marks[i] = mark;
+    }
 }
 
 static void key_binding_refresh_row(int key, int gesture)

@@ -68,6 +68,19 @@ typedef struct {
     int lyrics_start;
     int lyrics_active_idx;
     bool lyrics_open;
+    char title_cache[256];
+    char artist_cache[160];
+    char album_cache[160];
+    char format_cache[16];
+    char pos_cache[16];
+    char dur_cache[16];
+    char song_cache[24];
+    char cover_key[900];
+    int progress_cache;
+    int play_state;
+    bool progress_valid;
+    bool quality_valid;
+    bool quality_hidden;
 } xml_roles_t;
 
 struct shelf_wps_xml {
@@ -419,6 +432,8 @@ static void xml_lyrics_reset(xml_roles_t * r)
     r->lyrics_key[0] = '\0';
 }
 
+static void xml_label_if_changed(lv_obj_t * label, const char * text);
+
 static void xml_lyrics_set_text(xml_roles_t * r, const shelf_lyrics_t * lyrics,
                                 int start, int active)
 {
@@ -428,11 +443,13 @@ static void xml_lyrics_set_text(xml_roles_t * r, const shelf_lyrics_t * lyrics,
         if (!l) continue;
         int idx = start + i;
         if (!lyrics || idx < 0 || idx >= lyrics->count) {
-            lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+            if (!lv_obj_has_flag(l, LV_OBJ_FLAG_HIDDEN))
+                lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
-        lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(l, lyrics->lines[idx].text);
+        if (lv_obj_has_flag(l, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_remove_flag(l, LV_OBJ_FLAG_HIDDEN);
+        xml_label_if_changed(l, lyrics->lines[idx].text);
         bool cur = idx == active;
         lv_obj_set_style_text_font(l, cur && g_font_18 ? g_font_18 : g_font_14, 0);
         lv_obj_set_style_text_color(l, cur ? lv_color_white() : lv_color_hex(0x9AA6B8), 0);
@@ -440,17 +457,18 @@ static void xml_lyrics_set_text(xml_roles_t * r, const shelf_lyrics_t * lyrics,
     }
     if (r->lyrics_msg) {
         if (!lyrics || lyrics->count == 0) {
-            lv_label_set_text(r->lyrics_msg, lyrics && lyrics->count == 0 ? "暂无歌词" : "暂无播放歌曲");
-            lv_obj_remove_flag(r->lyrics_msg, LV_OBJ_FLAG_HIDDEN);
-        } else {
+            xml_label_if_changed(r->lyrics_msg, lyrics && lyrics->count == 0 ? "暂无歌词" : "暂无播放歌曲");
+            if (lv_obj_has_flag(r->lyrics_msg, LV_OBJ_FLAG_HIDDEN))
+                lv_obj_remove_flag(r->lyrics_msg, LV_OBJ_FLAG_HIDDEN);
+        } else if (!lv_obj_has_flag(r->lyrics_msg, LV_OBJ_FLAG_HIDDEN)) {
             lv_obj_add_flag(r->lyrics_msg, LV_OBJ_FLAG_HIDDEN);
         }
     }
     if (r->lyrics_active) {
+        const char * text = "";
         if (lyrics && active >= 0 && active < lyrics->count)
-            lv_label_set_text(r->lyrics_active, lyrics->lines[active].text);
-        else
-            lv_label_set_text(r->lyrics_active, "");
+            text = lyrics->lines[active].text;
+        xml_label_if_changed(r->lyrics_active, text);
     }
 }
 
@@ -594,6 +612,7 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     snprintf(x->path, sizeof(x->path), "%s", path);
     xml_roles_t * r = &x->roles;
     xml_lyrics_reset(r);
+    r->play_state = -1;
 
     x->root = lv_xml_create(parent, XML_COMPONENT, NULL);
     shelf_log("wps xml: create ret=%p", (void *) x->root);
@@ -696,25 +715,50 @@ lv_obj_t * shelf_wps_xml_root(shelf_wps_xml_t * x)
     return x ? x->root : NULL;
 }
 
+static void xml_label_cached(lv_obj_t * label, char * cache, size_t cap,
+                             const char * text)
+{
+    if (!label) return;
+    if (!text) text = "";
+    if (strcmp(cache, text) == 0) return;
+    snprintf(cache, cap, "%s", text);
+    lv_label_set_text(label, text);
+}
+
+static void xml_label_if_changed(lv_obj_t * label, const char * text)
+{
+    if (!label) return;
+    if (!text) text = "";
+    if (strcmp(lv_label_get_text(label), text) == 0) return;
+    lv_label_set_text(label, text);
+}
+
 static void xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
 {
     char src[920];
+    char key[900];
     const char * fallback = NULL;
-    if (st->cover_valid) {
-        if (st->cover_pixels && st->cover_dsc) {
-            if (r->cover) lv_image_set_src(r->cover, st->cover_dsc);
-            if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, st->cover_dsc);
-            if (r->background) lv_image_set_src(r->background, st->cover_dsc);
-            return;
-        }
-        if (st->cover_path && st->cover_path[0]) {
-            snprintf(src, sizeof(src), "S:%s", st->cover_path);
-            if (r->cover) lv_image_set_src(r->cover, src);
-            if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, src);
-            if (r->background) lv_image_set_src(r->background, src);
-            return;
-        }
+    if (st->cover_valid && st->cover_pixels && st->cover_dsc) {
+        snprintf(key, sizeof(key), "dsc:%p", (const void *) st->cover_dsc);
+        if (strcmp(key, r->cover_key) == 0) return;
+        snprintf(r->cover_key, sizeof(r->cover_key), "%s", key);
+        if (r->cover) lv_image_set_src(r->cover, st->cover_dsc);
+        if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, st->cover_dsc);
+        if (r->background) lv_image_set_src(r->background, st->cover_dsc);
+        return;
     }
+    if (st->cover_valid && st->cover_path && st->cover_path[0]) {
+        snprintf(src, sizeof(src), "S:%s", st->cover_path);
+        snprintf(key, sizeof(key), "path:%s", st->cover_path);
+        if (strcmp(key, r->cover_key) == 0) return;
+        snprintf(r->cover_key, sizeof(r->cover_key), "%s", key);
+        if (r->cover) lv_image_set_src(r->cover, src);
+        if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, src);
+        if (r->background) lv_image_set_src(r->background, src);
+        return;
+    }
+    if (strcmp(r->cover_key, "fallback") == 0) return;
+    snprintf(r->cover_key, sizeof(r->cover_key), "fallback");
     icon_src("music_note", src, sizeof(src));
     fallback = src;
     if (r->cover) lv_image_set_src(r->cover, fallback);
@@ -726,32 +770,34 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
 {
     if (!x || !st) return;
     xml_roles_t * r = &x->roles;
-    if (r->title) lv_label_set_text(r->title, st->have_track && st->title ? st->title : "未播放");
-    if (r->artist) lv_label_set_text(r->artist,
-                                     st->have_track && st->artist && st->artist[0] ? st->artist : "Shelf 音乐");
-    if (r->album) lv_label_set_text(r->album,
-                                    st->have_track && st->album ? st->album : "");
-    if (r->format)
-        lv_label_set_text(r->format, st->have_track && st->format ? st->format : "");
-    if (r->quality)
-        lv_obj_set_flag(r->quality, LV_OBJ_FLAG_HIDDEN,
-                        !(st->have_track && st->format && st->format[0]));
+    xml_label_cached(r->title, r->title_cache, sizeof(r->title_cache),
+                     st->have_track && st->title ? st->title : "未播放");
+    xml_label_cached(r->artist, r->artist_cache, sizeof(r->artist_cache),
+                     st->have_track && st->artist && st->artist[0] ? st->artist : "Shelf 音乐");
+    xml_label_cached(r->album, r->album_cache, sizeof(r->album_cache),
+                     st->have_track && st->album ? st->album : "");
+    xml_label_cached(r->format, r->format_cache, sizeof(r->format_cache),
+                     st->have_track && st->format ? st->format : "");
+    if (r->quality) {
+        bool hide = !(st->have_track && st->format && st->format[0]);
+        if (!r->quality_valid || r->quality_hidden != hide) {
+            r->quality_valid = true;
+            r->quality_hidden = hide;
+            lv_obj_set_flag(r->quality, LV_OBJ_FLAG_HIDDEN, hide);
+        }
+    }
     if (r->song_count) {
         char b[32];
         if (st->have_track && st->total > 0)
             snprintf(b, sizeof(b), "%02d/%02d", st->track_no + 1, st->total);
         else
             b[0] = '\0';
-        lv_label_set_text(r->song_count, b);
+        xml_label_cached(r->song_count, r->song_cache, sizeof(r->song_cache), b);
     }
     xml_set_cover(r, st);
     if (r->lyrics_dim && !x->open_tl) {
         /* Layouts without a timeline get a simple dim. */
         lv_obj_set_style_opa(r->lyrics_dim, r->lyrics_open ? 170 : 0, 0);
-    }
-    if (!r->lyrics_open || !st->lyrics) {
-        /* Still refresh stored text while closed; cheap and keeps the first
-         * open frame correct. */
     }
     xml_lyrics_refresh(r, st);
     if (r->progress) {
@@ -760,36 +806,33 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
             uint64_t pos = st->position_ms > st->duration_ms ? st->duration_ms : st->position_ms;
             v = (int) ((uint64_t) 100 * pos / st->duration_ms);
         }
-        if (lv_obj_check_type(r->progress, &lv_arc_class))
-            lv_arc_set_value(r->progress, v);
-        else
-            lv_slider_set_value(r->progress, v, LV_ANIM_OFF);
+        if (!r->progress_valid || r->progress_cache != v) {
+            r->progress_valid = true;
+            r->progress_cache = v;
+            if (lv_obj_check_type(r->progress, &lv_arc_class))
+                lv_arc_set_value(r->progress, v);
+            else
+                lv_slider_set_value(r->progress, v, LV_ANIM_OFF);
+        }
     }
     char tbuf[32];
-    if (r->pos) {
-        if (st->have_track && st->duration_ms > 0) {
-            shelf_audio_format_time(st->position_ms, tbuf, sizeof(tbuf));
-            lv_label_set_text(r->pos, tbuf);
-        } else {
-            lv_label_set_text(r->pos, "--:--");
-        }
-    }
-    if (r->dur) {
-        if (st->have_track && st->duration_ms > 0) {
-            shelf_audio_format_time(st->duration_ms, tbuf, sizeof(tbuf));
-            lv_label_set_text(r->dur, tbuf);
-        } else {
-            lv_label_set_text(r->dur, "--:--");
-        }
+    if (st->have_track && st->duration_ms > 0) {
+        shelf_audio_format_time(st->position_ms, tbuf, sizeof(tbuf));
+        xml_label_cached(r->pos, r->pos_cache, sizeof(r->pos_cache), tbuf);
+        shelf_audio_format_time(st->duration_ms, tbuf, sizeof(tbuf));
+        xml_label_cached(r->dur, r->dur_cache, sizeof(r->dur_cache), tbuf);
+    } else {
+        xml_label_cached(r->pos, r->pos_cache, sizeof(r->pos_cache), "--:--");
+        xml_label_cached(r->dur, r->dur_cache, sizeof(r->dur_cache), "--:--");
     }
     if (r->play) {
-        char src[640];
-        icon_src(st->playing ? "pause_fill" : "play_arrow_fill", src, sizeof(src));
-        lv_image_set_src(r->play, src);
-    }
-    if (r->lyrics_area && r->lyrics_open) {
-        lv_obj_remove_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);
-        xml_lyrics_refresh(r, st);
+        int ps = st->playing ? 1 : 0;
+        if (r->play_state != ps) {
+            r->play_state = ps;
+            char src[640];
+            icon_src(ps ? "pause_fill" : "play_arrow_fill", src, sizeof(src));
+            lv_image_set_src(r->play, src);
+        }
     }
 }
 
@@ -797,12 +840,17 @@ void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * x, bool open, bool animate)
 {
     if (!x) return;
     xml_roles_t * r = &x->roles;
-    if (r->lyrics_open == open) return;
     r->lyrics_open = open;
     if (r->lyrics_area) {
         if (open) lv_obj_remove_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);
     }
+    /* Stop any in-flight open/close animation before snapping or starting a
+     * new transition. Otherwise reopening WPS while a previous timeline is
+     * still running can leave the layout at the lyrics position while the
+     * lyrics area is hidden. */
+    if (x->open_tl) lv_anim_timeline_pause(x->open_tl);
+    if (x->close_tl) lv_anim_timeline_pause(x->close_tl);
     lv_anim_timeline_t * tl = open ? x->open_tl : x->close_tl;
     if (tl && animate) {
         lv_anim_timeline_set_reverse(tl, false);

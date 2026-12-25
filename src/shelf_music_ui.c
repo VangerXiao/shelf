@@ -6878,6 +6878,7 @@ static void close_wps(void)
 {
     if (!g_wps_root) return;
     g_wps_open = false;
+    if (g_wps_lyrics_mode) wps_set_lyrics_mode(false, false);
     lv_anim_delete(g_wps_root, wps_root_anim_exec);
     lv_anim_t a;
     lv_anim_init(&a);
