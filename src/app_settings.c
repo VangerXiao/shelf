@@ -45,6 +45,7 @@ enum {
     PAGE_KEYS,
     PAGE_WIFI,
     PAGE_BT,
+    PAGE_BT_CODEC,
     PAGE_OTG,
     PAGE_LOCK,
     PAGE_EQ_MENU,
@@ -138,6 +139,7 @@ static void build_wps_page(void);
 static void build_keys_page(void);
 static void build_wifi_page(void);
 static void build_bt_page(void);
+static void build_bt_codec_page(void);
 static void build_otg_page(void);
 static void build_lock_page(void);
 static void build_eq_menu_page(void);
@@ -511,6 +513,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_KEYS) build_keys_page();
     else if (g_page == PAGE_WIFI) build_wifi_page();
     else if (g_page == PAGE_BT) build_bt_page();
+    else if (g_page == PAGE_BT_CODEC) build_bt_codec_page();
     else if (g_page == PAGE_OTG) build_otg_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
     else if (g_page == PAGE_EQ_MENU) build_eq_menu_page();
@@ -2627,20 +2630,20 @@ static void bt_layout_now_card(bool show)
     if (g_bt_now_card)
         lv_obj_set_flag(g_bt_now_card, LV_OBJ_FLAG_HIDDEN, !show);
     if (g_bt_scan_btn) {
-        if (show) lv_obj_set_pos(g_bt_scan_btn, 20, 476);
-        else lv_obj_set_pos(g_bt_scan_btn, 20, 344);
+        if (show) lv_obj_set_pos(g_bt_scan_btn, 20, 540);
+        else lv_obj_set_pos(g_bt_scan_btn, 20, 408);
     }
     if (g_bt_hint_lbl) {
-        if (show) lv_obj_set_pos(g_bt_hint_lbl, 162, 486);
-        else lv_obj_set_pos(g_bt_hint_lbl, 162, 354);
+        if (show) lv_obj_set_pos(g_bt_hint_lbl, 162, 550);
+        else lv_obj_set_pos(g_bt_hint_lbl, 162, 418);
     }
     if (g_bt_list) {
         if (show) {
-            lv_obj_set_pos(g_bt_list, 16, 524);
-            lv_obj_set_size(g_bt_list, 448, SHELF_H - 524 - 46);
+            lv_obj_set_pos(g_bt_list, 16, 588);
+            lv_obj_set_size(g_bt_list, 448, SHELF_H - 588 - 46);
         } else {
-            lv_obj_set_pos(g_bt_list, 16, 394);
-            lv_obj_set_size(g_bt_list, 448, SHELF_H - 394 - 46);
+            lv_obj_set_pos(g_bt_list, 16, 458);
+            lv_obj_set_size(g_bt_list, 448, SHELF_H - 458 - 46);
         }
     }
 }
@@ -2825,6 +2828,13 @@ static void bt_refresh_ui(bool force)
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
 }
 
+static void bt_codec_open_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    request_page(PAGE_BT_CODEC);
+}
+
 static void build_bt_page(void)
 {
     build_header("蓝牙", "连接、蓝牙发射与蓝牙 DAC 接收");
@@ -2903,15 +2913,33 @@ static void build_bt_page(void)
     lv_obj_set_pos(g_bt_transmit_lbl, 300, 16);
     lv_obj_set_size(g_bt_transmit_lbl, 120, 22);
 
+    lv_obj_t * codec = ui_obj(g_root, 20, 320, 440, 58);
+    lv_obj_add_flag(codec, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(codec, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(codec, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_opa(codec, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(codec, 16, 0);
+    lv_obj_add_event_cb(codec, bt_codec_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * c1 = lv_label_create(codec);
+    lv_label_set_text(c1, "蓝牙编码器");
+    set_font(c1, g_font_14);
+    lv_obj_set_style_text_color(c1, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(c1, 22, 6);
+    lv_obj_t * c2 = lv_label_create(codec);
+    lv_label_set_text(c2, "DAC 接收 / 蓝牙发射的编码器偏好");
+    set_font(c2, g_font_12);
+    lv_obj_set_style_text_color(c2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(c2, 22, 28);
+
     g_bt_status_lbl = lv_label_create(g_root);
     lv_label_set_text(g_bt_status_lbl, "蓝牙已关闭");
     set_font(g_bt_status_lbl, g_font_12);
     lv_label_set_long_mode(g_bt_status_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(g_bt_status_lbl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(g_bt_status_lbl, 30, 320);
+    lv_obj_set_pos(g_bt_status_lbl, 30, 384);
     lv_obj_set_size(g_bt_status_lbl, 420, 20);
 
-    g_bt_now_card = ui_obj(g_root, 16, 344, 448, 124);
+    g_bt_now_card = ui_obj(g_root, 16, 408, 448, 124);
     lv_obj_set_style_bg_color(g_bt_now_card, lv_color_hex(0xFAF9FC), 0);
     lv_obj_set_style_bg_opa(g_bt_now_card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_bt_now_card, 20, 0);
@@ -2972,7 +3000,7 @@ static void build_bt_page(void)
         if (i == 1) g_bt_now_play_lbl = bl;
     }
 
-    g_bt_scan_btn = ui_obj(g_root, 20, 344, 130, 40);
+    g_bt_scan_btn = ui_obj(g_root, 20, 408, 130, 40);
     lv_obj_add_flag(g_bt_scan_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(g_bt_scan_btn, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_style_bg_opa(g_bt_scan_btn, LV_OPA_COVER, 0);
@@ -2989,13 +3017,13 @@ static void build_bt_page(void)
     set_font(g_bt_hint_lbl, g_font_12);
     lv_label_set_long_mode(g_bt_hint_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(g_bt_hint_lbl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_bt_hint_lbl, 162, 354);
+    lv_obj_set_pos(g_bt_hint_lbl, 162, 418);
     lv_obj_set_size(g_bt_hint_lbl, 298, 20);
 
     g_bt_list = lv_obj_create(g_root);
     lv_obj_remove_style_all(g_bt_list);
-    lv_obj_set_pos(g_bt_list, 16, 394);
-    lv_obj_set_size(g_bt_list, 448, SHELF_H - 394 - 46);
+    lv_obj_set_pos(g_bt_list, 16, 458);
+    lv_obj_set_size(g_bt_list, 448, SHELF_H - 458 - 46);
     lv_obj_set_style_bg_opa(g_bt_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_bt_list, 0, 0);
     lv_obj_set_style_pad_all(g_bt_list, 0, 0);
@@ -3009,6 +3037,100 @@ static void build_bt_page(void)
     bt_layout_now_card(false);
     g_bt_sig = 0;
     bt_refresh_ui(true);
+}
+
+static void bt_codec_chip_style(lv_obj_t * chip, bool on)
+{
+    if (!chip) return;
+    lv_obj_set_style_bg_color(chip, lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
+    lv_obj_t * label = lv_obj_get_child(chip, 0);
+    if (label)
+        lv_obj_set_style_text_color(label, on ? lv_color_white() : lv_color_hex(LIGHT_INK), 0);
+}
+
+static void bt_codec_chip_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    uintptr_t v = (uintptr_t) lv_event_get_user_data(e);
+    bool source = (v & 0x100u) != 0;
+    uint32_t bit = (uint32_t) (v & 0xffu);
+    uint32_t mask = shelf_bt_codec_mask(source);
+    mask ^= bit;
+    shelf_bt_codec_set_mask(source, mask);
+    lv_obj_t * chip = lv_event_get_target(e);
+    bt_codec_chip_style(chip, (shelf_bt_codec_mask(source) & bit) != 0);
+}
+
+static lv_obj_t * bt_codec_chip(lv_obj_t * parent, int x, int y,
+                                bool source, uint32_t bit, const char * text,
+                                bool fixed)
+{
+    lv_obj_t * chip = ui_obj(parent, x, y, 96, 36);
+    lv_obj_set_style_radius(chip, 12, 0);
+    if (!fixed) {
+        lv_obj_add_flag(chip, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(chip, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(chip, bt_codec_chip_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (uintptr_t) ((source ? 0x100u : 0u) | bit));
+    }
+    lv_obj_t * label = lv_label_create(chip);
+    lv_label_set_text(label, text);
+    set_font(label, g_font_12);
+    lv_obj_center(label);
+    uint32_t mask = shelf_bt_codec_mask(source);
+    bool on = fixed || ((mask & bit) != 0);
+    bt_codec_chip_style(chip, on);
+    return chip;
+}
+
+static void build_bt_codec_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("蓝牙编码器");
+
+    lv_obj_t * s1 = lv_label_create(sc);
+    lv_label_set_text(s1, "DAC 接收（手机 → 本机）");
+    set_font(s1, g_font_14);
+    lv_obj_set_style_text_color(s1, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(s1, 30, 160);
+
+    lv_obj_t * card1 = ui_obj(sc, 22, 196, 436, 112);
+    lv_obj_set_style_bg_color(card1, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_opa(card1, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card1, 20, 0);
+    bt_codec_chip(card1, 16, 16, false, SHELF_BT_CODEC_SBC, "SBC", true);
+    bt_codec_chip(card1, 120, 16, false, SHELF_BT_CODEC_AAC, "AAC", false);
+    bt_codec_chip(card1, 224, 16, false, SHELF_BT_CODEC_APTX, "aptX", false);
+    bt_codec_chip(card1, 328, 16, false, SHELF_BT_CODEC_APTX_HD, "aptX HD", false);
+    bt_codec_chip(card1, 16, 60, false, SHELF_BT_CODEC_LDAC, "LDAC", false);
+
+    lv_obj_t * s2 = lv_label_create(sc);
+    lv_label_set_text(s2, "蓝牙发射（本机 → 耳机）");
+    set_font(s2, g_font_14);
+    lv_obj_set_style_text_color(s2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(s2, 30, 336);
+
+    lv_obj_t * card2 = ui_obj(sc, 22, 372, 436, 112);
+    lv_obj_set_style_bg_color(card2, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_opa(card2, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card2, 20, 0);
+    bt_codec_chip(card2, 16, 16, true, SHELF_BT_CODEC_SBC, "SBC", true);
+    bt_codec_chip(card2, 120, 16, true, SHELF_BT_CODEC_SBC_XQ, "SBC-XQ", false);
+    bt_codec_chip(card2, 224, 16, true, SHELF_BT_CODEC_AAC, "AAC", false);
+    bt_codec_chip(card2, 328, 16, true, SHELF_BT_CODEC_APTX, "aptX", false);
+    bt_codec_chip(card2, 16, 60, true, SHELF_BT_CODEC_APTX_HD, "aptX HD", false);
+    bt_codec_chip(card2, 120, 60, true, SHELF_BT_CODEC_LDAC, "LDAC", false);
+
+    lv_obj_t * note = lv_label_create(sc);
+    lv_label_set_text(note,
+        "SBC 始终启用。SBC-XQ 只影响蓝牙发射；当前 BlueALSA 未编译 LHDC，"
+        "因此 LHDC 不可用。编码器是偏好列表，由手机/耳机最终选择；"
+        "更改后请重新开启蓝牙或重新进入 DAC 模式生效。");
+    set_font(note, g_font_12);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note, 30, 508);
+    lv_obj_set_size(note, 420, 110);
 }
 
 static void otg_toggle_cb(lv_event_t * e)

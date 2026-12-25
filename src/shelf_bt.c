@@ -22,6 +22,10 @@ static shelf_bt_state_t g_st;
 static bool g_inited;
 static bool g_profile_sink;
 static bool g_bluealsa_managed;
+static uint32_t g_bluealsa_codec_mask;
+static uint32_t g_codec_sink_mask;
+static uint32_t g_codec_source_mask;
+static bool g_codec_cfg_loaded;
 static char g_dac_softvol_pcm[256];
 static pthread_t g_monitor;
 static bool g_monitor_started;
@@ -35,6 +39,76 @@ static void set_message(const char * text)
     snprintf(g_st.message, sizeof(g_st.message), "%s", text ? text : "");
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
+}
+
+static pthread_mutex_t g_codec_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t bt_codec_normalize(uint32_t mask)
+{
+    return (mask | SHELF_BT_CODEC_SBC) & SHELF_BT_CODEC_ALL;
+}
+
+static void bt_codec_load_locked(void)
+{
+    if (g_codec_cfg_loaded) return;
+    g_codec_cfg_loaded = true;
+    g_codec_sink_mask = SHELF_BT_CODEC_SBC | SHELF_BT_CODEC_AAC |
+                        SHELF_BT_CODEC_APTX | SHELF_BT_CODEC_APTX_HD;
+    g_codec_source_mask = SHELF_BT_CODEC_SBC | SHELF_BT_CODEC_AAC |
+                          SHELF_BT_CODEC_APTX | SHELF_BT_CODEC_APTX_HD |
+                          SHELF_BT_CODEC_LDAC;
+    char path[512];
+    shelf_net_data_path("bt_codec.cfg", path, sizeof(path));
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char * nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        if (strncmp(line, "sink_mask=", 10) == 0)
+            g_codec_sink_mask = bt_codec_normalize((uint32_t) strtoul(line + 10, NULL, 0));
+        else if (strncmp(line, "source_mask=", 12) == 0)
+            g_codec_source_mask = bt_codec_normalize((uint32_t) strtoul(line + 12, NULL, 0));
+    }
+    fclose(f);
+}
+
+static void bt_codec_save_locked(void)
+{
+    char path[512], tmp[540];
+    shelf_net_data_path("bt_codec.cfg", path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) {
+        shelf_log("bt: cannot write %s: %s", path, strerror(errno));
+        return;
+    }
+    fprintf(f, "# shelf bluetooth codec preferences\n");
+    fprintf(f, "sink_mask=0x%x\n", g_codec_sink_mask);
+    fprintf(f, "source_mask=0x%x\n", g_codec_source_mask);
+    fclose(f);
+    rename(tmp, path);
+}
+
+uint32_t shelf_bt_codec_mask(bool source)
+{
+    pthread_mutex_lock(&g_codec_mu);
+    bt_codec_load_locked();
+    uint32_t mask = source ? g_codec_source_mask : g_codec_sink_mask;
+    pthread_mutex_unlock(&g_codec_mu);
+    return mask;
+}
+
+void shelf_bt_codec_set_mask(bool source, uint32_t mask)
+{
+    mask = bt_codec_normalize(mask);
+    pthread_mutex_lock(&g_codec_mu);
+    bt_codec_load_locked();
+    if (source) g_codec_source_mask = mask;
+    else g_codec_sink_mask = mask;
+    bt_codec_save_locked();
+    pthread_mutex_unlock(&g_codec_mu);
+    set_message("编码器设置已保存，重新开启蓝牙或 DAC 模式后生效");
 }
 
 static void bt_store_pin_conf(void)
@@ -119,26 +193,53 @@ static void ensure_aux_daemons(void)
 
 /* BlueALSA registers its A2DP endpoints on the adapter's org.bluez.Media1
  * object, so it must only be started after hci0 exists and is powered on. */
+static void bt_codec_append_args(char * argv[], int * argc,
+                                 uint32_t mask, bool source)
+{
+    if (!(mask & SHELF_BT_CODEC_AAC)) {
+        argv[(*argc)++] = (char *) "-c";
+        argv[(*argc)++] = (char *) "-AAC";
+    }
+    struct {
+        uint32_t bit;
+        const char * name;
+    } opt[] = {
+        {SHELF_BT_CODEC_APTX, "aptX"},
+        {SHELF_BT_CODEC_APTX_HD, "aptX-HD"},
+        {SHELF_BT_CODEC_LDAC, "LDAC"},
+    };
+    for (size_t i = 0; i < sizeof(opt) / sizeof(opt[0]); i++) {
+        if (mask & opt[i].bit) {
+            argv[(*argc)++] = (char *) "-c";
+            argv[(*argc)++] = (char *) opt[i].name;
+        }
+    }
+    if (source && (mask & SHELF_BT_CODEC_SBC_XQ))
+        argv[(*argc)++] = (char *) "--sbc-quality=xq";
+    if (source && (mask & SHELF_BT_CODEC_LDAC))
+        argv[(*argc)++] = (char *) "--ldac-abr";
+}
+
 static bool ensure_bluealsa(bool sink_profile)
 {
+    uint32_t codec_mask = shelf_bt_codec_mask(!sink_profile);
     bool restart = !g_bluealsa_managed || shelf_proc_count("bluealsad") == 0 ||
-                   g_profile_sink != sink_profile;
+                   g_profile_sink != sink_profile ||
+                   g_bluealsa_codec_mask != codec_mask;
     if (restart) {
         shelf_proc_kill_all("bluealsad");
         for (int i = 0; i < 20 && shelf_proc_count("bluealsad") > 0; i++)
             usleep(50000);
-        if (sink_profile) {
-            char * argv[] = { (char *) "/usr/bin/bluealsad", (char *) "-p",
-                              (char *) "a2dp-sink", (char *) "-c", (char *) "aptX",
-                              (char *) "-c", (char *) "aptX-HD", NULL };
-            shelf_net_spawn_daemon(argv);
-        } else {
-            char * argv[] = { (char *) "/usr/bin/bluealsad", (char *) "-p",
-                              (char *) "a2dp-source", (char *) "--all-codecs",
-                              (char *) "--ldac-abr", NULL };
-            shelf_net_spawn_daemon(argv);
-        }
+        char * argv[32];
+        int argc = 0;
+        argv[argc++] = (char *) "/usr/bin/bluealsad";
+        argv[argc++] = (char *) "-p";
+        argv[argc++] = (char *) (sink_profile ? "a2dp-sink" : "a2dp-source");
+        bt_codec_append_args(argv, &argc, codec_mask, !sink_profile);
+        argv[argc] = NULL;
+        shelf_net_spawn_daemon(argv);
         g_profile_sink = sink_profile;
+        g_bluealsa_codec_mask = codec_mask;
         g_bluealsa_managed = true;
         g_dac_softvol_pcm[0] = '\0';
         usleep(300000);

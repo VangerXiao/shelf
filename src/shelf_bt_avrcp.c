@@ -167,6 +167,7 @@ static pthread_mutex_t g_remote_mu = PTHREAD_MUTEX_INITIALIZER;
 static shelf_bt_remote_t g_remote;
 static char g_target_mac[18];
 static uint32_t g_remote_seq;
+static char g_remote_diag_key[512];
 
 static void copy_str(char * dst, size_t cap, const char * src)
 {
@@ -1952,6 +1953,20 @@ static void poll_remote(DBusConnection * c, uint64_t now, char * th_target,
     }
 
     *th_psm = obex_port;
+    {
+        char diag[512];
+        snprintf(diag, sizeof(diag), "%s|%s|%d|%u|%s|%d",
+                 target, th_path, has_handle ? 1 : 0, obex_port,
+                 next.title, next.available ? 1 : 0);
+        if (strcmp(diag, g_remote_diag_key) != 0) {
+            snprintf(g_remote_diag_key, sizeof(g_remote_diag_key), "%s", diag);
+            shelf_log("bt avrcp: remote target=%s player=%s available=%d "
+                      "handle=%d obex=%u title=%s",
+                      target, th_path, next.available ? 1 : 0,
+                      has_handle ? 1 : 0, obex_port,
+                      next.title[0] ? next.title : "(none)");
+        }
+    }
     if (has_handle && obex_port != 0) {
         if (!*th_attempted || memcmp(handle, th_handle, 7) != 0) {
             memcpy(th_handle, handle, 7);

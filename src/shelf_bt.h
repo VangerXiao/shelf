@@ -6,6 +6,17 @@
 
 #define SHELF_BT_MAX_DEV 24
 
+/* A2DP codec preference bits. SBC is mandatory and always enabled. */
+#define SHELF_BT_CODEC_SBC      (1u << 0)
+#define SHELF_BT_CODEC_SBC_XQ   (1u << 1)
+#define SHELF_BT_CODEC_AAC      (1u << 2)
+#define SHELF_BT_CODEC_APTX     (1u << 3)
+#define SHELF_BT_CODEC_APTX_HD  (1u << 4)
+#define SHELF_BT_CODEC_LDAC     (1u << 5)
+#define SHELF_BT_CODEC_ALL      (SHELF_BT_CODEC_SBC | SHELF_BT_CODEC_SBC_XQ | \
+                                 SHELF_BT_CODEC_AAC | SHELF_BT_CODEC_APTX | \
+                                 SHELF_BT_CODEC_APTX_HD | SHELF_BT_CODEC_LDAC)
+
 typedef struct {
     char mac[18];
     char name[65];
@@ -54,6 +65,11 @@ void shelf_bt_set_transmit(bool enabled);
 void shelf_bt_dac_control(int direction);
 void shelf_bt_post_avrcp_action(int action);
 bool shelf_bt_take_avrcp_action(int * action);
+
+/* Codec preference lists. `source` selects Bluetooth transmit (R1 -> headphone);
+ * false selects DAC receive (phone -> R1). SBC is always enabled. */
+uint32_t shelf_bt_codec_mask(bool source);
+void shelf_bt_codec_set_mask(bool source, uint32_t mask);
 
 #ifdef HOST_PREVIEW
 void shelf_bt_preview_set(const shelf_bt_state_t * st);
