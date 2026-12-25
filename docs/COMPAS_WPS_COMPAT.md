@@ -8,6 +8,20 @@ Line references and the "current UI" section describe committed `HEAD`
 (`8b85feb`). The working tree may contain concurrent WPS work; the XML format
 facts and the recommended phases are independent of those edits.
 
+## Feasibility proof (2026-12-25)
+
+A temporary worktree (`D:/repos/shelf-xml-poc`) vendored Compas's
+`third_party/lv_xml` (97 files, ~900 KB of source, including Expat) and enabled
+`LV_USE_XML=1`. Shelf's target build compiled and linked unchanged.
+
+- Compas itself uses the same LVGL v9.5.0 baseline as Shelf, which is why the
+  LVGL 9.4 XML engine backport works without porting.
+- Stripped target binary grew from 2,765,012 to 2,979,528 bytes: **+214,516
+  bytes (~210 KB)**, matching Compas's documented ~220 KB.
+- No new external library is needed; Expat is bundled with the XML engine.
+- The worktree only proves engine integration. Layout scanning, role binding,
+  asset aliases, timelines, and the picker are not implemented yet.
+
 ## Short answer
 
 - Compás WPS layouts are **not `.wps` files**. They are **LVGL XML
