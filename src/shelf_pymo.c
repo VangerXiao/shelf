@@ -97,8 +97,10 @@ bool shelf_pymo_launch(const char * gamedir)
     }
 
     char font[768];
+    char font_dir[768];
     const char * root = getenv("SHELF_ROOT");
     if (!root || !root[0]) root = "/opt/shelf";
+    snprintf(font_dir, sizeof(font_dir), "%s/assets/fonts", root);
     snprintf(font, sizeof(font), "%s/assets/fonts/ui.ttf", root);
 
     shelf_audio_command("stop");
@@ -111,6 +113,7 @@ bool shelf_pymo_launch(const char * gamedir)
     }
     if (pid == 0) {
         if (access(font, R_OK) == 0) setenv("SHELF_EMU_FONT", font, 1);
+        if (access(font_dir, R_OK) == 0) setenv("SHELF_FONT_DIR", font_dir, 1);
         const char * base = strrchr(gamedir, '/');
         base = base ? base + 1 : gamedir;
         char game[160];

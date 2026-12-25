@@ -32,6 +32,8 @@
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/cpymo/stb/stb_truetype.h"
+#undef STB_TRUETYPE_IMPLEMENTATION
+#include "../emu/emu_font.h"
 
 #define SCREEN_W 480
 #define SCREEN_H 800
@@ -314,8 +316,7 @@ static osd_panel_t g_osd_info;
 static bool g_osd_bottom_paused;
 static bool g_osd_menu_loop;
 static bool g_osd_info_loop;
-static stbtt_fontinfo g_osd_font;
-static unsigned char * g_osd_font_data;
+static emu_font_set_t g_osd_fonts;
 static bool g_osd_font_ok;
 
 static uint16_t osd_blend(uint16_t dst, uint16_t src, unsigned alpha)
@@ -441,23 +442,28 @@ static int osd_utf8_next(const unsigned char * s, int * pos)
 static void osd_panel_text(osd_panel_t * p, int x, int top, const char * text,
                            int max_w, float px, uint16_t color, unsigned alpha)
 {
-    if (!p || !text || !g_osd_font_ok) return;
-    float scale = stbtt_ScaleForPixelHeight(&g_osd_font, px);
+    if (!p || !text || !g_osd_font_ok || g_osd_fonts.count == 0) return;
+    emu_font_face_t * primary = &g_osd_fonts.faces[0];
+    float primary_scale = stbtt_ScaleForPixelHeight(&primary->info, px);
     int ascent = 0, descent = 0, line_gap = 0;
-    stbtt_GetFontVMetrics(&g_osd_font, &ascent, &descent, &line_gap);
-    int baseline = top + (int) (ascent * scale + 0.5f);
+    stbtt_GetFontVMetrics(&primary->info, &ascent, &descent, &line_gap);
+    int baseline = top + (int) (ascent * primary_scale + 0.5f);
     int pos = 0;
     int cursor = x;
     while (text[pos]) {
         int cp = osd_utf8_next((const unsigned char *) text, &pos);
         if (!cp) break;
+        int idx = emu_font_primary(&g_osd_fonts, cp);
+        if (idx < 0) idx = 0;
+        emu_font_face_t * face = &g_osd_fonts.faces[idx];
+        float scale = stbtt_ScaleForPixelHeight(&face->info, px);
         int adv = 0, lsb = 0;
-        stbtt_GetCodepointHMetrics(&g_osd_font, cp, &adv, &lsb);
+        stbtt_GetCodepointHMetrics(&face->info, cp, &adv, &lsb);
         int adv_px = (int) (adv * scale + 0.5f);
         if (cursor + adv_px > x + max_w) break;
         int gw = 0, gh = 0, xoff = 0, yoff = 0;
         unsigned char * bmp = stbtt_GetCodepointBitmap(
-            &g_osd_font, scale, scale, cp, &gw, &gh, &xoff, &yoff);
+            &face->info, scale, scale, cp, &gw, &gh, &xoff, &yoff);
         if (bmp) {
             for (int yy = 0; yy < gh; yy++) {
                 for (int xx = 0; xx < gw; xx++) {
@@ -478,37 +484,11 @@ static void osd_panel_text(osd_panel_t * p, int x, int top, const char * text,
 static void osd_load_font(void)
 {
     if (g_osd_font_ok) return;
-    char path[640];
-    snprintf(path, sizeof(path), "%s/assets/fonts/ui.ttf", shelf_root());
-    FILE * f = fopen(path, "rb");
-    if (!f) {
-        snprintf(path, sizeof(path), "/card/.Firmware/shelf/assets/fonts/ui.ttf");
-        f = fopen(path, "rb");
-    }
-    if (!f) {
+    emu_font_add_named(&g_osd_fonts, "ui.ttf");
+    emu_font_add_fallbacks(&g_osd_fonts);
+    g_osd_font_ok = g_osd_fonts.count > 0;
+    if (!g_osd_font_ok)
         shelf_log("video: osd font missing");
-        return;
-    }
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size <= 0) {
-        fclose(f);
-        return;
-    }
-    g_osd_font_data = (unsigned char *) malloc((size_t) size);
-    if (!g_osd_font_data) {
-        fclose(f);
-        return;
-    }
-    bool ok = fread(g_osd_font_data, 1, (size_t) size, f) == (size_t) size;
-    fclose(f);
-    if (ok) {
-        int offset = stbtt_GetFontOffsetForIndex(g_osd_font_data, 0);
-        if (offset >= 0 &&
-            stbtt_InitFont(&g_osd_font, g_osd_font_data, offset))
-            g_osd_font_ok = true;
-    }
 }
 
 static void osd_build_top(void)

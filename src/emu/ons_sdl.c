@@ -5,6 +5,7 @@
 #include "SDL_mixer.h"
 #include "ons_platform.h"
 #include "shelf_audioc.h"
+#include "emu_font.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -993,8 +994,8 @@ SDL_Surface *IMG_LoadJPG_RW(SDL_RWops *src)
 /* ------------------------------------------------------------ TTF */
 
 struct TTF_Font {
-    stbtt_fontinfo info;
-    float scale;
+    emu_font_set_t faces;
+    float scales[EMU_FONT_MAX_FACES];
     int ptsize;
     int ascent;
     int descent;
@@ -1003,66 +1004,6 @@ struct TTF_Font {
     int style;
     int outline;
 };
-
-static unsigned char *g_ttf_data;
-static size_t g_ttf_size;
-static char g_ttf_path[1024];
-static bool g_ttf_mapped;
-
-static bool font_load_shared(const char *path)
-{
-    if (!path || !path[0]) return false;
-    if (g_ttf_data && strcmp(path, g_ttf_path) == 0) return true;
-    unsigned char *buf = NULL;
-    size_t size = 0;
-    bool mapped = false;
-
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        struct stat st;
-        if (fstat(fd, &st) == 0 && st.st_size > 0) {
-            void * map = mmap(NULL, (size_t) st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-            if (map != MAP_FAILED) {
-                buf = (unsigned char *) map;
-                size = (size_t) st.st_size;
-                mapped = true;
-            }
-        }
-        close(fd);
-    }
-    if (!buf) {
-        FILE *fp = fopen(path, "rb");
-        if (!fp) return false;
-        if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
-        long n = ftell(fp);
-        if (n <= 0) { fclose(fp); return false; }
-        if (fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return false; }
-        buf = (unsigned char *) malloc((size_t) n);
-        if (!buf) { fclose(fp); return false; }
-        size_t got = fread(buf, 1, (size_t) n, fp);
-        fclose(fp);
-        if (got != (size_t) n) { free(buf); return false; }
-        size = got;
-    }
-    int off = stbtt_GetFontOffsetForIndex(buf, 0);
-    stbtt_fontinfo probe;
-    if (off < 0 || !stbtt_InitFont(&probe, buf, off)) {
-        if (mapped) munmap(buf, size); else free(buf);
-        ons_plat_log("[ons] invalid font: %s", path);
-        return false;
-    }
-    if (g_ttf_data) {
-        if (g_ttf_mapped) munmap(g_ttf_data, g_ttf_size);
-        else free(g_ttf_data);
-    }
-    g_ttf_data = buf;
-    g_ttf_size = size;
-    g_ttf_mapped = mapped;
-    snprintf(g_ttf_path, sizeof(g_ttf_path), "%s", path);
-    ons_plat_log("[ons] loaded font: %s (%u bytes%s)", path, (unsigned) size,
-                 mapped ? ", mmap" : "");
-    return true;
-}
 
 int TTF_Init(void)
 {
@@ -1076,23 +1017,38 @@ void TTF_Quit(void)
 TTF_Font *TTF_OpenFont(const char *file, int ptsize)
 {
     if (ptsize <= 0) ptsize = 12;
-    if (!font_load_shared(file)) return NULL;
+    static bool logged;
     TTF_Font *f = (TTF_Font *) calloc(1, sizeof(*f));
     if (!f) return NULL;
-    int off = stbtt_GetFontOffsetForIndex(g_ttf_data, 0);
-    if (off < 0 || !stbtt_InitFont(&f->info, g_ttf_data, off)) {
+    f->ptsize = ptsize;
+    if (file && file[0]) {
+        if (emu_font_add(&f->faces, file)) {
+            if (!logged) ons_plat_log("[ons] font: %s", file);
+        }
+    }
+    int before = f->faces.count;
+    emu_font_add_fallbacks(&f->faces);
+    if (!logged) {
+        for (int i = before; i < f->faces.count; i++)
+            ons_plat_log("[ons] fallback font: %s", emu_font_face_path(&f->faces, i));
+        logged = true;
+    }
+    if (f->faces.count == 0) {
+        ons_plat_log("[ons] no usable font for '%s'", file ? file : "");
         free(f);
         return NULL;
     }
-    f->ptsize = ptsize;
-    f->scale = stbtt_ScaleForPixelHeight(&f->info, (float) ptsize);
+    for (int i = 0; i < f->faces.count; i++)
+        f->scales[i] = stbtt_ScaleForPixelHeight(&f->faces.faces[i].info, (float) ptsize);
+    emu_font_face_t *primary = &f->faces.faces[0];
     int a = 0, d = 0, gap = 0;
-    stbtt_GetFontVMetrics(&f->info, &a, &d, &gap);
-    f->ascent = (int) floorf(a * f->scale + 0.5f);
-    f->descent = (int) floorf(d * f->scale - 0.5f);
+    stbtt_GetFontVMetrics(&primary->info, &a, &d, &gap);
+    float scale = f->scales[0];
+    f->ascent = (int) floorf(a * scale + 0.5f);
+    f->descent = (int) floorf(d * scale - 0.5f);
     if (f->descent > 0) f->descent = -f->descent;
     f->height = f->ascent - f->descent;
-    f->line_skip = f->height + (int) floorf(gap * f->scale + 0.5f);
+    f->line_skip = f->height + (int) floorf(gap * scale + 0.5f);
     f->style = TTF_STYLE_NORMAL;
     return f;
 }
@@ -1107,12 +1063,10 @@ TTF_Font *TTF_OpenFontRW(SDL_RWops *src, int freesrc, int ptsize)
         FILE *tmp = tmpfile();
         if (tmp) {
             fwrite(data, 1, len, tmp);
-            long pos = ftell(tmp);
             rewind(tmp);
             char path[64];
             snprintf(path, sizeof(path), "/proc/self/fd/%d", fileno(tmp));
             f = TTF_OpenFont(path, ptsize);
-            (void) pos;
             fclose(tmp);
         }
     }
@@ -1123,6 +1077,8 @@ TTF_Font *TTF_OpenFontRW(SDL_RWops *src, int freesrc, int ptsize)
 
 void TTF_CloseFont(TTF_Font *font)
 {
+    if (!font) return;
+    emu_font_clear(&font->faces);
     free(font);
 }
 
@@ -1166,7 +1122,7 @@ int TTF_FontLineSkip(const TTF_Font *font)
 int TTF_GlyphMetrics(TTF_Font *font, Uint16 ch,
                      int *minx, int *maxx, int *miny, int *maxy, int *advance)
 {
-    if (!font) {
+    if (!font || font->faces.count == 0) {
         if (minx) *minx = 0;
         if (maxx) *maxx = 0;
         if (miny) *miny = 0;
@@ -1174,35 +1130,43 @@ int TTF_GlyphMetrics(TTF_Font *font, Uint16 ch,
         if (advance) *advance = 0;
         return 0;
     }
+    int idx = emu_font_primary(&font->faces, ch);
+    if (idx < 0) idx = 0;
+    emu_font_face_t *face = &font->faces.faces[idx];
+    float scale = font->scales[idx];
     int adv = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&font->info, ch, &adv, &lsb);
+    stbtt_GetCodepointHMetrics(&face->info, ch, &adv, &lsb);
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     if (ch != 0) {
-        stbtt_GetCodepointBitmapBox(&font->info, ch, font->scale, font->scale,
+        stbtt_GetCodepointBitmapBox(&face->info, ch, scale, scale,
                                     &x0, &y0, &x1, &y1);
     }
     if (minx) *minx = x0;
     if (maxx) *maxx = x1;
     if (miny) *miny = -y1;
     if (maxy) *maxy = -y0;
-    if (advance) *advance = (int) floorf(adv * font->scale + 0.5f);
+    if (advance) *advance = (int) floorf(adv * scale + 0.5f);
     return 0;
 }
 
 SDL_Surface *TTF_RenderGlyph_Shaded(TTF_Font *font, Uint16 ch, SDL_Color fg, SDL_Color bg)
 {
     (void) fg; (void) bg;
-    if (!font || ch == 0) return NULL;
+    if (!font || font->faces.count == 0 || ch == 0) return NULL;
+    int idx = emu_font_primary(&font->faces, ch);
+    if (idx < 0) idx = 0;
+    emu_font_face_t *face = &font->faces.faces[idx];
+    float scale = font->scales[idx];
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    stbtt_GetCodepointBitmapBox(&font->info, ch, font->scale, font->scale,
+    stbtt_GetCodepointBitmapBox(&face->info, ch, scale, scale,
                                 &x0, &y0, &x1, &y1);
     int w = x1 - x0;
     int h = y1 - y0;
     if (w <= 0 || h <= 0) return NULL;
     SDL_Surface *s = surface_new(w, h, 8, 0, 0, 0, 0);
     if (!s) return NULL;
-    stbtt_MakeCodepointBitmap(&font->info, (unsigned char *) s->pixels,
-                              w, h, s->pitch, font->scale, font->scale, ch);
+    stbtt_MakeCodepointBitmap(&face->info, (unsigned char *) s->pixels,
+                              w, h, s->pitch, scale, scale, ch);
     return s;
 }
 

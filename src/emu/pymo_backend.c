@@ -8,6 +8,8 @@
 #include <cpymo_utils.h>
 #include <stb_truetype.h>
 
+#include "emu_font.h"
+
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,8 +42,7 @@ typedef struct {
     uint8_t * mask;
 } emu_mask_t;
 
-static unsigned char * g_ttf;
-static stbtt_fontinfo g_font;
+static emu_font_set_t g_fonts;
 static bool g_font_ok;
 
 void emu_log(const char * fmt, ...)
@@ -56,60 +57,39 @@ void emu_log(const char * fmt, ...)
 
 /* ------------------------------------------------------------ font */
 
-static bool try_load_font(const char * path)
+static void add_font(const char * path)
 {
-    if (!path || !path[0]) return false;
-    char * buf = NULL;
-    size_t len = 0;
-    if (cpymo_utils_loadfile(path, &buf, &len) != CPYMO_ERR_SUCC || !buf)
-        return false;
-    if (len < 12) {
-        free(buf);
-        return false;
-    }
-    int off = stbtt_GetFontOffsetForIndex((const unsigned char *) buf, 0);
-    if (off < 0 || !stbtt_InitFont(&g_font, (const unsigned char *) buf, off)) {
-        emu_log("[pymo] invalid font: %s", path);
-        free(buf);
-        return false;
-    }
-    g_ttf = (unsigned char *) buf;
-    g_font_ok = true;
-    emu_log("[pymo] loaded font: %s", path);
-    return true;
+    if (!path || !path[0]) return;
+    if (emu_font_add(&g_fonts, path))
+        emu_log("[pymo] font: %s", path);
 }
 
 static void font_init(const char * gamedir)
 {
-    const char * env = getenv("SHELF_EMU_FONT");
-    if (env && try_load_font(env)) return;
-
     char path[1024];
     if (gamedir && gamedir[0]) {
         snprintf(path, sizeof(path), "%s/default.ttf", gamedir);
-        if (try_load_font(path)) return;
+        add_font(path);
         snprintf(path, sizeof(path), "%s/system/default.ttf", gamedir);
-        if (try_load_font(path)) return;
-        snprintf(path, sizeof(path), "%s/system/default.otf", gamedir);
-        if (try_load_font(path)) return;
+        add_font(path);
     }
 
-    static const char * const candidates[] = {
-        "/opt/shelf/assets/fonts/ui.ttf",
-        "/card/assets/fonts/ui.ttf",
-        "/card/.Firmware/shelf/assets/fonts/ui.ttf",
-        "/r1fw/work/shelf_card/assets/fonts/ui.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    };
-    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++)
-        if (try_load_font(candidates[i])) return;
+    const char * env = getenv("SHELF_EMU_FONT");
+    if (env && env[0]) add_font(env);
 
-    emu_log("[pymo] no usable font found (set SHELF_EMU_FONT or put default.ttf in system/)");
+    int before = g_fonts.count;
+    emu_font_add_fallbacks(&g_fonts);
+    g_font_ok = g_fonts.count > 0;
+    for (int i = before; i < g_fonts.count; i++)
+        emu_log("[pymo] fallback font: %s", emu_font_face_path(&g_fonts, i));
+    if (!g_font_ok)
+        emu_log("[pymo] no usable font found (set SHELF_EMU_FONT or put default.ttf in system/)");
+    else
+        emu_log("[pymo] font faces: %d", g_fonts.count);
 }
 
 static void font_render(void * out, int * w, int * h, cpymo_str text,
-                        float scale, float baseline)
+                        float pixel_h, float baseline)
 {
     float xpos = 0;
     int width = 0, height = 0;
@@ -118,8 +98,12 @@ static void font_render(void * out, int * w, int * h, cpymo_str text,
         uint32_t codepoint = cpymo_str_utf8_try_head_to_utf32(&text);
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         int advance_width = 0, lsb = 0;
+        int face_idx = emu_font_primary(&g_fonts, (int) codepoint);
+        emu_font_face_t * face = face_idx >= 0 ? &g_fonts.faces[face_idx] : NULL;
+        float scale = face ? stbtt_ScaleForPixelHeight(&face->info, pixel_h) : pixel_h;
         float x_shift = xpos - floorf(xpos);
-        stbtt_GetCodepointHMetrics(&g_font, (int) codepoint, &advance_width, &lsb);
+        if (face)
+            stbtt_GetCodepointHMetrics(&face->info, (int) codepoint, &advance_width, &lsb);
 
         if (codepoint == '\n') {
             xpos = 0;
@@ -127,26 +111,28 @@ static void font_render(void * out, int * w, int * h, cpymo_str text,
             continue;
         }
 
-        stbtt_GetCodepointBitmapBoxSubpixel(&g_font, (int) codepoint, scale, scale,
-                                            x_shift, 0, &x0, &y0, &x1, &y1);
-        if (out) {
-            int gw = x1 - x0;
-            int gh = y1 - y0;
-            int gx = (int) xpos + x0;
-            int gy = (int) (baseline + y0 + y_base);
-            if (gw > 0 && gh > 0) {
-                stbtt_MakeCodepointBitmapSubpixel(
-                    &g_font,
-                    (unsigned char *) out + gx + gy * *w,
-                    gw, gh, *w, scale, scale, x_shift, 0, (int) codepoint);
+        if (face) {
+            stbtt_GetCodepointBitmapBoxSubpixel(&face->info, (int) codepoint, scale, scale,
+                                                x_shift, 0, &x0, &y0, &x1, &y1);
+            if (out) {
+                int gw = x1 - x0;
+                int gh = y1 - y0;
+                int gx = (int) xpos + x0;
+                int gy = (int) (baseline + y0 + y_base);
+                if (gw > 0 && gh > 0) {
+                    stbtt_MakeCodepointBitmapSubpixel(
+                        &face->info,
+                        (unsigned char *) out + gx + gy * *w,
+                        gw, gh, *w, scale, scale, x_shift, 0, (int) codepoint);
+                }
             }
         }
 
         xpos += advance_width * scale;
         cpymo_str next = text;
         uint32_t next_cp = cpymo_str_utf8_try_head_to_utf32(&next);
-        if (next_cp)
-            xpos += scale * stbtt_GetCodepointKernAdvance(&g_font, codepoint, next_cp);
+        if (face && next_cp)
+            xpos += scale * stbtt_GetCodepointKernAdvance(&face->info, codepoint, next_cp);
 
         int nw = (int) ceilf(xpos);
         if (nw > width) width = nw;
@@ -429,13 +415,14 @@ error_t cpymo_backend_text_create(
     float pixel_h = single_character_size_in_logical_screen *
                     (float) g_emu_target_h / (float) g_emu_logical_h;
     if (pixel_h < 1.0f) pixel_h = 1.0f;
-    float scale = stbtt_ScaleForPixelHeight(&g_font, pixel_h);
+    emu_font_face_t * primary = &g_fonts.faces[0];
+    float scale = stbtt_ScaleForPixelHeight(&primary->info, pixel_h);
     int ascent = 0;
-    stbtt_GetFontVMetrics(&g_font, &ascent, NULL, NULL);
+    stbtt_GetFontVMetrics(&primary->info, &ascent, NULL, NULL);
     float baseline = scale * (float) ascent;
 
     int w = 0, h = 0;
-    font_render(NULL, &w, &h, utf8_string, scale, baseline);
+    font_render(NULL, &w, &h, utf8_string, pixel_h, baseline);
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     int alloc_h = h + 4;
@@ -445,7 +432,7 @@ error_t cpymo_backend_text_create(
         return CPYMO_ERR_OUT_OF_MEM;
     }
     int ww = w, hh = alloc_h;
-    font_render(px, &ww, &hh, utf8_string, scale, baseline);
+    font_render(px, &ww, &hh, utf8_string, pixel_h, baseline);
 
     t->w = w;
     t->h = alloc_h;
@@ -513,12 +500,13 @@ float cpymo_backend_text_width(cpymo_str s, float single_character_size_in_logic
     float pixel_h = single_character_size_in_logical_screen *
                     (float) g_emu_target_h / (float) g_emu_logical_h;
     if (pixel_h < 1.0f) pixel_h = 1.0f;
-    float scale = stbtt_ScaleForPixelHeight(&g_font, pixel_h);
+    emu_font_face_t * primary = &g_fonts.faces[0];
+    float scale = stbtt_ScaleForPixelHeight(&primary->info, pixel_h);
     int ascent = 0;
-    stbtt_GetFontVMetrics(&g_font, &ascent, NULL, NULL);
+    stbtt_GetFontVMetrics(&primary->info, &ascent, NULL, NULL);
     float baseline = scale * (float) ascent;
     int w = 0, h = 0;
-    font_render(NULL, &w, &h, s, scale, baseline);
+    font_render(NULL, &w, &h, s, pixel_h, baseline);
     return (float) w * (float) g_emu_logical_w / (float) g_emu_target_w;
 }
 
@@ -575,8 +563,7 @@ void emu_backend_shutdown(void)
 {
     free(g_emu_target);
     g_emu_target = NULL;
-    free(g_ttf);
-    g_ttf = NULL;
+    emu_font_clear(&g_fonts);
     g_font_ok = false;
 }
 

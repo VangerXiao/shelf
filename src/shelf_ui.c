@@ -187,15 +187,57 @@ static void log_input_devices(void)
     }
 }
 
-static lv_font_t * load_font(const char * relative, int size)
+static lv_font_t * load_font_file(const char * relative, int size, size_t cache)
 {
     char path[640];
     shelf_path(path, sizeof(path), relative);
     char fs[700];
     snprintf(fs, sizeof(fs), "S:%s", path);
-    lv_font_t * f = lv_tiny_ttf_create_file(fs, size);
+    lv_font_t * f = cache
+        ? lv_tiny_ttf_create_file_ex(fs, size, LV_FONT_KERNING_NORMAL, cache)
+        : lv_tiny_ttf_create_file(fs, size);
     if (!f) shelf_log("font load failed: %s (%dpx)", fs, size);
     return f;
+}
+
+static void font_chain_append(lv_font_t ** head, lv_font_t * font)
+{
+    if (!font) return;
+    font->fallback = NULL;
+    if (!*head) {
+        *head = font;
+        return;
+    }
+    lv_font_t * tail = *head;
+    while (tail->fallback) tail = (lv_font_t *) tail->fallback;
+    if (tail != font) tail->fallback = font;
+}
+
+static lv_font_t * load_font(const char * relative, int size)
+{
+    static const char * const fallbacks[] = {
+        "cjk.ttf", "korean.ttf", "thai.ttf", "hebrew.ttf",
+        "arabic.ttf", "emoji.ttf", "latin.ttf"
+    };
+    static bool logged;
+    lv_font_t * head = load_font_file(relative, size, LV_TINY_TTF_CACHE_GLYPH_CNT);
+    lv_font_t * primary = head;
+    for (size_t i = 0; i < sizeof(fallbacks) / sizeof(fallbacks[0]); i++) {
+        char rel[96];
+        snprintf(rel, sizeof(rel), "/assets/fonts/%s", fallbacks[i]);
+        char path[640];
+        shelf_path(path, sizeof(path), rel);
+        if (access(path, R_OK) != 0) continue;
+        lv_font_t * f = load_font_file(rel, size, 128);
+        if (!f) continue;
+        font_chain_append(&head, f);
+        if (!logged) shelf_log("font fallback %dpx: %s", size, fallbacks[i]);
+    }
+    if (!logged) {
+        logged = true;
+        shelf_log("font chain %dpx: primary=%s", size, primary ? "ok" : "missing");
+    }
+    return head;
 }
 
 static lv_obj_t * create_art(lv_obj_t * parent, const shelf_app_t * app, int x, int y)

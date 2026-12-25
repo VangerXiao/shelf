@@ -332,7 +332,12 @@ UI are still being integrated.
   `tools/make_ui_icons.py`, and launcher icons by `tools/make_demo_apps.py`.
   Material Icons remains for the older status/demo utility scripts.
 - The UI font is a Noto Sans CJK subset on the card (`assets/fonts/ui.ttf`);
-  it is not stored in this repository.
+  it is not stored in this repository. Missing glyphs fall back per character
+  through `cjk.ttf` (full simplified/Japanese CJK + kana), `korean.ttf`,
+  `thai.ttf`, `hebrew.ttf`, `arabic.ttf`, `emoji.ttf` and `latin.ttf`
+  (Latin Extended, Greek, Cyrillic). The same fallback chain is used by the
+  PyMO/ONS helpers and the video OSD. These font files live on the card, not
+  in this repository; see `assets/fonts/NOTICE-fonts.txt` for notices.
 
 ## Build
 

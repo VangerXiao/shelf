@@ -74,7 +74,7 @@ CPYMO_HOST_CFLAGS := -O2 -g $(CPYMO_COMMON_FLAGS)
 CPYMO_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) $(CPYMO_COMMON_FLAGS)
 PYMO_HOST_CFLAGS := -O2 -g -Wall $(CPYMO_COMMON_FLAGS) -Isrc -Ithird_party/dr_libs
 PYMO_TARGET_CFLAGS := $(TARGET_ARCH_CFLAGS) -Wall $(CPYMO_COMMON_FLAGS) -Isrc -Ithird_party/dr_libs
-PYMO_SRCS := src/emu/pymo_main.c src/emu/pymo_backend.c src/emu/pymo_audio.c src/emu/pymo_stb.c
+PYMO_SRCS := src/emu/pymo_main.c src/emu/pymo_backend.c src/emu/pymo_audio.c src/emu/pymo_stb.c src/emu/emu_font.c
 PYMO_HOST_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(PYMO_SRCS)) $(BUILD_HOST)/shelf_audioc.o
 PYMO_TARGET_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(PYMO_SRCS)) $(BUILD_TARGET)/shelf_audioc.o
 
@@ -91,10 +91,10 @@ ONS_CORE_SRCS := $(addprefix $(ONS_DIR)/, \
 	NsaReader.cpp ScriptHandler.cpp ScriptParser.cpp \
 	ScriptParser_command.cpp ons_encoding.cpp)
 ONS_HOST_OBJS = $(patsubst $(ONS_DIR)/%.cpp,$(BUILD_HOST)/onscripter/%.o,$(ONS_CORE_SRCS)) \
-	$(BUILD_HOST)/emu/ons_main.o $(BUILD_HOST)/emu/ons_sdl.o \
+	$(BUILD_HOST)/emu/ons_main.o $(BUILD_HOST)/emu/ons_sdl.o $(BUILD_HOST)/emu/emu_font.o \
 	$(STB_VORBIS_OBJ_HOST) $(BUILD_HOST)/shelf_audioc.o
 ONS_TARGET_OBJS = $(patsubst $(ONS_DIR)/%.cpp,$(BUILD_TARGET)/onscripter/%.o,$(ONS_CORE_SRCS)) \
-	$(BUILD_TARGET)/emu/ons_main.o $(BUILD_TARGET)/emu/ons_sdl.o \
+	$(BUILD_TARGET)/emu/ons_main.o $(BUILD_TARGET)/emu/ons_sdl.o $(BUILD_TARGET)/emu/emu_font.o \
 	$(STB_VORBIS_OBJ_TARGET) $(BUILD_TARGET)/shelf_audioc.o
 ONS_COMMON_FLAGS := -w -DLINUX -DBPP16 -DPDA_WIDTH=640 $(ONS_INC)
 ONS_HOST_CXXFLAGS := -O2 -g $(ONS_COMMON_FLAGS)
@@ -144,7 +144,7 @@ VIDEO_HOST_OBJS := $(BUILD_HOST)/video/shelf_mpegps.o $(BUILD_HOST)/video/shelf_
 VIDEO_TARGET_OBJS := $(BUILD_TARGET)/video/shelf_mpegps.o $(BUILD_TARGET)/video/shelf_mpeg2_alloc.o \
 	$(BUILD_TARGET)/tools/test_video_mpeg1.o
 VIDEO_PLAYER_SRCS := src/video/shelf_mpegps.c src/video/shelf_mpeg2_alloc.c \
-	src/video/shelf_video_main.c src/shelf_audioc.c src/shelf_log.c
+	src/video/shelf_video_main.c src/emu/emu_font.c src/shelf_audioc.c src/shelf_log.c
 HOST_VIDEO_PLAYER_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(VIDEO_PLAYER_SRCS))
 TARGET_VIDEO_PLAYER_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(VIDEO_PLAYER_SRCS))
 
