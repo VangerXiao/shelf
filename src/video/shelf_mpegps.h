@@ -26,6 +26,11 @@ bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,
 /* Current read position as a fraction of the whole file (0..1). */
 double shelf_mpegps_progress(const shelf_mpegps_t * ps);
 
+/* PTS (90 kHz units) of the most recently read packet, or -1 if that packet
+ * carried no PTS. Used for the player's elapsed/remaining time display and to
+ * estimate total duration from the first and last PTS. */
+int64_t shelf_mpegps_last_pts(const shelf_mpegps_t * ps);
+
 /* Seek to the next MPEG video sequence header at or after the given fraction.
  * Both the video and audio readers call this so they restart on the same
  * stream position after a seek. */

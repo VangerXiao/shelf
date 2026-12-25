@@ -10,6 +10,7 @@ struct shelf_mpegps {
     uint8_t * buf;
     size_t cap;
     off_t size;
+    int64_t last_pts;
 };
 
 static bool read_exact(FILE * f, void * out, size_t len)
@@ -100,6 +101,27 @@ static bool pes_header_len(const uint8_t * body, size_t len, size_t * hdr_len)
     return true;
 }
 
+/* Extract the 33-bit PTS from an MPEG-1 PES header. The packet body starts
+ * with the optional PTS/DTS field; '0010' means PTS only and '0011' means
+ * PTS followed by DTS, so the first five bytes are the PTS in both cases. */
+static int64_t pes_pts(const uint8_t * body, size_t len)
+{
+    if (!body || len < 5) return -1;
+    uint8_t b0 = body[0];
+    if ((b0 & 0xf0u) != 0x20u && (b0 & 0xf0u) != 0x30u) return -1;
+    uint64_t pts = ((uint64_t) ((b0 >> 1) & 0x07u) << 30) |
+                   ((uint64_t) body[1] << 22) |
+                   ((uint64_t) ((body[2] >> 1) & 0x7fu) << 15) |
+                   ((uint64_t) body[3] << 7) |
+                   ((uint64_t) ((body[4] >> 1) & 0x7fu));
+    return (int64_t) pts;
+}
+
+int64_t shelf_mpegps_last_pts(const shelf_mpegps_t * ps)
+{
+    return ps ? ps->last_pts : -1;
+}
+
 shelf_mpegps_t * shelf_mpegps_open(const char * path)
 {
     if (!path) return NULL;
@@ -111,6 +133,7 @@ shelf_mpegps_t * shelf_mpegps_open(const char * path)
         return NULL;
     }
     ps->f = f;
+    ps->last_pts = -1;
     if (fseeko(f, 0, SEEK_END) == 0) {
         off_t end = ftello(f);
         if (end > 0) ps->size = end;
@@ -217,6 +240,8 @@ bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,
         if (!pes_header_len(ps->buf, pes_len, &hdr)) continue;
         size_t payload = (size_t) pes_len - hdr;
         if (payload == 0) continue;
+        int64_t pts = pes_pts(ps->buf, pes_len);
+        if (pts >= 0) ps->last_pts = pts;
 
         *type = t;
         *data = ps->buf + hdr;

@@ -41,6 +41,12 @@
 #define OSD_H 480
 #define OSD_TOP_H 80
 #define OSD_BOTTOM_H 100
+#define OSD_BAR_X 110
+#define OSD_BAR_Y 68
+#define OSD_BAR_W 600
+#define OSD_BAR_H 10
+#define OSD_TIME_X 500
+#define OSD_TIME_Y 30
 
 void shelf_log(const char * fmt, ...);
 const char * shelf_root(void);
@@ -70,6 +76,15 @@ static int g_tap_y;
 static bool g_tap_pending;
 static bool g_osd_was_active;
 static uint16_t * g_clean_frame;
+
+/* Elapsed/remaining time hint. PTS is in 90 kHz units. The scan thread fills
+ * duration from the first and last PTS so the OSD can show real times without
+ * delaying video start. */
+static volatile int g_duration_ready;
+static volatile int g_duration_ms;
+static volatile int64_t g_duration_first_pts;
+static volatile int64_t g_current_pts = -1;
+static char g_time_text[32];
 
 static int64_t now_us(void)
 {
@@ -523,7 +538,48 @@ static void osd_build_bottom(bool paused)
         osd_panel_line(&g_osd_bottom, 48, 68, 74, 50, 5, 0xFFFF, 255);
         osd_panel_line(&g_osd_bottom, 74, 50, 48, 32, 5, 0xFFFF, 255);
     }
-    osd_panel_rect(&g_osd_bottom, 110, 72, 600, 10, 0xFFFF, 70);
+    osd_panel_rect(&g_osd_bottom, OSD_BAR_X, OSD_BAR_Y,
+                   OSD_BAR_W, OSD_BAR_H, 0xFFFF, 70);
+    if (g_time_text[0])
+        osd_panel_text(&g_osd_bottom, OSD_TIME_X, OSD_TIME_Y,
+                       g_time_text, 210, 18.0f, 0xFFFF, 255);
+}
+
+static void format_hms(int64_t ms, char * out, size_t cap)
+{
+    if (ms < 0) ms = 0;
+    int64_t sec = ms / 1000;
+    int h = (int) (sec / 3600);
+    int m = (int) ((sec / 60) % 60);
+    int s = (int) (sec % 60);
+    snprintf(out, cap, "%02d:%02d:%02d", h, m, s);
+}
+
+static void update_time_text(void)
+{
+    int64_t elapsed_ms = 0;
+    int64_t first = g_duration_first_pts;
+    int64_t cur = g_current_pts;
+    if (cur >= 0 && first >= 0) {
+        uint64_t diff;
+        if (cur >= first) diff = (uint64_t) (cur - first);
+        else diff = (uint64_t) cur + (1ULL << 33) - (uint64_t) first;
+        elapsed_ms = (int64_t) ((diff * 1000ULL + 45000ULL) / 90000ULL);
+    }
+    char elapsed[16], remain[16];
+    format_hms(elapsed_ms, elapsed, sizeof(elapsed));
+    if (g_duration_ready && g_duration_ms > 0) {
+        int64_t left = (int64_t) g_duration_ms - elapsed_ms;
+        if (left < 0) left = 0;
+        format_hms(left, remain, sizeof(remain));
+    } else {
+        snprintf(remain, sizeof(remain), "--:--:--");
+    }
+    char text[40];
+    snprintf(text, sizeof(text), "%s-%s", elapsed, remain);
+    if (strcmp(text, g_time_text) == 0) return;
+    snprintf(g_time_text, sizeof(g_time_text), "%s", text);
+    osd_build_bottom(g_osd_bottom_paused);
 }
 
 static void osd_build_menu(void)
@@ -634,9 +690,9 @@ static void osd_render(screen_t * s)
         double frac = g_dragging ? g_drag_fraction : g_play_progress;
         if (frac < 0.0) frac = 0.0;
         if (frac > 1.0) frac = 1.0;
-        int fw = (int) (600.0 * frac);
+        int fw = (int) (OSD_BAR_W * frac);
         if (fw > 0)
-            osd_screen_rect(s, 110, bottom_y + 72, fw, 10, 0xFFFF,
+            osd_screen_rect(s, OSD_BAR_X, bottom_y + OSD_BAR_Y, fw, OSD_BAR_H, 0xFFFF,
                             (unsigned) g_nav_alpha);
     }
     if (g_menu_open) osd_composite_panel(s, &g_osd_menu, g_osd_menu.y, 255);
@@ -683,6 +739,45 @@ static void osd_update_clock(int64_t now)
             g_info_open = false;
         }
     }
+}
+
+/* Walk the MPEG-PS stream in the background and use the first/last PTS to
+ * estimate the total running time for the OSD time hint. This does not
+ * decode video, so it normally finishes long before a short clip ends. */
+static void * duration_thread(void * arg)
+{
+    const char * path = (const char *) arg;
+    shelf_mpegps_t * ps = shelf_mpegps_open(path);
+    if (!ps) {
+        g_duration_ready = 1;
+        return NULL;
+    }
+    int64_t first = -1, last = -1;
+    shelf_mpegps_type_t type;
+    const uint8_t * data = NULL;
+    size_t len = 0;
+    while (shelf_mpegps_next(ps, &type, &data, &len)) {
+        int64_t pts = shelf_mpegps_last_pts(ps);
+        if (pts >= 0) {
+            if (first < 0) first = pts;
+            last = pts;
+        }
+    }
+    shelf_mpegps_close(ps);
+    if (first >= 0 && last >= 0) {
+        uint64_t diff;
+        if (last >= first) diff = (uint64_t) (last - first);
+        else diff = (uint64_t) last + (1ULL << 33) - (uint64_t) first;
+        int ms = (int) ((diff * 1000ULL + 45000ULL) / 90000ULL);
+        if (ms < 1) ms = 1;
+        g_duration_first_pts = first;
+        g_duration_ms = ms;
+        shelf_log("video: duration %d ms (first_pts=%lld)", ms,
+                  (long long) first);
+    }
+    __sync_synchronize();
+    g_duration_ready = 1;
+    return NULL;
 }
 
 static inline uint16_t yuv_to_rgb565(int y, int u, int v)
@@ -805,7 +900,9 @@ static void input_open(input_t * in)
             close(fd);
             continue;
         }
-        in->fds[in->count++] = fd;
+        if (ioctl(fd, EVIOCGRAB, 1) != 0)
+              shelf_log("video: EVIOCGRAB event%d failed: %s", i, strerror(errno));
+          in->fds[in->count++] = fd;
     }
 }
 
@@ -1134,7 +1231,9 @@ static int thumbnail_main(const char * path, const char * out,
         size_t len = 0;
         bool got = false;
         while (shelf_mpegps_next(ps, &type, &data, &len)) {
-            if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+            int64_t pts = shelf_mpegps_last_pts(ps);
+                  if (pts >= 0) g_current_pts = pts;
+                  if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
             got = true;
             mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
             for (;;) {
@@ -1238,6 +1337,9 @@ int main(int argc, char ** argv)
     if (g_start_fraction > 0.0)
         shelf_mpegps_seek_fraction(ps, g_start_fraction);
     g_play_progress = g_start_fraction;
+    pthread_t dur;
+    if (pthread_create(&dur, NULL, duration_thread, (void *) path) == 0)
+        pthread_detach(dur);
 
     const mpeg2_info_t * info = mpeg2_info(dec);
     const mpeg2_sequence_t * seq = NULL;
@@ -1251,10 +1353,12 @@ int main(int argc, char ** argv)
 
     while (!g_stop) {
         osd_update_clock(now_us());
+        update_time_text();
         input_poll(&in, &scr);
         if (g_stop) break;
         if (g_paused) {
             osd_update_clock(now_us());
+        update_time_text();
             bool active = g_nav_alpha > 0 || g_nav_target ||
                           g_menu_open || g_info_open;
             if (g_osd_ready && (active || g_osd_was_active))
@@ -1271,7 +1375,9 @@ int main(int argc, char ** argv)
             size_t len = 0;
             bool got = false;
             while (shelf_mpegps_next(ps, &type, &data, &len)) {
-                if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+                int64_t pts = shelf_mpegps_last_pts(ps);
+                  if (pts >= 0) g_current_pts = pts;
+                  if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
                 got = true;
                 mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
                 for (;;) {
