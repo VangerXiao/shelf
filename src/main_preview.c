@@ -561,6 +561,27 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "music-wps-xml-cycle") == 0) {
+        write_fake_playing_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        shelf_music_ui_preview_wps();
+        advance(500);
+        save(dir, "cycle_open.raw");
+        click_at(240, 300);
+        advance(600);
+        save(dir, "cycle_lyrics.raw");
+        click_at(32, 80);
+        advance(600);
+        save(dir, "cycle_closed.raw");
+        shelf_music_ui_preview_wps();
+        advance(600);
+        save(dir, "cycle_reopen.raw");
+        return 0;
+    }
+
     if (strcmp(only, "music-list") == 0 || strcmp(only, "music-wps") == 0 ||
         strcmp(only, "music-wps-lyrics") == 0 ||
         strcmp(only, "music-wps-compas") == 0 ||

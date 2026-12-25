@@ -35,6 +35,7 @@ typedef struct {
     const shelf_lyrics_t * lyrics;
     const char * lyrics_key;
     const char * cover_path;
+    const char * cover_id;
     const lv_image_dsc_t * cover_dsc;
     bool cover_pixels;
     bool cover_valid;

@@ -6757,6 +6757,7 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
         xs.cover_valid = have_track && g_cover_valid;
         xs.cover_pixels = g_cover_pixels_mode;
         xs.cover_path = g_cover_path_src;
+        xs.cover_id = g_cover_track;
         xs.cover_dsc = &g_cover_dsc;
         shelf_wps_xml_update(g_wps_xml, &xs);
         return;

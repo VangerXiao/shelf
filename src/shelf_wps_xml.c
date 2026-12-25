@@ -2,6 +2,7 @@
 #include "shelf_wps_xml.h"
 #include "shelf.h"
 #include "shelf_audio.h"
+#include "shelf_blur.h"
 
 #include "lv_xml.h"
 #include "lv_xml_compat.h"
@@ -34,6 +35,8 @@ static char g_selected[640];
 static bool g_selected_loaded;
 static bool g_component_registered;
 
+static void xml_cover_size_cb(lv_event_t * e);
+
 typedef struct {
     lv_obj_t * card;
     lv_obj_t * cover;
@@ -60,6 +63,7 @@ typedef struct {
     lv_obj_t * lyrics_toggle;
     lv_obj_t * cover_thumbnail;
     lv_obj_t * background;
+    lv_obj_t * overlay;
     lv_obj_t * play_circle;
     lv_obj_t * lyrics_labels[XML_LYRIC_SLOTS];
     lv_obj_t * lyrics_msg;
@@ -85,6 +89,10 @@ typedef struct {
 
 struct shelf_wps_xml {
     lv_obj_t * root;
+    lv_obj_t * xml_root;
+    lv_obj_t * bg_img;
+    uint16_t * bg_pixels;
+    lv_image_dsc_t bg_dsc;
     shelf_wps_xml_ops_t ops;
     xml_roles_t roles;
     lv_anim_timeline_t * open_tl;
@@ -614,52 +622,76 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     xml_lyrics_reset(r);
     r->play_state = -1;
 
-    x->root = lv_xml_create(parent, XML_COMPONENT, NULL);
-    shelf_log("wps xml: create ret=%p", (void *) x->root);
-    if (!x->root) {
+    x->root = lv_obj_create(parent);
+    lv_obj_remove_style_all(x->root);
+    lv_obj_set_pos(x->root, 0, 0);
+    lv_obj_set_size(x->root, 480, 800);
+    lv_obj_set_style_bg_color(x->root, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(x->root, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(x->root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(x->root, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(x->root, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    x->bg_img = lv_image_create(x->root);
+    lv_obj_set_pos(x->bg_img, 0, 0);
+    lv_obj_set_size(x->bg_img, 480, 800);
+    lv_obj_clear_flag(x->bg_img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+
+    x->xml_root = lv_xml_create(x->root, XML_COMPONENT, NULL);
+    shelf_log("wps xml: create ret=%p", (void *) x->xml_root);
+    if (!x->xml_root) {
         shelf_log("wps xml: create failed %s", path);
+        lv_obj_delete(x->root);
+        x->root = NULL;
         lv_xml_component_unregister(XML_COMPONENT);
         g_component_registered = false;
         free(x);
         return NULL;
     }
-    lv_obj_set_pos(x->root, 0, 0);
-    lv_obj_set_size(x->root, 480, 800);
-    lv_obj_add_flag(x->root, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(x->root, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_pos(x->xml_root, 0, 0);
+    lv_obj_set_size(x->xml_root, 480, 800);
+    lv_obj_clear_flag(x->xml_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_move_foreground(x->xml_root);
 
-    r->card = role(x->root, "cover_card");
-    r->cover = role(x->root, "cover_img");
-    r->title = role(x->root, "title");
-    r->artist = role(x->root, "artist");
-    r->album = role(x->root, "album");
-    r->play = role(x->root, "play_btn");
-    r->play_circle = role(x->root, "play_circle");
-    r->prev = role(x->root, "prev_btn");
-    r->next = role(x->root, "next_btn");
-    r->order = role(x->root, "order_btn");
-    r->more = role(x->root, "more_btn");
-    r->dismiss = role(x->root, "dismiss_btn");
-    r->progress = role(x->root, "progress_slider");
-    r->pos = role(x->root, "pos_label");
-    r->dur = role(x->root, "dur_label");
-    r->song_count = role(x->root, "song_count");
-    r->format = role(x->root, "format_badge");
-    r->quality = role(x->root, "quality_pill");
-    r->favorite = role(x->root, "favorite_circle");
-    r->favorite_icon = role(x->root, "favorite_icon");
-    r->lyrics_area = role(x->root, "lyrics_area");
-    r->lyrics_active = role(x->root, "lyrics_active");
-    r->lyrics_dim = role(x->root, "lyrics_dim");
-    r->lyrics_toggle = role(x->root, "lyrics_toggle");
-    r->cover_thumbnail = role(x->root, "cover_thumbnail");
-    r->background = role(x->root, "background_img");
+    r->card = role(x->xml_root, "cover_card");
+    r->cover = role(x->xml_root, "cover_img");
+    r->title = role(x->xml_root, "title");
+    r->artist = role(x->xml_root, "artist");
+    r->album = role(x->xml_root, "album");
+    r->play = role(x->xml_root, "play_btn");
+    r->play_circle = role(x->xml_root, "play_circle");
+    r->prev = role(x->xml_root, "prev_btn");
+    r->next = role(x->xml_root, "next_btn");
+    r->order = role(x->xml_root, "order_btn");
+    r->more = role(x->xml_root, "more_btn");
+    r->dismiss = role(x->xml_root, "dismiss_btn");
+    r->progress = role(x->xml_root, "progress_slider");
+    r->pos = role(x->xml_root, "pos_label");
+    r->dur = role(x->xml_root, "dur_label");
+    r->song_count = role(x->xml_root, "song_count");
+    r->format = role(x->xml_root, "format_badge");
+    r->quality = role(x->xml_root, "quality_pill");
+    r->favorite = role(x->xml_root, "favorite_circle");
+    r->favorite_icon = role(x->xml_root, "favorite_icon");
+    r->lyrics_area = role(x->xml_root, "lyrics_area");
+    r->lyrics_active = role(x->xml_root, "lyrics_active");
+    r->lyrics_dim = role(x->xml_root, "lyrics_dim");
+    r->lyrics_toggle = role(x->xml_root, "lyrics_toggle");
+    r->cover_thumbnail = role(x->xml_root, "cover_thumbnail");
+    r->background = role(x->xml_root, "background_img");
+    r->overlay = role(x->xml_root, "overlay_panel");
+    if (r->overlay) {
+        lv_obj_set_style_bg_color(r->overlay, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_bg_opa(r->overlay, LV_OPA_TRANSP, 0);
+    }
     shelf_log("wps xml: roles card=%p cover=%p title=%p lyrics=%p",
               (void *) r->card, (void *) r->cover, (void *) r->title,
               (void *) r->lyrics_area);
 
     bind_click(r->cover, xml_cover_cb, x);
     bind_click(r->card, xml_cover_cb, x);
+    if (r->card)
+        lv_obj_add_event_cb(r->card, xml_cover_size_cb, LV_EVENT_SIZE_CHANGED, x);
     bind_click(r->lyrics_toggle, xml_cover_cb, x);
     bind_click(r->play, xml_play_cb, x);
     bind_click(r->play_circle, xml_play_cb, x);
@@ -688,10 +720,10 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     shelf_log("wps xml: lyrics area built");
 
     (void) scope;
-    x->open_tl = xml_find_timeline(x->root, "lyrics_open");
-    x->close_tl = xml_find_timeline(x->root, "lyrics_close");
+    x->open_tl = xml_find_timeline(x->xml_root, "lyrics_open");
+    x->close_tl = xml_find_timeline(x->xml_root, "lyrics_close");
     if (x->open_tl) lv_anim_timeline_set_progress(x->open_tl, 0);
-    if (x->close_tl) lv_anim_timeline_set_progress(x->close_tl, 0);
+    if (x->close_tl) lv_anim_timeline_set_progress(x->close_tl, 0xFFFF);
     shelf_log("wps xml: timelines open=%p close=%p", (void *) x->open_tl,
               (void *) x->close_tl);
     shelf_log("wps xml: layout=%s open_tl=%d close_tl=%d lyrics_area=%s",
@@ -707,6 +739,8 @@ void shelf_wps_xml_destroy(shelf_wps_xml_t * x)
         lv_xml_component_unregister(XML_COMPONENT);
         g_component_registered = false;
     }
+    free(x->bg_pixels);
+    x->bg_pixels = NULL;
     free(x);
 }
 
@@ -733,37 +767,103 @@ static void xml_label_if_changed(lv_obj_t * label, const char * text)
     lv_label_set_text(label, text);
 }
 
-static void xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
+static void xml_fit_cover(shelf_wps_xml_t * x)
+{
+    if (!x || !x->roles.cover || !x->roles.card) return;
+    lv_obj_t * cover = x->roles.cover;
+    lv_obj_t * card = x->roles.card;
+    /* Only auto-sized cover images need explicit scaling. Layouts that set a
+     * percentage/fixed size on cover_img already track the card themselves. */
+    if (lv_obj_get_style_width(cover, LV_PART_MAIN) != LV_SIZE_CONTENT ||
+        lv_obj_get_style_height(cover, LV_PART_MAIN) != LV_SIZE_CONTENT)
+        return;
+    int32_t sw = lv_image_get_src_width(cover);
+    int32_t sh = lv_image_get_src_height(cover);
+    int32_t cw = lv_obj_get_width(card);
+    int32_t ch = lv_obj_get_height(card);
+    if (sw <= 0 || sh <= 0 || cw <= 0 || ch <= 0) return;
+    int32_t scale_w = (cw * LV_SCALE_NONE + sw - 1) / sw;
+    int32_t scale_h = (ch * LV_SCALE_NONE + sh - 1) / sh;
+    int32_t scale = scale_w > scale_h ? scale_w : scale_h;
+    if (scale < 1) scale = 1;
+    lv_image_set_scale(cover, scale);
+    lv_obj_align(cover, LV_ALIGN_CENTER, 0, 0);
+}
+
+static void xml_cover_size_cb(lv_event_t * e)
+{
+    shelf_wps_xml_t * x = (shelf_wps_xml_t *) lv_event_get_user_data(e);
+    xml_fit_cover(x);
+}
+
+static bool xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
 {
     char src[920];
     char key[900];
     const char * fallback = NULL;
     if (st->cover_valid && st->cover_pixels && st->cover_dsc) {
-        snprintf(key, sizeof(key), "dsc:%p", (const void *) st->cover_dsc);
-        if (strcmp(key, r->cover_key) == 0) return;
+        snprintf(key, sizeof(key), "dsc:%s:%dx%d:%p", st->cover_id ? st->cover_id : "",
+                 (int) st->cover_dsc->header.w, (int) st->cover_dsc->header.h,
+                 st->cover_dsc->data);
+        if (strcmp(key, r->cover_key) == 0) return false;
         snprintf(r->cover_key, sizeof(r->cover_key), "%s", key);
         if (r->cover) lv_image_set_src(r->cover, st->cover_dsc);
         if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, st->cover_dsc);
-        if (r->background) lv_image_set_src(r->background, st->cover_dsc);
-        return;
+        return true;
     }
     if (st->cover_valid && st->cover_path && st->cover_path[0]) {
         snprintf(src, sizeof(src), "S:%s", st->cover_path);
-        snprintf(key, sizeof(key), "path:%s", st->cover_path);
-        if (strcmp(key, r->cover_key) == 0) return;
+        snprintf(key, sizeof(key), "path:%s:%s", st->cover_id ? st->cover_id : "",
+                 st->cover_path);
+        if (strcmp(key, r->cover_key) == 0) return false;
         snprintf(r->cover_key, sizeof(r->cover_key), "%s", key);
         if (r->cover) lv_image_set_src(r->cover, src);
         if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, src);
-        if (r->background) lv_image_set_src(r->background, src);
-        return;
+        return true;
     }
-    if (strcmp(r->cover_key, "fallback") == 0) return;
+    if (strcmp(r->cover_key, "fallback") == 0) return false;
     snprintf(r->cover_key, sizeof(r->cover_key), "fallback");
     icon_src("music_note", src, sizeof(src));
     fallback = src;
     if (r->cover) lv_image_set_src(r->cover, fallback);
     if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, fallback);
-    if (r->background) lv_image_set_src(r->background, fallback);
+    return true;
+}
+
+static void xml_set_backdrop(shelf_wps_xml_t * x)
+{
+    if (!x || !x->bg_img) return;
+    if (x->roles.card &&
+        lv_obj_get_width(x->roles.card) >= 479 &&
+        lv_obj_get_height(x->roles.card) >= 799) {
+        if (!lv_obj_has_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    uint16_t * pixels = NULL;
+    if (x->roles.cover)
+        pixels = shelf_blur_screen_rgb565(x->roles.cover, 480, 800, 8, 3, 42, 0, 0);
+    if (!pixels) {
+        if (!lv_obj_has_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    free(x->bg_pixels);
+    x->bg_pixels = pixels;
+    memset(&x->bg_dsc, 0, sizeof(x->bg_dsc));
+    x->bg_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    x->bg_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    x->bg_dsc.header.w = 480;
+    x->bg_dsc.header.h = 800;
+    x->bg_dsc.header.stride = 480 * 2;
+    x->bg_dsc.data_size = 480 * 800 * 2;
+    x->bg_dsc.data = (const uint8_t *) pixels;
+    lv_image_set_src(x->bg_img, &x->bg_dsc);
+    lv_obj_remove_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+    if (x->roles.background) {
+        lv_image_set_src(x->roles.background, &x->bg_dsc);
+        lv_obj_set_style_image_recolor_opa(x->roles.background, 0, 0);
+    }
 }
 
 void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
@@ -794,7 +894,11 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
             b[0] = '\0';
         xml_label_cached(r->song_count, r->song_cache, sizeof(r->song_cache), b);
     }
-    xml_set_cover(r, st);
+    bool cover_changed = xml_set_cover(r, st);
+    if (cover_changed) {
+        xml_fit_cover(x);
+        xml_set_backdrop(x);
+    }
     if (r->lyrics_dim && !x->open_tl) {
         /* Layouts without a timeline get a simple dim. */
         lv_obj_set_style_opa(r->lyrics_dim, r->lyrics_open ? 170 : 0, 0);
@@ -852,17 +956,28 @@ void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * x, bool open, bool animate)
     if (x->open_tl) lv_anim_timeline_pause(x->open_tl);
     if (x->close_tl) lv_anim_timeline_pause(x->close_tl);
     lv_anim_timeline_t * tl = open ? x->open_tl : x->close_tl;
-    if (tl && animate) {
-        lv_anim_timeline_set_reverse(tl, false);
-        lv_anim_timeline_set_progress(tl, 0);
-        lv_anim_timeline_start(tl);
-    } else if (!open && !x->close_tl && x->open_tl && animate) {
+    if (animate && open && x->open_tl) {
+        /* lyrics_close ends in the normal state; snap it first so every
+         * early_apply=false animation starts from normal too. */
+        if (x->close_tl) lv_anim_timeline_set_progress(x->close_tl, 0xFFFF);
+        lv_anim_timeline_set_reverse(x->open_tl, false);
+        lv_anim_timeline_set_progress(x->open_tl, 0);
+        lv_anim_timeline_start(x->open_tl);
+    } else if (animate && !open && x->close_tl) {
+        if (x->open_tl) lv_anim_timeline_set_progress(x->open_tl, 0xFFFF);
+        lv_anim_timeline_set_reverse(x->close_tl, false);
+        lv_anim_timeline_set_progress(x->close_tl, 0);
+        lv_anim_timeline_start(x->close_tl);
+    } else if (animate && !open && x->open_tl) {
         lv_anim_timeline_set_progress(x->open_tl, 0xFFFF);
         lv_anim_timeline_set_reverse(x->open_tl, true);
         lv_anim_timeline_start(x->open_tl);
     } else {
+        /* Normal state is the END of lyrics_close and the START of
+         * lyrics_open. Snapping both ends avoids early_apply=false animations
+         * keeping the old lyrics geometry. */
         if (x->open_tl) lv_anim_timeline_set_progress(x->open_tl, open ? 0xFFFF : 0);
-        if (x->close_tl) lv_anim_timeline_set_progress(x->close_tl, open ? 0xFFFF : 0);
+        if (x->close_tl) lv_anim_timeline_set_progress(x->close_tl, open ? 0 : 0xFFFF);
     }
     if (r->lyrics_dim && !tl)
         lv_obj_set_style_opa(r->lyrics_dim, open ? 170 : 0, 0);
