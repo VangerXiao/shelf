@@ -2,7 +2,6 @@
 #include "shelf_wps_xml.h"
 #include "shelf.h"
 #include "shelf_audio.h"
-#include "shelf_blur.h"
 
 #include "lv_xml.h"
 #include "lv_xml_compat.h"
@@ -93,6 +92,9 @@ struct shelf_wps_xml {
     lv_obj_t * bg_img;
     uint16_t * bg_pixels;
     lv_image_dsc_t bg_dsc;
+    uint16_t * full_pixels;
+    lv_image_dsc_t full_dsc;
+    bool full_active;
     shelf_wps_xml_ops_t ops;
     xml_roles_t roles;
     lv_anim_timeline_t * open_tl;
@@ -741,6 +743,8 @@ void shelf_wps_xml_destroy(shelf_wps_xml_t * x)
     }
     free(x->bg_pixels);
     x->bg_pixels = NULL;
+    free(x->full_pixels);
+    x->full_pixels = NULL;
     free(x);
 }
 
@@ -796,8 +800,54 @@ static void xml_cover_size_cb(lv_event_t * e)
     xml_fit_cover(x);
 }
 
-static bool xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
+static bool xml_make_full_cover(const lv_image_dsc_t * dsc, uint16_t * out)
 {
+    if (!dsc || !dsc->data || dsc->header.cf != LV_COLOR_FORMAT_RGB565) return false;
+    int sw = (int) dsc->header.w;
+    int sh = (int) dsc->header.h;
+    uint32_t stride = dsc->header.stride;
+    if (sw <= 0 || sh <= 0 || stride < (uint32_t) sw * 2u) return false;
+    int sq = sw < sh ? sw : sh;
+    int cx = (sw - sq) / 2;
+    int cy = (sh - sq) / 2;
+    int crop_w = sq * 3 / 5;
+    int crop_x = cx + (sq - crop_w) / 2;
+    if (crop_w <= 0) crop_w = 1;
+    for (int y = 0; y < 800; y++) {
+        int y_fp = (cy << 8) + (int) ((long long) y * (sq - 1) * 256 / 799);
+        int y0 = y_fp >> 8;
+        int y1 = y0 + 1;
+        if (y1 >= sh) y1 = sh - 1;
+        int fy = y_fp & 255;
+        for (int x = 0; x < 480; x++) {
+            int x_fp = (crop_x << 8) + (int) ((long long) x * (crop_w - 1) * 256 / 479);
+            int x0 = x_fp >> 8;
+            int x1 = x0 + 1;
+            if (x1 >= sw) x1 = sw - 1;
+            int fx = x_fp & 255;
+            const uint16_t * r0 = (const uint16_t *) (dsc->data + (size_t) y0 * stride);
+            const uint16_t * r1 = (const uint16_t *) (dsc->data + (size_t) y1 * stride);
+            uint16_t p00 = r0[x0], p01 = r0[x1], p10 = r1[x0], p11 = r1[x1];
+            int w00 = (256 - fx) * (256 - fy);
+            int w01 = fx * (256 - fy);
+            int w10 = (256 - fx) * fy;
+            int w11 = fx * fy;
+            int r = (((p00 >> 11) & 31) * w00 + ((p01 >> 11) & 31) * w01 +
+                     ((p10 >> 11) & 31) * w10 + ((p11 >> 11) & 31) * w11) >> 16;
+            int g = (((p00 >> 5) & 63) * w00 + ((p01 >> 5) & 63) * w01 +
+                     ((p10 >> 5) & 63) * w10 + ((p11 >> 5) & 63) * w11) >> 16;
+            int b = ((p00 & 31) * w00 + (p01 & 31) * w01 +
+                     (p10 & 31) * w10 + (p11 & 31) * w11) >> 16;
+            out[(size_t) y * 480 + (size_t) x] =
+                (uint16_t) ((r << 11) | (g << 5) | b);
+        }
+    }
+    return true;
+}
+
+static bool xml_set_cover(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
+{
+    xml_roles_t * r = &x->roles;
     char src[920];
     char key[900];
     const char * fallback = NULL;
@@ -807,6 +857,31 @@ static bool xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
                  st->cover_dsc->data);
         if (strcmp(key, r->cover_key) == 0) return false;
         snprintf(r->cover_key, sizeof(r->cover_key), "%s", key);
+        bool full = r->card &&
+                    lv_obj_get_width(r->card) >= 479 &&
+                    lv_obj_get_height(r->card) >= 799;
+        if (full) {
+            if (!x->full_pixels)
+                x->full_pixels = (uint16_t *) malloc(480u * 800u * 2u);
+            if (x->full_pixels && xml_make_full_cover(st->cover_dsc, x->full_pixels)) {
+                memset(&x->full_dsc, 0, sizeof(x->full_dsc));
+                x->full_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+                x->full_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+                x->full_dsc.header.w = 480;
+                x->full_dsc.header.h = 800;
+                x->full_dsc.header.stride = 480 * 2;
+                x->full_dsc.data_size = 480 * 800 * 2;
+                x->full_dsc.data = (const uint8_t *) x->full_pixels;
+                x->full_active = true;
+                if (r->cover) {
+                    lv_image_set_src(r->cover, &x->full_dsc);
+                    lv_image_set_inner_align(r->cover, LV_IMAGE_ALIGN_STRETCH);
+                }
+                if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, st->cover_dsc);
+                return true;
+            }
+        }
+        x->full_active = false;
         if (r->cover) lv_image_set_src(r->cover, st->cover_dsc);
         if (r->cover_thumbnail) lv_image_set_src(r->cover_thumbnail, st->cover_dsc);
         return true;
@@ -830,7 +905,117 @@ static bool xml_set_cover(xml_roles_t * r, const shelf_wps_xml_state_t * st)
     return true;
 }
 
-static void xml_set_backdrop(shelf_wps_xml_t * x)
+#define BG_WORK_W 60
+#define BG_WORK_H 100
+
+static void bg_box_blur(uint8_t * plane, uint8_t * tmp, int w, int h,
+                        int radius, int passes)
+{
+    for (int p = 0; p < passes; p++) {
+        for (int y = 0; y < h; y++) {
+            uint8_t * row = plane + (size_t) y * w;
+            uint8_t * out = tmp + (size_t) y * w;
+            int sum = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int x = i < 0 ? 0 : (i >= w ? w - 1 : i);
+                sum += row[x];
+            }
+            int window = radius * 2 + 1;
+            for (int x = 0; x < w; x++) {
+                out[x] = (uint8_t) (sum / window);
+                int add = x + radius + 1;
+                if (add >= w) add = w - 1;
+                int rem = x - radius;
+                if (rem < 0) rem = 0;
+                sum += row[add] - row[rem];
+            }
+        }
+        memcpy(plane, tmp, (size_t) w * h);
+        for (int x = 0; x < w; x++) {
+            int sum = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int y = i < 0 ? 0 : (i >= h ? h - 1 : i);
+                sum += plane[(size_t) y * w + x];
+            }
+            int window = radius * 2 + 1;
+            for (int y = 0; y < h; y++) {
+                tmp[(size_t) y * w + x] = (uint8_t) (sum / window);
+                int add = y + radius + 1;
+                if (add >= h) add = h - 1;
+                int rem = y - radius;
+                if (rem < 0) rem = 0;
+                sum += plane[(size_t) add * w + x] - plane[(size_t) rem * w + x];
+            }
+        }
+        memcpy(plane, tmp, (size_t) w * h);
+    }
+}
+
+/* Build a dark, heavily blurred 480x800 backdrop directly from the decoded
+ * RGB565 cover. Unlike a screen/object snapshot this does not depend on the
+ * target's framebuffer snapshot path. */
+static bool xml_make_backdrop(const lv_image_dsc_t * dsc, uint16_t * out)
+{
+    if (!dsc || !dsc->data || dsc->header.cf != LV_COLOR_FORMAT_RGB565) return false;
+    int sw = (int) dsc->header.w;
+    int sh = (int) dsc->header.h;
+    uint32_t stride = dsc->header.stride;
+    if (sw <= 0 || sh <= 0 || stride < (uint32_t) sw * 2u) return false;
+    uint8_t * planes = (uint8_t *) malloc((size_t) BG_WORK_W * BG_WORK_H * 4u);
+    if (!planes) return false;
+    size_t n = (size_t) BG_WORK_W * BG_WORK_H;
+    uint8_t * rp = planes;
+    uint8_t * gp = planes + n;
+    uint8_t * bp = planes + n * 2u;
+    uint8_t * tmp = planes + n * 3u;
+    for (int y = 0; y < BG_WORK_H; y++) {
+        int sy0 = y * sh / BG_WORK_H;
+        int sy1 = (y + 1) * sh / BG_WORK_H;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        if (sy1 > sh) sy1 = sh;
+        for (int x = 0; x < BG_WORK_W; x++) {
+            int sx0 = x * sw / BG_WORK_W;
+            int sx1 = (x + 1) * sw / BG_WORK_W;
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sx1 > sw) sx1 = sw;
+            uint32_t tr = 0, tg = 0, tb = 0, cnt = 0;
+            for (int sy = sy0; sy < sy1; sy++) {
+                const uint16_t * row = (const uint16_t *) (dsc->data + (size_t) sy * stride);
+                for (int sx = sx0; sx < sx1; sx++) {
+                    uint16_t px = row[sx];
+                    tr += (px >> 11) & 0x1f;
+                    tg += (px >> 5) & 0x3f;
+                    tb += px & 0x1f;
+                    cnt++;
+                }
+            }
+            if (!cnt) cnt = 1;
+            size_t o = (size_t) y * BG_WORK_W + x;
+            rp[o] = (uint8_t) ((tr * 255u) / (cnt * 31u));
+            gp[o] = (uint8_t) ((tg * 255u) / (cnt * 63u));
+            bp[o] = (uint8_t) ((tb * 255u) / (cnt * 31u));
+        }
+    }
+    bg_box_blur(rp, tmp, BG_WORK_W, BG_WORK_H, 8, 3);
+    bg_box_blur(gp, tmp, BG_WORK_W, BG_WORK_H, 8, 3);
+    bg_box_blur(bp, tmp, BG_WORK_W, BG_WORK_H, 8, 3);
+    for (int y = 0; y < 800; y++) {
+        int fy = y * (BG_WORK_H - 1) / 799;
+        for (int x = 0; x < 480; x++) {
+            int fx = x * (BG_WORK_W - 1) / 479;
+            size_t o = (size_t) fy * BG_WORK_W + fx;
+            int r = rp[o] * 58 / 100;
+            int g = gp[o] * 58 / 100;
+            int b = bp[o] * 58 / 100;
+            out[(size_t) y * 480 + (size_t) x] =
+                (uint16_t) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        }
+    }
+    free(planes);
+    return true;
+}
+
+static void xml_set_backdrop(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
 {
     if (!x || !x->bg_img) return;
     if (x->roles.card &&
@@ -841,28 +1026,43 @@ static void xml_set_backdrop(shelf_wps_xml_t * x)
         return;
     }
     uint16_t * pixels = NULL;
-    if (x->roles.cover)
-        pixels = shelf_blur_screen_rgb565(x->roles.cover, 480, 800, 8, 3, 42, 0, 0);
-    if (!pixels) {
-        if (!lv_obj_has_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN))
-            lv_obj_add_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+    if (st && st->cover_valid && st->cover_pixels && st->cover_dsc) {
+        pixels = (uint16_t *) malloc(480u * 800u * 2u);
+        if (pixels && !xml_make_backdrop(st->cover_dsc, pixels)) {
+            free(pixels);
+            pixels = NULL;
+        }
+    }
+    if (pixels) {
+        free(x->bg_pixels);
+        x->bg_pixels = pixels;
+        memset(&x->bg_dsc, 0, sizeof(x->bg_dsc));
+        x->bg_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        x->bg_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        x->bg_dsc.header.w = 480;
+        x->bg_dsc.header.h = 800;
+        x->bg_dsc.header.stride = 480 * 2;
+        x->bg_dsc.data_size = 480 * 800 * 2;
+        x->bg_dsc.data = (const uint8_t *) pixels;
+        lv_image_set_src(x->bg_img, &x->bg_dsc);
+        lv_obj_remove_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+        if (x->roles.background) {
+            lv_image_set_src(x->roles.background, &x->bg_dsc);
+            lv_obj_set_style_image_recolor_opa(x->roles.background, 0, 0);
+        }
         return;
     }
-    free(x->bg_pixels);
-    x->bg_pixels = pixels;
-    memset(&x->bg_dsc, 0, sizeof(x->bg_dsc));
-    x->bg_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    x->bg_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    x->bg_dsc.header.w = 480;
-    x->bg_dsc.header.h = 800;
-    x->bg_dsc.header.stride = 480 * 2;
-    x->bg_dsc.data_size = 480 * 800 * 2;
-    x->bg_dsc.data = (const uint8_t *) pixels;
-    lv_image_set_src(x->bg_img, &x->bg_dsc);
-    lv_obj_remove_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
-    if (x->roles.background) {
-        lv_image_set_src(x->roles.background, &x->bg_dsc);
-        lv_obj_set_style_image_recolor_opa(x->roles.background, 0, 0);
+    if (!lv_obj_has_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_add_flag(x->bg_img, LV_OBJ_FLAG_HIDDEN);
+    if (st && st->cover_valid && st->cover_path && st->cover_path[0]) {
+        if (x->roles.background) {
+            char src[920];
+            snprintf(src, sizeof(src), "S:%s", st->cover_path);
+            lv_image_set_src(x->roles.background, src);
+            lv_obj_set_style_image_recolor_opa(x->roles.background, 0, 0);
+        }
+    } else if (x->roles.background) {
+        lv_image_set_src(x->roles.background, NULL);
     }
 }
 
@@ -879,7 +1079,7 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
     xml_label_cached(r->format, r->format_cache, sizeof(r->format_cache),
                      st->have_track && st->format ? st->format : "");
     if (r->quality) {
-        bool hide = !(st->have_track && st->format && st->format[0]);
+        bool hide = r->lyrics_open || !(st->have_track && st->format && st->format[0]);
         if (!r->quality_valid || r->quality_hidden != hide) {
             r->quality_valid = true;
             r->quality_hidden = hide;
@@ -894,10 +1094,10 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
             b[0] = '\0';
         xml_label_cached(r->song_count, r->song_cache, sizeof(r->song_cache), b);
     }
-    bool cover_changed = xml_set_cover(r, st);
+    bool cover_changed = xml_set_cover(x, st);
     if (cover_changed) {
         xml_fit_cover(x);
-        xml_set_backdrop(x);
+        xml_set_backdrop(x, st);
     }
     if (r->lyrics_dim && !x->open_tl) {
         /* Layouts without a timeline get a simple dim. */
@@ -940,11 +1140,26 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
     }
 }
 
+static void xml_set_controls_visible(xml_roles_t * r, bool visible)
+{
+    lv_obj_t * controls[] = {
+        r->order, r->prev, r->play, r->play_circle, r->next, r->more,
+        r->progress, r->pos, r->dur, r->quality, r->favorite, r->dismiss,
+        r->song_count, r->format,
+    };
+    for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
+        if (!controls[i]) continue;
+        if (visible) lv_obj_remove_flag(controls[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(controls[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * x, bool open, bool animate)
 {
     if (!x) return;
     xml_roles_t * r = &x->roles;
     r->lyrics_open = open;
+    xml_set_controls_visible(r, !open);
     if (r->lyrics_area) {
         if (open) lv_obj_remove_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(r->lyrics_area, LV_OBJ_FLAG_HIDDEN);

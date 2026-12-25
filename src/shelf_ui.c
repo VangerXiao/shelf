@@ -16,6 +16,8 @@
 #include "shelf_wallpaper.h"
 #include "shelf_icon.h"
 
+#include "libs/lodepng/lodepng.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -612,10 +614,84 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
     }
 }
 
+static bool ui_take_screenshot(void)
+{
+    if (!g_scr) return false;
+    lv_draw_buf_t * snap = lv_snapshot_take(g_scr, LV_COLOR_FORMAT_RGB565);
+    if (!snap || !snap->data) {
+        show_toast("截图失败", 1500);
+        return false;
+    }
+    int w = (int) snap->header.w;
+    int h = (int) snap->header.h;
+    uint32_t stride = snap->header.stride;
+    uint8_t * rgb = (uint8_t *) malloc((size_t) w * (size_t) h * 3u);
+    if (!rgb || w <= 0 || h <= 0 || stride < (uint32_t) w * 2u) {
+        free(rgb);
+        lv_draw_buf_destroy(snap);
+        show_toast("截图失败", 1500);
+        return false;
+    }
+    for (int y = 0; y < h; y++) {
+        const uint16_t * row = (const uint16_t *) (snap->data + (size_t) y * stride);
+        uint8_t * out = rgb + (size_t) y * (size_t) w * 3u;
+        for (int x = 0; x < w; x++) {
+            uint16_t px = row[x];
+            out[x * 3 + 0] = (uint8_t) (((px >> 11) & 0x1f) * 255 / 31);
+            out[x * 3 + 1] = (uint8_t) (((px >> 5) & 0x3f) * 255 / 63);
+            out[x * 3 + 2] = (uint8_t) ((px & 0x1f) * 255 / 31);
+        }
+    }
+    lv_draw_buf_destroy(snap);
+
+    const char * dir = "/opt/shelf";
+    if (access("/card/Pictures", W_OK) == 0) dir = "/card/Pictures";
+    else if (access("/card", W_OK) == 0) dir = "/card";
+    time_t now = time(NULL);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+    char path[256];
+    snprintf(path, sizeof(path), "%s/screenshot-%s.png", dir, stamp);
+    shelf_log("screenshot: writing %s (%dx%d)", path, w, h);
+    unsigned char * png = NULL;
+    size_t png_size = 0;
+    unsigned err = lodepng_encode24(&png, &png_size, rgb, (unsigned) w, (unsigned) h);
+    free(rgb);
+    if (err || !png) {
+        free(png);
+        shelf_log("screenshot: encode failed %u %s", err, lodepng_error_text(err));
+        show_toast("截图失败", 1500);
+        return false;
+    }
+    FILE * f = fopen(path, "wb");
+    bool ok = f && fwrite(png, 1, png_size, f) == png_size;
+    if (f && fclose(f) != 0) ok = false;
+    free(png);
+    if (!ok) {
+        unlink(path);
+        shelf_log("screenshot: write failed %s", path);
+        show_toast("截图失败", 1500);
+        return false;
+    }
+    shelf_log("screenshot: saved %s (%u bytes)", path, (unsigned) png_size);
+    show_toast("截图已保存", 1600);
+    return true;
+}
+
+#ifdef HOST_PREVIEW
+void shelf_preview_screenshot(void)
+{
+    (void) ui_take_screenshot();
+}
+#endif
+
 static void keys_timer_cb(lv_timer_t * timer)
 {
     (void) timer;
     shelf_keys_poll(lv_tick_get(), ui_key_event_cb, NULL);
+    if (shelf_keys_take_screenshot_request()) ui_take_screenshot();
     int action;
     while (shelf_bt_take_avrcp_action(&action)) run_target_action(action);
 }

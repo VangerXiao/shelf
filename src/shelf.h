@@ -76,6 +76,7 @@ void shelf_log(const char * fmt, ...);
 #ifdef HOST_PREVIEW
 void shelf_preview_show_page(int page);
 void shelf_preview_open_app(const char * id);
+void shelf_preview_screenshot(void);
 #endif
 
 #endif

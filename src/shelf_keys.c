@@ -33,6 +33,15 @@ static int g_fd_count;
 static uint32_t g_last_rescan;
 static key_state_t g_states[SHELF_KEY_COUNT];
 static shelf_keys_config_t g_cfg;
+static bool g_combo_fired;
+static bool g_screenshot_request;
+
+bool shelf_keys_take_screenshot_request(void)
+{
+    bool v = g_screenshot_request;
+    g_screenshot_request = false;
+    return v;
+}
 
 static const char * const key_names[SHELF_KEY_COUNT] = {
     "power", "play", "next", "vol_up", "vol_down"
@@ -407,6 +416,23 @@ void shelf_keys_poll(uint32_t now_ms, void (*cb)(const shelf_key_event_t *, void
         for (int i = 0; i < 16 && g_fd_count < MAX_KEY_FDS; i++)
             open_event_device(i);
     }
+
+    /* Power + volume-down is the system screenshot chord. Suppress the normal
+     * power/volume tap and hold actions while the chord is held. */
+    bool chord = g_states[SHELF_KEY_POWER].held && g_states[SHELF_KEY_VOL_DOWN].held;
+    if (chord && !g_combo_fired) {
+        g_combo_fired = true;
+        g_screenshot_request = true;
+        key_state_t * p = &g_states[SHELF_KEY_POWER];
+        key_state_t * v = &g_states[SHELF_KEY_VOL_DOWN];
+        p->tap_pending = false;
+        v->tap_pending = false;
+        p->hold_fired = true;
+        v->hold_fired = true;
+    } else if (!chord && g_combo_fired) {
+        g_combo_fired = false;
+    }
+
     for (int k = 0; k < SHELF_KEY_COUNT; k++) {
         shelf_key_t key = (shelf_key_t) k;
         key_state_t * s = &g_states[k];

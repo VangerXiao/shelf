@@ -58,4 +58,7 @@ shelf_key_action_t shelf_key_parse_action(const char * name);
 void shelf_keys_poll(uint32_t now_ms, void (*cb)(const shelf_key_event_t * ev, void * user),
                      void * user);
 
+/* True once after power + volume-down is pressed together. */
+bool shelf_keys_take_screenshot_request(void);
+
 #endif

@@ -561,6 +561,19 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "wps-screenshot") == 0) {
+        write_fake_playing_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        shelf_music_ui_preview_wps();
+        advance(600);
+        shelf_preview_screenshot();
+        advance(200);
+        return 0;
+    }
+
     if (strcmp(only, "music-wps-xml-cycle") == 0) {
         write_fake_playing_state();
         shelf_preview_show_page(0);
