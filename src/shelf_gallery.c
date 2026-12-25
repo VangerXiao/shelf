@@ -45,6 +45,7 @@ static bool g_view_drag_active;
 static bool g_view_drag_moved;
 static int g_view_drag_start_x;
 static int g_view_drag_start_y;
+static uint32_t g_view_drag_start_ms;
 static int g_view_drag_dx;
 static int g_view_drag_dir;
 static int g_view_drag_target;
@@ -690,24 +691,46 @@ static void view_press_cb(lv_event_t * e)
     if (code == LV_EVENT_PRESSED) {
         g_view_drag_start_x = p.x;
         g_view_drag_start_y = p.y;
+        g_view_drag_start_ms = lv_tick_get();
         g_view_drag_active = false;
         g_view_drag_moved = false;
         g_view_drag_dx = 0;
     } else if (code == LV_EVENT_PRESSING) {
-        if (g_view_drag_active) {
-            view_drag_apply(p.x - g_view_drag_start_x);
-            return;
-        }
         int dx = p.x - g_view_drag_start_x;
         int dy = p.y - g_view_drag_start_y;
-        if (abs(dx) > 10 && abs(dx) > abs(dy)) {
+        if (g_view_drag_active) {
+            view_drag_apply(dx);
+        } else if (abs(dx) > 10 && abs(dx) > abs(dy)) {
+            int dir = dx < 0 ? 1 : -1;
+            if (view_drag_begin(dir)) view_drag_apply(dx);
+        } else {
+            return;
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        int dx = p.x - g_view_drag_start_x;
+        int dy = p.y - g_view_drag_start_y;
+        /* A fast flick can go from PRESSED straight to RELEASED with no
+         * PRESSING event, or release before the next PRESSING poll. Catch
+         * both cases here instead of dropping the swipe. */
+        if (!g_view_drag_active && code == LV_EVENT_RELEASED &&
+            abs(dx) > 10 && abs(dx) > abs(dy)) {
             int dir = dx < 0 ? 1 : -1;
             if (view_drag_begin(dir)) view_drag_apply(dx);
         }
-    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (!g_view_drag_active) return;
-        bool commit = code == LV_EVENT_RELEASED &&
-                      g_view_drag_dx * g_view_drag_dir <= -(SHELF_W / 2);
+        if (code != LV_EVENT_RELEASED) {
+            view_drag_end(false);
+            return;
+        }
+        /* Use the release position, not the last PRESSING sample: a fast
+         * swipe moves several hundred pixels between input polls. */
+        view_drag_apply(dx);
+        uint32_t now = lv_tick_get();
+        uint32_t elapsed = now - g_view_drag_start_ms;
+        if (elapsed < 1) elapsed = 1;
+        int speed = abs(g_view_drag_dx) * 1000 / (int) elapsed; /* px/s */
+        bool flick = abs(g_view_drag_dx) >= 32 && speed >= 650;
+        bool commit = g_view_drag_dx * g_view_drag_dir <= -(SHELF_W / 2) || flick;
         view_drag_end(commit);
     }
 }

@@ -45,6 +45,8 @@
 typedef struct {
     char name[VIDEO_NAME_MAX];
     char path[VIDEO_PATH_MAX];
+    dev_t dev;
+    ino_t ino;
     uint64_t size;
     int64_t mtime;
     char thumb_name[64];
@@ -130,8 +132,35 @@ static int item_cmp(const void * a, const void * b)
     return strcasecmp(x->name, y->name);
 }
 
+static dev_t g_seen_dirs_dev[8];
+static ino_t g_seen_dirs_ino[8];
+static int g_seen_dir_count;
+
+static bool video_seen_file(const video_item_t * it)
+{
+    for (int i = 0; i < g_count; i++) {
+        if (g_items[i].dev == it->dev && g_items[i].ino == it->ino)
+            return true;
+    }
+    return false;
+}
+
 static void scan_dir(const char * dir)
 {
+    struct stat dst;
+    if (stat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode)) return;
+    /* /card/Videos, /card/videos and /card/.Firmware/shelf/videos may resolve
+     * to the same directory (case-insensitive card or bind mount). Scan each
+     * underlying directory once. */
+    for (int i = 0; i < g_seen_dir_count; i++) {
+        if (g_seen_dirs_dev[i] == dst.st_dev && g_seen_dirs_ino[i] == dst.st_ino)
+            return;
+    }
+    if (g_seen_dir_count < (int) (sizeof(g_seen_dirs_dev) / sizeof(g_seen_dirs_dev[0]))) {
+        g_seen_dirs_dev[g_seen_dir_count] = dst.st_dev;
+        g_seen_dirs_ino[g_seen_dir_count] = dst.st_ino;
+        g_seen_dir_count++;
+    }
     DIR * d = opendir(dir);
     if (!d) return;
     struct dirent * ent;
@@ -147,6 +176,9 @@ static void scan_dir(const char * dir)
         memset(it, 0, sizeof(*it));
         snprintf(it->name, sizeof(it->name), "%s", ent->d_name);
         snprintf(it->path, sizeof(it->path), "%s", full);
+        it->dev = st.st_dev;
+        it->ino = st.st_ino;
+        if (video_seen_file(it)) continue;
         it->size = (uint64_t) st.st_size;
         it->mtime = (int64_t) st.st_mtime;
         g_count++;
@@ -157,6 +189,7 @@ static void scan_dir(const char * dir)
 static void video_scan(void)
 {
     g_count = 0;
+    g_seen_dir_count = 0;
     scan_dir("/card/Videos");
     scan_dir("/card/videos");
     scan_dir("/card/.Firmware/shelf/videos");
@@ -168,6 +201,7 @@ static void video_scan(void)
     }
     if (g_count > 1)
         qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
+    shelf_log("video: scanned %d unique videos", g_count);
 }
 
 static void ensure_thumb_dirs(void)

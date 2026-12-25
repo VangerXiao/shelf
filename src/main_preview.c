@@ -791,7 +791,8 @@ int main(int argc, char ** argv)
     }
 
     if (strcmp(only, "gallery-view") == 0 || strcmp(only, "gallery-info") == 0 ||
-        strcmp(only, "gallery-swipe") == 0 || strcmp(only, "gallery-hold") == 0) {
+        strcmp(only, "gallery-swipe") == 0 || strcmp(only, "gallery-hold") == 0 ||
+        strcmp(only, "gallery-flick") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("photos");
@@ -815,6 +816,24 @@ int main(int argc, char ** argv)
         } else if (strcmp(only, "gallery-hold") == 0) {
             fake_drag_hold(400, 400, 120, 400);
             save(dir, "gallery_hold.raw");
+        } else if (strcmp(only, "gallery-flick") == 0) {
+            if (!g_fake_ptr) {
+                g_fake_ptr = lv_indev_create();
+                lv_indev_set_type(g_fake_ptr, LV_INDEV_TYPE_POINTER);
+                lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
+                lv_indev_set_display(g_fake_ptr, lv_display_get_default());
+            }
+            g_fake_ptr_x = 400;
+            g_fake_ptr_y = 400;
+            g_fake_ptr_auto_dx = 0;
+            g_fake_ptr_auto_dy = 0;
+            g_fake_ptr_down = true;
+            advance(32);
+            g_fake_ptr_x = 160;
+            advance(32);
+            g_fake_ptr_down = false;
+            advance(500);
+            save(dir, "gallery_flick.raw");
         } else {
             save(dir, "gallery_view.raw");
         }
