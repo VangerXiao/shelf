@@ -85,6 +85,7 @@ static volatile int g_duration_ms;
 static volatile int64_t g_duration_first_pts;
 static volatile int64_t g_current_pts = -1;
 static char g_time_text[32];
+static char g_time_drawn[32];
 
 static int64_t now_us(void)
 {
@@ -566,19 +567,22 @@ static void update_time_text(void)
         else diff = (uint64_t) cur + (1ULL << 33) - (uint64_t) first;
         elapsed_ms = (int64_t) ((diff * 1000ULL + 45000ULL) / 90000ULL);
     }
-    char elapsed[16], remain[16];
+    char elapsed[16], total[16];
     format_hms(elapsed_ms, elapsed, sizeof(elapsed));
     if (g_duration_ready && g_duration_ms > 0) {
-        int64_t left = (int64_t) g_duration_ms - elapsed_ms;
-        if (left < 0) left = 0;
-        format_hms(left, remain, sizeof(remain));
+        int64_t total_ms = (((int64_t) g_duration_ms + 500) / 1000) * 1000;
+        if (total_ms < elapsed_ms)
+            total_ms = ((elapsed_ms + 999) / 1000) * 1000;
+        format_hms(total_ms, total, sizeof(total));
     } else {
-        snprintf(remain, sizeof(remain), "--:--:--");
+        snprintf(total, sizeof(total), "--:--:--");
     }
     char text[40];
-    snprintf(text, sizeof(text), "%s-%s", elapsed, remain);
-    if (strcmp(text, g_time_text) == 0) return;
+    snprintf(text, sizeof(text), "%s-%s", elapsed, total);
     snprintf(g_time_text, sizeof(g_time_text), "%s", text);
+    bool visible = g_nav_alpha > 0 || g_nav_target;
+    if (!visible || strcmp(text, g_time_drawn) == 0) return;
+    snprintf(g_time_drawn, sizeof(g_time_drawn), "%s", text);
     osd_build_bottom(g_osd_bottom_paused);
 }
 
@@ -741,39 +745,68 @@ static void osd_update_clock(int64_t now)
     }
 }
 
-/* Walk the MPEG-PS stream in the background and use the first/last PTS to
- * estimate the total running time for the OSD time hint. This does not
- * decode video, so it normally finishes long before a short clip ends. */
-static void * duration_thread(void * arg)
+static int64_t scan_first_video_pts(const char * path)
 {
-    const char * path = (const char *) arg;
     shelf_mpegps_t * ps = shelf_mpegps_open(path);
-    if (!ps) {
-        g_duration_ready = 1;
-        return NULL;
-    }
-    int64_t first = -1, last = -1;
+    if (!ps) return -1;
     shelf_mpegps_type_t type;
     const uint8_t * data = NULL;
     size_t len = 0;
+    int64_t first = -1;
     while (shelf_mpegps_next(ps, &type, &data, &len)) {
+        if (type != SHELF_MPEGPS_VIDEO) continue;
         int64_t pts = shelf_mpegps_last_pts(ps);
         if (pts >= 0) {
-            if (first < 0) first = pts;
-            last = pts;
+            first = pts;
+            break;
         }
     }
     shelf_mpegps_close(ps);
-    if (first >= 0 && last >= 0) {
-        uint64_t diff;
-        if (last >= first) diff = (uint64_t) (last - first);
-        else diff = (uint64_t) last + (1ULL << 33) - (uint64_t) first;
-        int ms = (int) ((diff * 1000ULL + 45000ULL) / 90000ULL);
+    return first;
+}
+
+static int64_t scan_last_video_pts(const char * path, size_t tail_bytes)
+{
+    shelf_mpegps_t * ps = shelf_mpegps_open(path);
+    if (!ps) return -1;
+    if (tail_bytes > 0) (void) shelf_mpegps_seek_tail(ps, tail_bytes);
+    shelf_mpegps_type_t type;
+    const uint8_t * data = NULL;
+    size_t len = 0;
+    int64_t last = -1;
+    while (shelf_mpegps_next(ps, &type, &data, &len)) {
+        if (type != SHELF_MPEGPS_VIDEO) continue;
+        int64_t pts = shelf_mpegps_last_pts(ps);
+        if (pts >= 0) last = pts;
+    }
+    shelf_mpegps_close(ps);
+    return last;
+}
+
+/* Estimate total duration from the first and last video PTS. Only the first
+ * few packets and the final 2 MiB are read on the normal path, so this does
+ * not compete with playback for the whole SD-card file. */
+static void * duration_thread(void * arg)
+{
+    const char * path = (const char *) arg;
+    int64_t first = scan_first_video_pts(path);
+    int64_t last = -1;
+    if (first >= 0) {
+        last = scan_last_video_pts(path, 2u * 1024u * 1024u);
+        if (last < first)
+            last = scan_last_video_pts(path, 0);
+    }
+    if (first >= 0 && last >= first) {
+        uint64_t diff = (uint64_t) (last - first);
+        int ms = (int) (((diff * 1000ULL + 45000ULL) / 90000ULL) + 80ULL);
         if (ms < 1) ms = 1;
         g_duration_first_pts = first;
         g_duration_ms = ms;
-        shelf_log("video: duration %d ms (first_pts=%lld)", ms,
-                  (long long) first);
+        shelf_log("video: duration %d ms (first_pts=%lld, last_pts=%lld)",
+                  ms, (long long) first, (long long) last);
+    } else {
+        shelf_log("video: duration unknown (first_pts=%lld, last_pts=%lld)",
+                  (long long) first, (long long) last);
     }
     __sync_synchronize();
     g_duration_ready = 1;
@@ -1231,9 +1264,10 @@ static int thumbnail_main(const char * path, const char * out,
         size_t len = 0;
         bool got = false;
         while (shelf_mpegps_next(ps, &type, &data, &len)) {
-            int64_t pts = shelf_mpegps_last_pts(ps);
-                  if (pts >= 0) g_current_pts = pts;
-                  if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+            if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+                  int64_t pts = shelf_mpegps_last_pts(ps);
+                  if (pts >= 0 && (g_current_pts < 0 || pts > g_current_pts))
+                      g_current_pts = pts;
             got = true;
             mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
             for (;;) {
@@ -1375,9 +1409,10 @@ int main(int argc, char ** argv)
             size_t len = 0;
             bool got = false;
             while (shelf_mpegps_next(ps, &type, &data, &len)) {
-                int64_t pts = shelf_mpegps_last_pts(ps);
-                  if (pts >= 0) g_current_pts = pts;
-                  if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+                if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+                  int64_t pts = shelf_mpegps_last_pts(ps);
+                  if (pts >= 0 && (g_current_pts < 0 || pts > g_current_pts))
+                      g_current_pts = pts;
                 got = true;
                 mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
                 for (;;) {

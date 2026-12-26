@@ -36,4 +36,9 @@ int64_t shelf_mpegps_last_pts(const shelf_mpegps_t * ps);
  * stream position after a seek. */
 bool shelf_mpegps_seek_fraction(shelf_mpegps_t * ps, double fraction);
 
+/* Seek near the end of the stream (last `tail_bytes`) and scan to the next
+ * video sequence header. Used to estimate total duration without reading the
+ * whole file during playback. */
+bool shelf_mpegps_seek_tail(shelf_mpegps_t * ps, size_t tail_bytes);
+
 #endif

@@ -188,6 +188,32 @@ bool shelf_mpegps_seek_fraction(shelf_mpegps_t * ps, double fraction)
     return fseeko(ps->f, target, SEEK_SET) == 0;
 }
 
+bool shelf_mpegps_seek_tail(shelf_mpegps_t * ps, size_t tail_bytes)
+{
+    if (!ps || !ps->f || ps->size <= 0) return false;
+    off_t target = 0;
+    if ((off_t) tail_bytes < ps->size) target = ps->size - (off_t) tail_bytes;
+    if (fseeko(ps->f, target, SEEK_SET) != 0) return false;
+    off_t pos = target;
+    uint32_t window = 0;
+    int c;
+    while ((c = getc(ps->f)) != EOF) {
+        window = ((window << 8) | (uint32_t) (uint8_t) c) & 0xffffffu;
+        pos++;
+        if (window != 0x000001u) continue;
+        int code = getc(ps->f);
+        if (code == EOF) break;
+        pos++;
+        if (code == 0xb3) {
+            off_t start = pos - 4;
+            if (fseeko(ps->f, start, SEEK_SET) == 0) return true;
+            break;
+        }
+        window = 0;
+    }
+    return fseeko(ps->f, target, SEEK_SET) == 0;
+}
+
 bool shelf_mpegps_next(shelf_mpegps_t * ps, shelf_mpegps_type_t * type,
                        const uint8_t ** data, size_t * len)
 {
