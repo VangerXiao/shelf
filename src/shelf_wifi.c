@@ -314,14 +314,20 @@ static void wifi_dhcp_restart(void)
     const char * bin = access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" :
                        access("/usr/sbin/udhcpc", X_OK) == 0 ? "/usr/sbin/udhcpc" : "udhcpc";
     bool have_script = access("/usr/share/udhcpc/default.script", R_OK) == 0;
-    char * argv[14];
+    /* Do not use -a (ARP-ping address validation) or -B here: some phone
+     * hotspots do not answer the ARP probe / unicast DHCP replies, which
+     * leaves wlan0 associated but with no IPv4 address. The stock firmware's
+     * udhcpc also runs without -a/-B. */
+    char * argv[20];
     int n = 0;
     argv[n++] = (char *) bin;
     argv[n++] = (char *) "-f";
     argv[n++] = (char *) "-i";
     argv[n++] = (char *) "wlan0";
-    argv[n++] = (char *) "-B";
-    argv[n++] = (char *) "-a";
+    argv[n++] = (char *) "-t";
+    argv[n++] = (char *) "5";
+    argv[n++] = (char *) "-T";
+    argv[n++] = (char *) "2";
     if (have_script) {
         argv[n++] = (char *) "-s";
         argv[n++] = (char *) "/usr/share/udhcpc/default.script";

@@ -4783,8 +4783,10 @@ static void wifi_refresh_ui(bool force)
     if (g_wifi_status_lbl) {
         char buf[160];
         if (st.associated) {
-            snprintf(buf, sizeof(buf), "已连接 %s%s%s",
-                     st.ssid, st.ip[0] ? " · IP " : "", st.ip);
+            if (st.ip[0])
+                snprintf(buf, sizeof(buf), "已连接 %s · IP %s", st.ssid, st.ip);
+            else
+                snprintf(buf, sizeof(buf), "已连接 %s · 正在获取 IP…", st.ssid);
         } else if (st.scanning) {
             snprintf(buf, sizeof(buf), "正在搜索附近无线网络…");
         } else if (st.enabled) {
@@ -5804,8 +5806,12 @@ static void receiver_row_cb(lv_event_t * e)
             shelf_airplay_stop();
             msg = "AirPlay 已关闭";
         } else if (!shelf_dlna_network_ready()) {
+            shelf_wifi_state_t w;
+            memset(&w, 0, sizeof(w));
+            shelf_wifi_get_state(&w);
             ok = false;
-            msg = "请先连接 Wi-Fi 再开启 AirPlay";
+            msg = (w.associated && !w.ip[0]) ? "Wi-Fi 未获取到 IP，请重连热点"
+                                             : "请先连接 Wi-Fi 再开启 AirPlay";
         } else {
             ok = shelf_airplay_start("Shelf");
             msg = ok ? "AirPlay 已开启，等待手机/电脑投送" : "AirPlay 开启失败";
@@ -5818,7 +5824,7 @@ static void receiver_row_cb(lv_event_t * e)
             ok = shelf_dlna_start();
             msg = ok ? (shelf_dlna_network_ready()
                             ? "DLNA 已开启，等待设备投送"
-                            : "DLNA 已开启，连接 Wi-Fi 后自动生效")
+                            : "DLNA 已开启，等待 Wi-Fi 获取 IP")
                      : "DLNA 开启失败";
         }
     }

@@ -173,7 +173,9 @@ bool shelf_net_spawn_daemon(char *const argv[])
     if (pid2 < 0) _exit(127);
     if (pid2 > 0) _exit(0);
     int in = open("/dev/null", O_RDONLY);
-    int log = open("/tmp/shelf-net.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    char netlog[512];
+    shelf_path(netlog, sizeof(netlog), "/data/shelf-net.log");
+    int log = open(netlog, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (in >= 0) {
         dup2(in, STDIN_FILENO);
         if (in > 2) close(in);
