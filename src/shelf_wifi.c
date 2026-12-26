@@ -313,29 +313,18 @@ static void wifi_dhcp_restart(void)
     wifi_dhcp_stop(false);
     const char * bin = access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" :
                        access("/usr/sbin/udhcpc", X_OK) == 0 ? "/usr/sbin/udhcpc" : "udhcpc";
-    bool have_script = access("/usr/share/udhcpc/default.script", R_OK) == 0;
-    /* Do not use -a (ARP-ping address validation) or -B here: some phone
-     * hotspots do not answer the ARP probe / unicast DHCP replies, which
-     * leaves wlan0 associated but with no IPv4 address. The stock firmware's
-     * udhcpc also runs without -a/-B. */
-    char * argv[20];
+    /* Match the stock firmware's udhcpc invocation. Extra flags such as -a
+     * (ARP address validation) and -B changed how some phone hotspots respond
+     * and left wlan0 associated without an IPv4 lease. */
+    char * argv[12];
     int n = 0;
     argv[n++] = (char *) bin;
-    argv[n++] = (char *) "-f";
+    argv[n++] = (char *) "-b";
     argv[n++] = (char *) "-i";
     argv[n++] = (char *) "wlan0";
-    argv[n++] = (char *) "-t";
-    argv[n++] = (char *) "5";
-    argv[n++] = (char *) "-T";
-    argv[n++] = (char *) "2";
-    if (have_script) {
-        argv[n++] = (char *) "-s";
-        argv[n++] = (char *) "/usr/share/udhcpc/default.script";
-    }
+    argv[n++] = (char *) "-q";
     argv[n++] = (char *) "-x";
     argv[n++] = (char *) "hostname:shelf";
-    argv[n++] = (char *) "-p";
-    argv[n++] = (char *) WIFI_DHCP_PIDFILE;
     argv[n] = NULL;
     shelf_net_spawn_daemon(argv);
     g_last_dhcp_kick = monotonic_ms();
@@ -512,8 +501,6 @@ static void * wifi_enable_thread(void * arg)
         wifi_fallback_enable();
         ok = wpa_ctrl_socket_path() != NULL;
     }
-    /* Drop any one-shot udhcpc left by wifi_on.sh; Shelf manages DHCP on association. */
-    if (ok) wifi_dhcp_stop(false);
     shelf_net_radio_unlock();
 
     bool scan_started = false;
@@ -738,7 +725,10 @@ static void wifi_refresh_locked(void)
             uint64_t now = monotonic_ms();
             if (!prev_assoc || strcmp(g_dhcp_ssid, g_st.ssid) != 0) {
                 snprintf(g_dhcp_ssid, sizeof(g_dhcp_ssid), "%s", g_st.ssid);
-                wifi_dhcp_restart();
+                /* On the initial association, keep the stock wifi_on.sh
+                 * udhcpc if it is still running; it is known to get a lease
+                 * from phone hotspots. Only take over when none is alive. */
+                if (shelf_proc_count("udhcpc") == 0) wifi_dhcp_restart();
             } else if (!g_st.ip[0] && shelf_proc_count("udhcpc") == 0 &&
                        now - g_last_dhcp_kick >= 5000) {
                 wifi_dhcp_restart();
