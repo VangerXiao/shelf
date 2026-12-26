@@ -21,8 +21,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define DLNA_SOCKET "/data/dmr_streamer"
-#define DLNA_DIR    "/data/dlna_cast"
+#define DLNA_SOCKET "/tmp/dmr_streamer"
+#define DLNA_DIR    "/opt/shelf/data/dlna_cast"
 #define DLNA_LOG    "/tmp/dmrd.log"
 
 static pthread_t g_listener;
@@ -45,7 +45,10 @@ static char g_current_path[512];
 static const char * dlna_dir(void)
 {
     const char * e = getenv("SHELF_DLNA_DIR");
-    return e && e[0] ? e : DLNA_DIR;
+    if (e && e[0]) return e;
+    static char path[512];
+    shelf_path(path, sizeof(path), "/data/dlna_cast");
+    return path;
 }
 
 static const char * dlna_socket_path(void)
@@ -305,7 +308,6 @@ bool shelf_dlna_start(void)
         /* Clean up a half-stopped listener. */
         shelf_dlna_stop();
     }
-    mkdir("/data", 0777);
     unlink(dlna_socket_path());
 
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
