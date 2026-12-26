@@ -1172,7 +1172,9 @@ SDL_Surface *TTF_RenderGlyph_Shaded(TTF_Font *font, Uint16 ch, SDL_Color fg, SDL
 
 /* ----------------------------------------------------------- audio */
 
-#define ONS_DEFAULT_RATE 22050
+/* The R1 internal codec only opens 44100 Hz; ONScripter's 22050 request is
+ * resampled by the mixer and music decoder to this rate. */
+#define ONS_DEFAULT_RATE 44100
 #define ONS_MAX_CHANNELS 64
 #define ONS_MIX_FRAMES 512
 #define ONS_MUSIC_FIFO_CAP 4096
@@ -1839,7 +1841,8 @@ int Mix_OpenAudio(int frequency, Uint16 format, int channels, int chunksize)
 {
     (void) chunksize;
     if (g_audio_open) Mix_CloseAudio();
-    g_audio_rate = frequency > 0 ? frequency : ONS_DEFAULT_RATE;
+    int requested_rate = frequency > 0 ? frequency : ONS_DEFAULT_RATE;
+    g_audio_rate = ONS_DEFAULT_RATE;
     g_audio_channels = channels > 0 ? channels : 2;
     (void) format;
     memset(g_channels, 0, sizeof(g_channels));
@@ -1853,12 +1856,12 @@ int Mix_OpenAudio(int frequency, Uint16 format, int channels, int chunksize)
     g_audio_fd = -1;
     if (!null_audio) {
         g_audio_fd = shelf_audioc_stream_open((unsigned int) g_audio_rate, 2,
-                                              "s16le", "shelf-ons", 1);
+                                              "s16le", "shelf-ons", 2);
     }
     int fd = g_audio_fd;
     pthread_mutex_unlock(&g_audio_mu);
-    ons_plat_log("[ons] audio open %d Hz stereo audiod=%s%s",
-                 g_audio_rate, fd >= 0 ? "ok" : "absent",
+    ons_plat_log("[ons] audio open %d Hz stereo (requested %d) audiod=%s%s",
+                 g_audio_rate, requested_rate, fd >= 0 ? "ok" : "absent",
                  null_audio ? " (null)" : "");
     if (!g_audio_thread_on) {
         if (pthread_create(&g_audio_thread, NULL, audio_thread_fn, NULL) != 0) {
