@@ -1509,14 +1509,16 @@ static void build_root_page(void)
     lv_obj_clear_flag(g_root_groups, LV_OBJ_FLAG_CLICKABLE);
 
     int y = 0;
-    lv_obj_t * b1 = build_main_block(g_root_groups, y, 3);
+    lv_obj_t * b1 = build_main_block(g_root_groups, y, 4);
     build_main_row(b1, 0, "WLAN", "无线网络", "wifi", SETTINGS_COLOR_DB,
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
     build_main_row(b1, 168, "USB OTG", "外接存储", "usb", SETTINGS_COLOR_DB,
-                   PAGE_OTG, true);
-    y += 252 + 16;
+                   PAGE_OTG, false);
+    build_main_row(b1, 252, "接收服务", "AirPlay / DLNA", "devices", SETTINGS_COLOR_DB,
+                   PAGE_RECEIVERS, true);
+    y += 336 + 16;
 
     lv_obj_t * b2 = build_main_block(g_root_groups, y, 3);
     build_main_row(b2, 0, "声音", "音频输出 / 回放增益", "speaker",
@@ -5777,17 +5779,15 @@ static void otg_refresh_ui(bool force)
     if (g_otg_scroll) lv_obj_update_layout(g_otg_scroll);
 }
 
-static lv_obj_t * g_airplay_status_lbl;
-static lv_obj_t * g_dlna_status_lbl;
+static lv_obj_t * g_airplay_sw_track;
+static lv_obj_t * g_airplay_sw_knob;
+static lv_obj_t * g_dlna_sw_track;
+static lv_obj_t * g_dlna_sw_knob;
 
 static void receiver_status_refresh(void)
 {
-    if (g_airplay_status_lbl)
-        lv_label_set_text(g_airplay_status_lbl,
-                          shelf_airplay_is_active() ? "已开启" : "已关闭");
-    if (g_dlna_status_lbl)
-        lv_label_set_text(g_dlna_status_lbl,
-                          shelf_dlna_is_active() ? "已开启" : "已关闭");
+    m3_switch_set(g_airplay_sw_track, g_airplay_sw_knob, shelf_airplay_is_active());
+    m3_switch_set(g_dlna_sw_track, g_dlna_sw_knob, shelf_dlna_is_active());
 }
 
 static void receiver_row_cb(lv_event_t * e)
@@ -5819,8 +5819,8 @@ static void receiver_row_cb(lv_event_t * e)
 static void build_receivers_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("接收服务");
-    g_airplay_status_lbl = NULL;
-    g_dlna_status_lbl = NULL;
+    g_airplay_sw_track = g_airplay_sw_knob = NULL;
+    g_dlna_sw_track = g_dlna_sw_knob = NULL;
 
     const struct {
         const char * title;
@@ -5828,23 +5828,23 @@ static void build_receivers_page(void)
         bool active;
         int id;
     } rows[2] = {
-        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送到本机播放", shelf_airplay_is_active(), 0 },
-        { "DLNA 接收", "手机或电脑通过 DLNA/UPnP 投送到本机播放", shelf_dlna_is_active(), 1 },
+        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送", shelf_airplay_is_active(), 0 },
+        { "DLNA 接收", "手机或电脑通过 DLNA/UPnP 投送", shelf_dlna_is_active(), 1 },
     };
 
     for (int i = 0; i < 2; i++) {
-        lv_obj_t * row = ui_obj(sc, 22, 218 + i * 100, 436, 88);
+        lv_obj_t * row = ui_obj(sc, 22, 227 + i * 92, 436, 84);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        light_surface(row, rows[i].active ? LIGHT_SELECTED : 0xFAF9FC, 24);
+        light_surface(row, 0xFAF9FC, 24);
         lv_obj_add_event_cb(row, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) rows[i].id);
 
         lv_obj_t * title = lv_label_create(row);
         lv_label_set_text(title, rows[i].title);
-        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        set_font(title, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(title, 22, 14);
+        lv_obj_set_pos(title, 22, 18);
 
         lv_obj_t * sub = lv_label_create(row);
         lv_label_set_text(sub, rows[i].sub);
@@ -5852,21 +5852,25 @@ static void build_receivers_page(void)
         lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_size(sub, 300, 18);
         lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(sub, 22, 48);
+        lv_obj_set_pos(sub, 22, 52);
 
-        lv_obj_t * st = lv_label_create(row);
-        lv_label_set_text(st, rows[i].active ? "已开启" : "已关闭");
-        set_font(st, g_font_14);
-        lv_obj_set_style_text_color(st, lv_color_hex(rows[i].active ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
-        lv_obj_set_pos(st, 344, 30);
-        if (i == 0) g_airplay_status_lbl = st;
-        else g_dlna_status_lbl = st;
+        lv_obj_t * track = NULL;
+        lv_obj_t * knob = NULL;
+        m3_switch_create(row, 362, 26, &track, &knob);
+        if (i == 0) {
+            g_airplay_sw_track = track;
+            g_airplay_sw_knob = knob;
+        } else {
+            g_dlna_sw_track = track;
+            g_dlna_sw_knob = knob;
+        }
     }
+    receiver_status_refresh();
 
     lv_obj_t * desc = lv_label_create(sc);
     lv_label_set_text(desc,
         "开启后，本机会作为接收端出现在同一 Wi-Fi 局域网中。"
-        "播放时自动接管音频输出；AirPlay 与 DLNA 互斥。");
+        "播放时自动接管音频输出；AirPlay 与 DLNA 互斥，开启一个会关闭另一个。");
     set_font(desc, g_font_14);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
@@ -5875,8 +5879,8 @@ static void build_receivers_page(void)
 
     lv_obj_t * note = lv_label_create(sc);
     lv_label_set_text(note,
-        "提示：需先连接 Wi-Fi；AirPlay 为 AirPlay 1/RAOP 接收。"
-        "DLNA 仅接收音频，不做媒体服务器。");
+        "AirPlay 为 AirPlay 1/RAOP 接收；DLNA 仅接收音频，不做媒体服务器。"
+        "两者都需要先连接 Wi-Fi。");
     set_font(note, g_font_12);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
