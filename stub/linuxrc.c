@@ -7,6 +7,7 @@
  * the stub minimal makes the image small and stable while the app iterates.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -101,6 +102,39 @@ static void start_daemon(const char * name)
     else log_line("%s fork failed: %d", name, errno);
 }
 
+/* Put /usr/data (and therefore /data) on a Unix-socket-capable tmpfs while
+ * still persisting the card's existing files and directories.  The multiboot
+ * hook binds the app directory from the TF card (exFAT), and exFAT cannot hold
+ * Unix domain sockets; DLNA's /data/dmr_streamer and /data/dmr_control fail
+ * with EPERM when /usr/data is the raw card bind. */
+static void bind_data_entries(void)
+{
+    DIR * dir = opendir("/opt/shelf/data");
+    if (!dir) {
+        log_line("open /opt/shelf/data failed: %d", errno);
+        return;
+    }
+    struct dirent * de;
+    while ((de = readdir(dir)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+            continue;
+        char src[512], dst[512];
+        snprintf(src, sizeof(src), "/opt/shelf/data/%s", de->d_name);
+        snprintf(dst, sizeof(dst), "/usr/data/%s", de->d_name);
+        struct stat st;
+        if (stat(src, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            mkdir(dst, 0755);
+        } else {
+            int fd = open(dst, O_WRONLY | O_CREAT, 0644);
+            if (fd >= 0) close(fd);
+        }
+        if (mount(src, dst, NULL, MS_BIND, NULL) != 0)
+            log_line("data bind %s failed: %d", de->d_name, errno);
+    }
+    closedir(dir);
+}
+
 int main(void)
 {
     mkdir("/tmp", 0755);
@@ -159,24 +193,33 @@ int main(void)
     }
 
     /* Keep WiFi/Bluetooth settings and BlueZ pairings on the card instead of
-     * writing the internal NAND. */
+     * writing the internal NAND.  Do not bind the exFAT card directory over
+     * /usr/data directly: exFAT cannot hold Unix sockets, which breaks DLNA
+     * (/data/dmr_streamer) and any other local IPC under /data.  Instead use a
+     * socket-capable tmpfs and bind the existing card entries into it. */
     mkdir("/opt/shelf/data", 0755);
     mkdir("/opt/shelf/data/bluetooth", 0755);
     mkdir("/opt/shelf/data/dbus", 0755);
     mkdir("/opt/shelf/data/wifi", 0755);
     mkdir("/usr/data", 0755);
-    if (mount("/opt/shelf/data", "/usr/data", NULL, MS_BIND, NULL) == 0)
-        log_line("data bound to card");
-    else
-        log_line("data bind failed: %d", errno);
+    if (mount("tmpfs", "/usr/data", "tmpfs", 0, "mode=0755,size=32m") == 0) {
+        log_line("data tmpfs mounted; card data bound into it");
+        bind_data_entries();
+    } else {
+        log_line("data tmpfs failed: %d; falling back to card bind", errno);
+        if (mount("/opt/shelf/data", "/usr/data", NULL, MS_BIND, NULL) == 0)
+            log_line("data bound to card (fallback)");
+        else
+            log_line("data bind failed: %d", errno);
+    }
     {
         struct stat st_ud, st_d;
         bool same = stat("/usr/data", &st_ud) == 0 && stat("/data", &st_d) == 0 &&
                     st_ud.st_dev == st_d.st_dev && st_ud.st_ino == st_d.st_ino;
         if (!same) {
             mkdir("/data", 0755);
-            if (mount("/opt/shelf/data", "/data", NULL, MS_BIND, NULL) == 0)
-                log_line("/data bound to card");
+            if (mount("/usr/data", "/data", NULL, MS_BIND, NULL) == 0)
+                log_line("/data bound to tmpfs");
         }
     }
     mkdir("/usr/data/bluetooth", 0755);
