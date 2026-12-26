@@ -40,6 +40,7 @@ static bool g_inited;
 #ifndef HOST_PREVIEW
 static uint64_t g_last_poll;
 static uint64_t g_last_dhcp_kick;
+static uint64_t g_assoc_noip_since;
 static bool g_poll_thread_started;
 static void * wifi_poll_thread(void * arg);
 #endif
@@ -316,15 +317,26 @@ static void wifi_dhcp_restart(void)
     /* Match the stock firmware's udhcpc invocation. Extra flags such as -a
      * (ARP address validation) and -B changed how some phone hotspots respond
      * and left wlan0 associated without an IPv4 lease. */
-    char * argv[12];
+    bool have_script = access("/usr/share/udhcpc/default.script", R_OK) == 0;
+    char * argv[20];
     int n = 0;
     argv[n++] = (char *) bin;
-    argv[n++] = (char *) "-b";
+    argv[n++] = (char *) "-f";
     argv[n++] = (char *) "-i";
     argv[n++] = (char *) "wlan0";
-    argv[n++] = (char *) "-q";
+    argv[n++] = (char *) "-B";
+    argv[n++] = (char *) "-t";
+    argv[n++] = (char *) "10";
+    argv[n++] = (char *) "-T";
+    argv[n++] = (char *) "2";
+    if (have_script) {
+        argv[n++] = (char *) "-s";
+        argv[n++] = (char *) "/usr/share/udhcpc/default.script";
+    }
     argv[n++] = (char *) "-x";
-    argv[n++] = (char *) "hostname:shelf";
+    argv[n++] = (char *) "hostname:HiBy_Music";
+    argv[n++] = (char *) "-p";
+    argv[n++] = (char *) WIFI_DHCP_PIDFILE;
     argv[n] = NULL;
     shelf_net_spawn_daemon(argv);
     g_last_dhcp_kick = monotonic_ms();
@@ -729,9 +741,24 @@ static void wifi_refresh_locked(void)
                  * udhcpc if it is still running; it is known to get a lease
                  * from phone hotspots. Only take over when none is alive. */
                 if (shelf_proc_count("udhcpc") == 0) wifi_dhcp_restart();
-            } else if (!g_st.ip[0] && shelf_proc_count("udhcpc") == 0 &&
-                       now - g_last_dhcp_kick >= 5000) {
-                wifi_dhcp_restart();
+                g_last_dhcp_kick = now;
+                g_assoc_noip_since = g_st.ip[0] ? 0 : now;
+            } else if (!g_st.ip[0]) {
+                if (g_assoc_noip_since == 0) g_assoc_noip_since = now;
+                /* If no IPv4 arrives, take over from the stock client and
+                 * retry with broadcast replies enabled. */
+                if (now - g_assoc_noip_since >= 8000) {
+                    shelf_log("wifi: no IPv4 after 8s (udhcpc=%d); retrying with broadcast replies",
+                              shelf_proc_count("udhcpc"));
+                    wifi_dhcp_restart();
+                    g_assoc_noip_since = now;
+                } else if (shelf_proc_count("udhcpc") == 0 &&
+                           now - g_last_dhcp_kick >= 5000) {
+                    wifi_dhcp_restart();
+                    g_assoc_noip_since = now;
+                }
+            } else {
+                g_assoc_noip_since = 0;
             }
             if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||
                                     strcmp(g_st.message, "WiFi 已开启") == 0))
