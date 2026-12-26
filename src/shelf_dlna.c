@@ -3,6 +3,7 @@
 #include "shelf_audio.h"
 #include "shelf_airplay.h"
 #include "shelf_http.h"
+#include "shelf_wifi.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +20,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DLNA_SOCKET "/tmp/dmr_streamer"
@@ -33,6 +35,9 @@ static atomic_bool g_running = false;
 static atomic_bool g_playing = false;
 static volatile bool g_cancel_download = false;
 static pid_t g_dmrd_pid = -1;
+static int64_t g_dmrd_last_try_ms;
+static bool g_wait_logged;
+static bool g_net_logged;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_pending_uri[2048];
@@ -61,6 +66,21 @@ static const char * dmrd_path(void)
 {
     const char * e = getenv("SHELF_DMRD_PATH");
     return e && e[0] ? e : "/usr/bin/dmrd";
+}
+
+static int64_t dlna_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool shelf_dlna_network_ready(void)
+{
+    shelf_wifi_state_t w;
+    memset(&w, 0, sizeof(w));
+    shelf_wifi_get_state(&w);
+    return w.associated && w.ip[0] != '\0';
 }
 
 static bool copy_text(char * dst, size_t cap, const char * src)
@@ -138,6 +158,102 @@ static void dlna_kill_dmrd(void)
     } else if (p > 0) {
         waitpid(p, NULL, 0);
     }
+}
+
+static bool dlna_read_result(char * out, size_t cap)
+{
+    FILE * f = fopen("/tmp/dlna_result.txt", "r");
+    if (!f) return false;
+    if (!fgets(out, (int) cap, f)) { fclose(f); return false; }
+    fclose(f);
+    size_t n = strlen(out);
+    while (n > 0 && (out[n - 1] == '\r' || out[n - 1] == '\n')) out[--n] = '\0';
+    return out[0] != '\0';
+}
+
+static bool dlna_spawn_dmrd(void)
+{
+    if (access(dmrd_path(), X_OK) != 0) {
+        shelf_log("dlna: dmrd not found at %s", dmrd_path());
+        return false;
+    }
+    char logpath[512];
+    const char * envlog = getenv("SHELF_DMRD_LOG");
+    if (envlog && envlog[0]) snprintf(logpath, sizeof(logpath), "%s", envlog);
+    else shelf_path(logpath, sizeof(logpath), "/data/dmrd.log");
+    unlink("/tmp/dlna_result.txt");
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        shelf_log("dlna: fork failed: %s", strerror(errno));
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        int logfd = open(logpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (logfd < 0) logfd = open(DLNA_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > 2) close(logfd);
+        }
+        execl(dmrd_path(), "dmrd", (char *) NULL);
+        _exit(127);
+    }
+    g_dmrd_pid = pid;
+    g_dmrd_last_try_ms = dlna_now_ms();
+    g_net_logged = true;
+    shelf_log("dlna: dmrd started (pid=%d, log=%s)", (int) pid, logpath);
+    return true;
+}
+
+void shelf_dlna_poll(void)
+{
+    if (!atomic_load(&g_active)) return;
+
+    bool net = shelf_dlna_network_ready();
+    int64_t now = dlna_now_ms();
+
+    if (g_dmrd_pid > 0) {
+        int st = 0;
+        pid_t r = waitpid(g_dmrd_pid, &st, WNOHANG);
+        if (r == g_dmrd_pid) {
+            shelf_log("dlna: dmrd exited (status=%d)", st);
+            g_dmrd_pid = -1;
+        } else {
+            char res[64] = "";
+            if (!net && !atomic_load(&g_playing)) {
+                shelf_log("dlna: network lost; stopping dmrd to retry later");
+                dlna_kill_dmrd();
+                g_dmrd_last_try_ms = now;
+                g_wait_logged = false;
+                return;
+            }
+            if (dlna_read_result(res, sizeof(res)) &&
+                strstr(res, "dlna_fail_init")) {
+                shelf_log("dlna: dmrd init failed (%s); will retry", res);
+                dlna_kill_dmrd();
+                g_dmrd_last_try_ms = now;
+                return;
+            }
+            if (net && !g_net_logged) {
+                g_net_logged = true;
+                shelf_log("dlna: network ready (%s)", res[0] ? res : "starting");
+            }
+            return;
+        }
+    }
+
+    if (!net) {
+        if (!g_wait_logged) {
+            shelf_log("dlna: waiting for Wi-Fi association/IP before starting dmrd");
+            g_wait_logged = true;
+        }
+        return;
+    }
+    if (now - g_dmrd_last_try_ms < 3000) return;
+    g_wait_logged = false;
+    (void) dlna_spawn_dmrd();
 }
 
 typedef struct {
@@ -333,26 +449,10 @@ bool shelf_dlna_start(void)
     }
     g_listen_fd = fd;
 
-    pid_t pid = fork();
-    if (pid < 0) {
-        shelf_log("dlna: fork failed: %s", strerror(errno));
-        close(fd);
-        g_listen_fd = -1;
-        unlink(dlna_socket_path());
-        return false;
-    }
-    if (pid == 0) {
-        setsid();
-        int logfd = open(DLNA_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (logfd >= 0) {
-            dup2(logfd, STDOUT_FILENO);
-            dup2(logfd, STDERR_FILENO);
-            if (logfd > 2) close(logfd);
-        }
-        execl(dmrd_path(), "dmrd", (char *) NULL);
-        _exit(127);
-    }
-    g_dmrd_pid = pid;
+    g_dmrd_pid = -1;
+    g_dmrd_last_try_ms = 0;
+    g_wait_logged = false;
+    g_net_logged = false;
     g_pending_uri[0] = g_pending_title[0] = '\0';
     g_current_path[0] = '\0';
     g_cancel_download = false;
@@ -364,12 +464,12 @@ bool shelf_dlna_start(void)
         close(fd);
         g_listen_fd = -1;
         unlink(dlna_socket_path());
-        dlna_kill_dmrd();
         return false;
     }
     g_listener_started = true;
     atomic_store(&g_active, true);
-    shelf_log("dlna: started (dmrd pid=%d)", (int) pid);
+    shelf_log("dlna: enabled (waiting for Wi-Fi to launch dmrd)");
+    shelf_dlna_poll();
     return true;
 }
 

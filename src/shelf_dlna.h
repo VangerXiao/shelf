@@ -13,4 +13,9 @@ bool shelf_dlna_start(void);
 void shelf_dlna_stop(void);
 bool shelf_dlna_is_active(void);
 
+/* Called periodically from the UI timer. Starts/restarts dmrd once Wi-Fi has
+ * an IP address; the stock dmrd cannot initialize without a usable network. */
+void shelf_dlna_poll(void);
+bool shelf_dlna_network_ready(void);
+
 #endif

@@ -5799,6 +5799,9 @@ static void receiver_row_cb(lv_event_t * e)
         if (shelf_airplay_is_active()) {
             shelf_airplay_stop();
             msg = "AirPlay 已关闭";
+        } else if (!shelf_dlna_network_ready()) {
+            ok = false;
+            msg = "请先连接 Wi-Fi 再开启 AirPlay";
         } else {
             ok = shelf_airplay_start("Shelf");
             msg = ok ? "AirPlay 已开启，等待手机/电脑投送" : "AirPlay 开启失败";
@@ -5809,7 +5812,10 @@ static void receiver_row_cb(lv_event_t * e)
             msg = "DLNA 已关闭";
         } else {
             ok = shelf_dlna_start();
-            msg = ok ? "DLNA 已开启，等待设备投送" : "DLNA 开启失败";
+            msg = ok ? (shelf_dlna_network_ready()
+                            ? "DLNA 已开启，等待设备投送"
+                            : "DLNA 已开启，连接 Wi-Fi 后自动生效")
+                     : "DLNA 开启失败";
         }
     }
     receiver_status_refresh();
