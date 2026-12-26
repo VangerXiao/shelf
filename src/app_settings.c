@@ -5,6 +5,7 @@
 #include "shelf_audioc.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
+#include "shelf_receivers.h"
 #include "shelf_artist.h"
 #include "shelf_database.h"
 #include "shelf_ui_config.h"
@@ -5792,7 +5793,10 @@ static void receiver_status_refresh(void)
 
 static void receiver_row_cb(lv_event_t * e)
 {
+    lv_event_stop_bubbling(e);
     int which = (int) (intptr_t) lv_event_get_user_data(e);
+    shelf_log("receivers: toggle id=%d airplay=%d dlna=%d", which,
+              shelf_airplay_is_active() ? 1 : 0, shelf_dlna_is_active() ? 1 : 0);
     bool ok = true;
     const char * msg = NULL;
     if (which == 0) {
@@ -5819,6 +5823,7 @@ static void receiver_row_cb(lv_event_t * e)
         }
     }
     receiver_status_refresh();
+    shelf_receivers_save();
     if (msg) shelf_ui_toast(msg, ok ? 1800 : 2400);
 }
 
@@ -5863,6 +5868,12 @@ static void build_receivers_page(void)
         lv_obj_t * track = NULL;
         lv_obj_t * knob = NULL;
         m3_switch_create(row, 362, 26, &track, &knob);
+        lv_obj_add_flag(track, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(knob, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(track, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) rows[i].id);
+        lv_obj_add_event_cb(knob, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) rows[i].id);
         if (i == 0) {
             g_airplay_sw_track = track;
             g_airplay_sw_knob = knob;

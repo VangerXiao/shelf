@@ -13,6 +13,7 @@
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
 #include "shelf_dlna.h"
+#include "shelf_receivers.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
 #include "shelf_wallpaper.h"
@@ -2374,6 +2375,7 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_wifi_init();
     shelf_bt_init();
     shelf_otg_init();
+    shelf_receivers_restore();
 
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);
