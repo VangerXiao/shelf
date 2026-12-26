@@ -168,9 +168,124 @@ Hiby-LHDCport/
 
 ---
 
-## 2. AirPlay：可以补，优先做
+## 2. 前置基础：公共 HTTP/HTTPS 客户端层（先做）
 
-### 2.1 现状
+### 2.1 为什么先做
+
+DLNA 的媒体下载只是 HTTP 的第一种用途；后续至少还有：
+
+- 接入大模型 API 的文字对话 App（HTTPS + JSON + SSE/流式响应 + 超时/取消）
+- 网易云音乐等在线音乐/歌词/封面 API（HTTPS + JSON + Cookie/Headers）
+- 天气、时间同步、固件/资源更新（HTTPS + JSON/二进制下载）
+- 以后其他第三方服务
+
+如果 DLNA 自己写一个裸 `socket + HTTP GET`，这些能力以后会重复实现。因此先把 HTTP/HTTPS 做成 Shelf 的公共基础模块，DLNA 只是它的第一个消费者。
+
+### 2.2 当前状态
+
+- Shelf 已有：
+  - `src/cjson/`：cJSON；
+  - `src/shelf_net.c`：网络/WiFi 辅助；
+  - 原生 socket 代码（WiFi/蓝牙等）；
+  - 没有通用 HTTP 客户端、没有 TLS 封装、没有 CA bundle 管理。
+- Shelf 主程序是 **static musl** 构建，目标链接是 `-static`。
+- R1 rootfs 有：
+  - `/usr/bin/wget`
+  - `/usr/lib/libssl.so.1.1`、`libcrypto.so.1.1`、`libz.so`
+  - `/etc/ssl/certs`（目前没有可用的 CA bundle）
+- 工具链/rootfs 里**没有** `libssl.a` / `libcrypto.a`，Shelf 作为静态二进制不能直接链接 rootfs 的动态 OpenSSL。
+
+### 2.3 推荐架构
+
+```text
+src/shelf_http.c / .h        # 公共 HTTP/HTTPS 客户端
+  ├─ URL 解析                # http/https, host, port, path/query, userinfo
+  ├─ DNS / TCP / timeout     # getaddrinfo, connect timeout, read timeout, cancel
+  ├─ TLS 后端（可插拔）      # mbedTLS 静态 / 或后续独立 helper
+  ├─ HTTP/1.1 请求/响应      # GET/POST/PUT, headers, JSON/二进制 body
+  ├─ chunked / Content-Length
+  ├─ redirects（最大次数）
+  ├─ SSE/流式回调            # 边收边回调，适合 LLM 流式输出
+  ├─ 下载到文件              # DLNA / 固件下载复用
+  └─ 错误码/日志             # 不打印 Authorization/Cookie 等敏感头
+```
+
+建议 API 形态（实现时可调整）：
+
+```c
+typedef size_t (*shelf_http_write_cb_t)(
+    const uint8_t * data, size_t len, void * user);
+
+typedef struct {
+    const char * method;          /* "GET", "POST" */
+    const char * url;             /* http:// 或 https:// */
+    const char * content_type;    /* 可空 */
+    const void * body;
+    size_t body_len;
+    const char * const * headers; /* "Name: value"，以 NULL 结尾 */
+    int timeout_ms;
+    int max_redirects;
+    size_t max_body;
+    shelf_http_write_cb_t on_data; /* 非空时流式输出，不保留大 body */
+    void * user;
+    volatile bool * cancel;
+} shelf_http_request_t;
+
+typedef struct {
+    int status;
+    char * headers;      /* 或提供 shelf_http_header_get() */
+    uint8_t * body;
+    size_t body_len;
+} shelf_http_response_t;
+
+bool shelf_http_request(const shelf_http_request_t * req,
+                        shelf_http_response_t * resp);
+bool shelf_http_download(const char * url, const char * dest_path,
+                         shelf_http_progress_cb_t progress, void * user);
+```
+
+### 2.4 TLS 方案选择
+
+**推荐方案：mbedTLS 静态编入 Shelf**
+
+- 理由：Shelf 已是静态 musl；把一个小型 TLS 库静态编入最干净，不需要额外进程/IPC，适合流式 LLM 响应。
+- mbedTLS 支持 TLS 1.2/1.3、证书校验、SNI；Apache-2.0。
+- 需要增加 CA bundle，例如 `/opt/shelf/assets/ca-certificates.crt` 或 rootfs `/etc/ssl/certs/ca-certificates.crt`；默认严格校验证书，不默认跳过校验。
+- 代价：Shelf 二进制/内存增加，需要交叉编译 mbedTLS；首次接入时要做证书/时间/域名验证测试。
+
+备选方案：
+
+1. **独立 helper 进程**：写一个动态链接 rootfs OpenSSL 1.1 的 `shelf-http-helper`，Shelf 通过管道/Unix socket 与它通信。  
+   - 优点：不用静态 TLS；rootfs 已有 OpenSSL。
+   - 缺点：多进程/IPC、流式/取消/重定向协议都要自己定义；工具链需要匹配 rootfs 的 glibc；维护复杂。
+2. **只用 wget**：简单文件下载可以；不适合 JSON API、SSE、取消/超时/自定义 headers。
+3. 静态 OpenSSL：能用，但体积和维护成本高于 mbedTLS，不作为首选。
+
+### 2.5 设计约束
+
+- 默认只发 HTTP/1.1；不实现 HTTP/2。
+- 不主动发 `Accept-Encoding: gzip`；避免额外解压依赖。
+- 支持 `Content-Length`、`Transfer-Encoding: chunked`、`Connection: close`；SSE 走 chunked/流式回调。
+- 超时/取消必须覆盖 DNS、connect、TLS 握手、读响应全过程；不能卡死 UI 线程。
+- 所有网络调用放到 worker 线程；UI 只通过回调/定时器消费结果；App 退出/切歌时要能取消。
+- 限制：最大响应体、最大 header 大小、最大 redirect 次数；防止恶意/异常响应耗尽内存。
+- 禁止在日志打印 `Authorization`、`Cookie`、API Key、完整 URL query。
+- TLS 默认校验证书；CA bundle 随包/rootfs 提供；系统时间不正确时给出明确错误。
+- JSON 使用现有 cJSON；流式 JSON/SSE 由上层解析。
+- 不假设“所有 API 都是简单 GET”：预留 POST JSON、自定义 headers、Cookie 存储接口。
+
+### 2.6 分阶段交付
+
+- **阶段 0**：纯 HTTP（无 TLS）客户端 + URL 解析 + chunked + 超时/取消 + 单元测试/本地测试服务器。
+- **阶段 1**：mbedTLS 接入 + CA bundle + HTTPS 测试（证书校验、SNI、重定向、超时）。
+- **阶段 2**：`shelf_http_download()` 给 DLNA 使用；支持进度、取消、临时文件/原子重命名。
+- **阶段 3**：上层 API 封装（JSON GET/POST、SSE 流式、Cookie），供后续 LLM/音乐/天气 App 使用。
+
+---
+
+## 3. AirPlay：可以补，优先做
+
+### 3.1 现状
 
 R1 Shelf rootfs **已经带 shairport**：
 
@@ -191,7 +306,7 @@ R1 Shelf rootfs **已经带 shairport**：
 
 Shelf 当前只有 shairport 二进制，没有 AirPlay 的启动/音频桥接/UI/元数据逻辑。
 
-### 2.2 方案
+### 3.2 方案
 
 移植 Compas 的 AirPlay 接收链路，但适配 Shelf 音频服务：
 
@@ -215,7 +330,7 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
 6. WiFi 未连接时禁用/提示；
 7. 测试 iPhone/Mac AirPlay 1 (RAOP) 投送。
 
-### 2.3 工作量与风险
+### 3.3 工作量与风险
 
 - **可行性高、风险低**：rootfs 不需要新增 daemon，shairport 已存在。
 - 主要是把 Compas 的 3 个模块（约 30 KB 源码）接进 Shelf 的音频/UI 生命周期；`audio_output` 换成 `shelf_audioc` 的 PCM 流接口。
@@ -228,9 +343,15 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
 
 ---
 
-## 3. DLNA：可以补，但工作量大于 AirPlay
+## 4. DLNA：只做接收端（Renderer），工作量大于 AirPlay
 
-### 3.1 现状
+### 4.1 范围
+
+- R1 **只作为 DLNA/UPnP-AV MediaRenderer 接收端**：手机/PC 把音频投送到 R1 播放。
+- 不做 DLNA Server（R1 不对外提供媒体库），不做视频/图片 renderer。
+- 音频格式以 `dmrd` 实际支持的 HTTP 媒体类型为准（`dmrd` 声明支持 audio/mpeg、audio/wav、audio/flac、audio/ape、audio/aac 等），复杂编码需要真机实测。
+
+### 4.2 现状
 
 - Compas 使用 stock `/usr/bin/dmrd` + `libupnp` 实现 **DLNA/UPnP-AV MediaRenderer（接收端）**：
   - `D:\repos\compas-player\src\network\services\dlna_control.c`
@@ -251,7 +372,7 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
   - **没有 `dmrd`、没有 `libupnp.so.6`、没有 `/usr/resource/upnp`**；
   - 因此不能直接复用 Compas 的 `dlna_control`。
 
-### 3.2 两条路线
+### 4.3 两条路线
 
 #### 路线 A：复用原厂 `dmrd`（最快，接近原厂行为）
 
@@ -266,7 +387,8 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
   - 下载 HTTP 音频到临时目录；
   - 解析 DIDL-Lite 标题/艺人/专辑/封面；
   - 调用 Shelf 音频播放。
-- 需要一个简单 HTTP 下载器；Compas 的 `http_client`/`download` 约 80 KB，可裁剪只保留 GET 到文件。
+- HTTP 下载直接复用第 2 节的 `shelf_http_download()`；不要为 DLNA 单独写一套裸 socket 下载器。后续 LLM/音乐/天气 App 共用同一套 HTTP 栈。
+- 可参考 Compas 的 `http_client`/`download`（约 80 KB）作为行为参考，但 Shelf 侧以 `shelf_http` 的 API 为准。
 - 还要确认 `/data`、`/usr/resource/upnp` 在 Shelf rootfs 的写权限和挂载方式。
 - 预计 2~4 天 + rootfs 改写 + 真机测试。
 - 风险：`dmrd` 是 stock 二进制，不是开源代码；如果项目要完全开源/长期维护，需要评估再分发许可。
@@ -278,7 +400,7 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
 - 预计 3~5 天，且不一定比 stock `dmrd` 更稳定。
 - 适合作为长期开源替代方案，不是最快上线方案。
 
-### 3.3 建议
+### 4.4 建议
 
 1. **先做 AirPlay**：rootfs 已有 shairport，改动集中在 Shelf 应用层，风险最低。
 2. 再做 **DLNA 路线 A**：复用原厂 `dmrd`，最快接近原厂体验；同时保留以后切开源 renderer 的接口。
@@ -289,17 +411,18 @@ shelf-audiod -> 内置扬声器 / 蓝牙 DAC / USB DAC
 
 ---
 
-## 4. 推荐实施顺序
+## 5. 推荐实施顺序
 
 1. 现有 Shelf UI/稳定性收尾（Gemini 的 WPS/相册/视频工作）。
-2. **AirPlay 接收**（1~2 天，低风险，rootfs 就绪）。
-3. **DLNA 接收**（路线 A，2~4 天，需要 rootfs 补 dmrd/libupnp）。
-4. 收尾后启动 **Hiby-LHDCport** 独立项目；成熟后再把 LHDC V5 接到 BlueALSA/rootfs。
-5. 最后再考虑多协议统一 UI（AirPlay / DLNA / 蓝牙 DAC / 本地播放互斥与状态展示）。
+2. **公共 HTTP/HTTPS 基础层**（先做；DLNA 与后续 LLM/音乐/天气 App 共用）。
+3. **AirPlay 接收**（1~2 天，低风险，rootfs 就绪）。
+4. **DLNA 接收端**（仅 Renderer，路线 A，2~4 天，需要 rootfs 补 dmrd/libupnp）。
+5. 收尾后启动 **Hiby-LHDCport** 独立项目；成熟后再把 LHDC V5 接到 BlueALSA/rootfs。
+6. 最后再考虑多协议统一 UI（AirPlay / DLNA / 蓝牙 DAC / 本地播放互斥与状态展示）。
 
 ---
 
-## 5. 参考位置
+## 6. 参考位置
 
 ```text
 Shelf:
@@ -324,9 +447,9 @@ LHDC:
 
 ---
 
-## 6. 待确认
+## 7. 待确认
 
 1. AirPlay 只需 AirPlay 1（RAOP）接收，还是必须 AirPlay 2？
-2. DLNA 是只做“手机/PC 投送到 R1 播放”（Renderer），还是要“R1 作为媒体服务器”（Server）？
-3. LHDC 目标耳机型号和支持的 LHDC 版本（V5 / V3 / V4）？
-4. LHDC / DLNA 的交付是否要求完全开源、可商用？还是个人/自用设备优先？
+2. LHDC 目标耳机型号和支持的 LHDC 版本（V5 / V3 / V4）？
+3. DLNA 的 `dmrd` 是原厂闭源二进制：允许直接复用，还是必须走开源 Renderer 方案？
+4. HTTP/HTTPS 基础层是否接受 **mbedTLS 静态编入 Shelf + 增加 CA bundle** 的方案？（推荐；如必须用 rootfs OpenSSL，则要走独立 helper 进程。）
