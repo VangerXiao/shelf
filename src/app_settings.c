@@ -3,6 +3,8 @@
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
+#include "shelf_airplay.h"
+#include "shelf_dlna.h"
 #include "shelf_artist.h"
 #include "shelf_database.h"
 #include "shelf_ui_config.h"
@@ -49,6 +51,7 @@ enum {
     PAGE_BT,
     PAGE_BT_CODEC,
     PAGE_OTG,
+    PAGE_RECEIVERS,
     PAGE_LOCK,
     PAGE_EQ_MENU,
     PAGE_FX_MENU,
@@ -146,6 +149,7 @@ static void build_wifi_page(void);
 static void build_bt_page(void);
 static void build_bt_codec_page(void);
 static void build_otg_page(void);
+static void build_receivers_page(void);
 static void build_lock_page(void);
 static void build_eq_menu_page(void);
 static void build_fx_menu_page(void);
@@ -521,6 +525,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_BT) build_bt_page();
     else if (g_page == PAGE_BT_CODEC) build_bt_codec_page();
     else if (g_page == PAGE_OTG) build_otg_page();
+    else if (g_page == PAGE_RECEIVERS) build_receivers_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
     else if (g_page == PAGE_EQ_MENU) build_eq_menu_page();
     else if (g_page == PAGE_FX_MENU) build_fx_menu_page();
@@ -791,6 +796,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_DB, "database", "数据库", "排序 / 搜索 / 分词", PAGE_DATABASE, "数据库 排序 搜索 分词 拼音"},
     {SETTINGS_COLOR_SYSTEM, "settings", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 选项"},
     {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
+    {SETTINGS_COLOR_CONNECT, "cast", "接收服务", "AirPlay / DLNA", PAGE_RECEIVERS, "airplay dlna 接收 投送 投放 无线 音乐 推送"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -947,7 +953,7 @@ static void build_main_row(lv_obj_t * card, int y, const char * title,
 
 static const int g_group_audio[] = {0, 1, 2, 3, 4};
 static const int g_group_music[] = {5, 6, 7, 8};
-static const int g_group_connect[] = {10, 11, 12};
+static const int g_group_connect[] = {10, 11, 12, 20};
 static const int g_group_system[] = {9, 13};
 
 typedef struct {
@@ -962,7 +968,7 @@ typedef struct {
 static const setting_group_t g_setting_groups[] = {
     {"音频", "音效、均衡与输出", "headphones", SETTINGS_COLOR_AUDIO, g_group_audio, 5},
     {"音乐与界面", "播放、歌手与界面外观", "music_note", SETTINGS_COLOR_MUSIC, g_group_music, 4},
-    {"连接", "无线网络、蓝牙与 USB OTG", "devices", SETTINGS_COLOR_CONNECT, g_group_connect, 3},
+    {"连接", "无线网络、蓝牙、USB OTG 与接收服务", "devices", SETTINGS_COLOR_CONNECT, g_group_connect, 4},
     {"系统", "按键与锁屏", "settings", SETTINGS_COLOR_SYSTEM, g_group_system, 2},
 };
 
@@ -3394,6 +3400,113 @@ static void otg_refresh_ui(bool force)
     }
     lv_obj_t * spacer = ui_obj(g_otg_list, 0, y + 10, 1, 30);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static lv_obj_t * g_airplay_status_lbl;
+static lv_obj_t * g_dlna_status_lbl;
+
+static void receiver_status_refresh(void)
+{
+    if (g_airplay_status_lbl)
+        lv_label_set_text(g_airplay_status_lbl,
+                          shelf_airplay_is_active() ? "已开启" : "已关闭");
+    if (g_dlna_status_lbl)
+        lv_label_set_text(g_dlna_status_lbl,
+                          shelf_dlna_is_active() ? "已开启" : "已关闭");
+}
+
+static void receiver_row_cb(lv_event_t * e)
+{
+    int which = (int) (intptr_t) lv_event_get_user_data(e);
+    bool ok = true;
+    const char * msg = NULL;
+    if (which == 0) {
+        if (shelf_airplay_is_active()) {
+            shelf_airplay_stop();
+            msg = "AirPlay 已关闭";
+        } else {
+            ok = shelf_airplay_start("Shelf");
+            msg = ok ? "AirPlay 已开启，等待手机/电脑投送" : "AirPlay 开启失败";
+        }
+    } else {
+        if (shelf_dlna_is_active()) {
+            shelf_dlna_stop();
+            msg = "DLNA 已关闭";
+        } else {
+            ok = shelf_dlna_start();
+            msg = ok ? "DLNA 已开启，等待设备投送" : "DLNA 开启失败";
+        }
+    }
+    receiver_status_refresh();
+    if (msg) shelf_ui_toast(msg, ok ? 1800 : 2400);
+}
+
+static void build_receivers_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("接收服务");
+    g_airplay_status_lbl = NULL;
+    g_dlna_status_lbl = NULL;
+
+    const struct {
+        const char * title;
+        const char * sub;
+        bool active;
+        int id;
+    } rows[2] = {
+        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送到本机播放", shelf_airplay_is_active(), 0 },
+        { "DLNA 接收", "手机或电脑通过 DLNA/UPnP 投送到本机播放", shelf_dlna_is_active(), 1 },
+    };
+
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t * row = ui_obj(sc, 22, 218 + i * 100, 436, 88);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        light_surface(row, rows[i].active ? LIGHT_SELECTED : 0xFAF9FC, 24);
+        lv_obj_add_event_cb(row, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) rows[i].id);
+
+        lv_obj_t * title = lv_label_create(row);
+        lv_label_set_text(title, rows[i].title);
+        set_font(title, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(title, 22, 14);
+
+        lv_obj_t * sub = lv_label_create(row);
+        lv_label_set_text(sub, rows[i].sub);
+        set_font(sub, g_font_12);
+        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_size(sub, 300, 18);
+        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(sub, 22, 48);
+
+        lv_obj_t * st = lv_label_create(row);
+        lv_label_set_text(st, rows[i].active ? "已开启" : "已关闭");
+        set_font(st, g_font_14);
+        lv_obj_set_style_text_color(st, lv_color_hex(rows[i].active ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+        lv_obj_set_pos(st, 344, 30);
+        if (i == 0) g_airplay_status_lbl = st;
+        else g_dlna_status_lbl = st;
+    }
+
+    lv_obj_t * desc = lv_label_create(sc);
+    lv_label_set_text(desc,
+        "开启后，本机会作为接收端出现在同一 Wi-Fi 局域网中。"
+        "播放时自动接管音频输出；AirPlay 与 DLNA 互斥。");
+    set_font(desc, g_font_14);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(desc, 28, 438);
+    lv_obj_set_size(desc, 424, 72);
+
+    lv_obj_t * note = lv_label_create(sc);
+    lv_label_set_text(note,
+        "提示：需先连接 Wi-Fi；AirPlay 为 AirPlay 1/RAOP 接收。"
+        "DLNA 仅接收音频，不做媒体服务器。");
+    set_font(note, g_font_12);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note, 28, 520);
+    lv_obj_set_size(note, 424, 56);
 }
 
 static void build_otg_page(void)

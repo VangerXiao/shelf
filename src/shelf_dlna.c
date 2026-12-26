@@ -1,0 +1,402 @@
+#include "shelf_dlna.h"
+#include "shelf.h"
+#include "shelf_audio.h"
+#include "shelf_airplay.h"
+#include "shelf_http.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define DLNA_SOCKET "/data/dmr_streamer"
+#define DLNA_DIR    "/data/dlna_cast"
+#define DLNA_LOG    "/tmp/dmrd.log"
+
+static pthread_t g_listener;
+static bool g_listener_started;
+static int g_listen_fd = -1;
+static atomic_bool g_active = false;
+static atomic_bool g_running = false;
+static atomic_bool g_playing = false;
+static volatile bool g_cancel_download = false;
+static pid_t g_dmrd_pid = -1;
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_pending_uri[2048];
+static char g_pending_title[256];
+static char g_pending_artist[256];
+static char g_pending_album[256];
+static unsigned int g_generation;
+static char g_current_path[512];
+
+static const char * dlna_dir(void)
+{
+    const char * e = getenv("SHELF_DLNA_DIR");
+    return e && e[0] ? e : DLNA_DIR;
+}
+
+static const char * dlna_socket_path(void)
+{
+    const char * e = getenv("SHELF_DMR_SOCKET");
+    return e && e[0] ? e : DLNA_SOCKET;
+}
+
+static const char * dmrd_path(void)
+{
+    const char * e = getenv("SHELF_DMRD_PATH");
+    return e && e[0] ? e : "/usr/bin/dmrd";
+}
+
+static bool copy_text(char * dst, size_t cap, const char * src)
+{
+    if (!dst || cap == 0) return false;
+    if (!src) { dst[0] = '\0'; return true; }
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+    /* Strip CR/LF from socket commands. */
+    while (n > 0 && (dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = '\0';
+    return true;
+}
+
+static void reply_text(int fd, const char * text)
+{
+    if (fd >= 0 && text) (void) write(fd, text, strlen(text));
+}
+
+static const char * content_ext(const char * ct, const char * url)
+{
+    if (ct && ct[0]) {
+        if (strcasestr(ct, "audio/mpeg") || strcasestr(ct, "audio/mp3")) return "mp3";
+        if (strcasestr(ct, "audio/flac") || strcasestr(ct, "audio/x-flac")) return "flac";
+        if (strcasestr(ct, "audio/wav") || strcasestr(ct, "audio/x-wav")) return "wav";
+        if (strcasestr(ct, "audio/aac")) return "aac";
+        if (strcasestr(ct, "audio/mp4") || strcasestr(ct, "audio/m4a")) return "m4a";
+        if (strcasestr(ct, "audio/ogg")) return "ogg";
+        if (strcasestr(ct, "audio/opus")) return "opus";
+        if (strcasestr(ct, "audio/aiff")) return "aiff";
+        if (strcasestr(ct, "audio/ape") || strcasestr(ct, "audio/x-ape")) return "ape";
+    }
+    if (url) {
+        const char * q = strchr(url, '?');
+        size_t n = q ? (size_t) (q - url) : strlen(url);
+        static const char * ext[] = { "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "ape", "aiff" };
+        for (size_t i = 0; i < sizeof(ext) / sizeof(ext[0]); i++) {
+            size_t el = strlen(ext[i]);
+            if (n > el + 1 && url[n - el - 1] == '.' && strncasecmp(url + n - el, ext[i], el) == 0)
+                return ext[i];
+        }
+    }
+    return "mp3";
+}
+
+static void dlna_kill_dmrd(void)
+{
+    if (g_dmrd_pid > 0) {
+        kill(g_dmrd_pid, SIGTERM);
+        for (int i = 0; i < 15; i++) {
+            int st = 0;
+            pid_t r = waitpid(g_dmrd_pid, &st, WNOHANG);
+            if (r == g_dmrd_pid) { g_dmrd_pid = -1; break; }
+            usleep(20000);
+        }
+        if (g_dmrd_pid > 0) {
+            kill(g_dmrd_pid, SIGKILL);
+            waitpid(g_dmrd_pid, NULL, 0);
+            g_dmrd_pid = -1;
+        }
+    }
+    /* dmrd may daemonize in some firmware builds; make sure no stray copy
+     * stays bound to the SSDP ports. */
+    pid_t p = fork();
+    if (p == 0) {
+        int logfd = open("/dev/null", O_WRONLY);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > 2) close(logfd);
+        }
+        execlp("killall", "killall", "dmrd", (char *) NULL);
+        _exit(0);
+    } else if (p > 0) {
+        waitpid(p, NULL, 0);
+    }
+}
+
+typedef struct {
+    unsigned int generation;
+    char uri[2048];
+    char title[256];
+    char artist[256];
+    char album[256];
+} dlna_job_t;
+
+static void * dlna_download_thread(void * arg)
+{
+    dlna_job_t * job = (dlna_job_t *) arg;
+    mkdir(dlna_dir(), 0755);
+    char tmp[640];
+    char final[640];
+    snprintf(tmp, sizeof(tmp), "%s/dlna_%u.download", dlna_dir(), job->generation);
+    char ct[64] = "";
+    shelf_log("dlna: downloading %s (gen=%u)", job->uri, job->generation);
+    bool ok = shelf_http_download(job->uri, tmp, 512u * 1024u * 1024u,
+                                  ct, sizeof(ct), NULL, NULL, &g_cancel_download);
+    if (!ok) {
+        shelf_log("dlna: download failed (gen=%u)", job->generation);
+        free(job);
+        return NULL;
+    }
+    const char * ext = content_ext(ct, job->uri);
+    snprintf(final, sizeof(final), "%s/dlna_%u.%s", dlna_dir(), job->generation, ext);
+    if (rename(tmp, final) != 0) {
+        shelf_log("dlna: rename failed: %s", strerror(errno));
+        unlink(tmp);
+        free(job);
+        return NULL;
+    }
+    pthread_mutex_lock(&g_lock);
+    bool stale = (g_generation != job->generation) || !atomic_load(&g_active);
+    if (!stale) snprintf(g_current_path, sizeof(g_current_path), "%s", final);
+    pthread_mutex_unlock(&g_lock);
+    if (stale) {
+        unlink(final);
+        free(job);
+        return NULL;
+    }
+    if (shelf_audio_command("play_path %s", final) != 0) {
+        shelf_log("dlna: play_path command failed for %s", final);
+    } else {
+        atomic_store(&g_playing, true);
+        shelf_log("dlna: playing %s (title=%s)", final, job->title);
+    }
+    free(job);
+    return NULL;
+}
+
+static void dlna_handle_play(void)
+{
+    dlna_job_t * job = (dlna_job_t *) calloc(1, sizeof(*job));
+    if (!job) return;
+    pthread_mutex_lock(&g_lock);
+    g_cancel_download = true;
+    unsigned int gen = ++g_generation;
+    g_cancel_download = false;
+    job->generation = gen;
+    snprintf(job->uri, sizeof(job->uri), "%s", g_pending_uri);
+    snprintf(job->title, sizeof(job->title), "%s", g_pending_title);
+    snprintf(job->artist, sizeof(job->artist), "%s", g_pending_artist);
+    snprintf(job->album, sizeof(job->album), "%s", g_pending_album);
+    pthread_mutex_unlock(&g_lock);
+    if (!job->uri[0]) {
+        free(job);
+        return;
+    }
+    atomic_store(&g_playing, true);
+    shelf_audio_command("stop");
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &attr, dlna_download_thread, job) != 0) {
+        shelf_log("dlna: download thread failed");
+        free(job);
+    }
+    pthread_attr_destroy(&attr);
+}
+
+static void dlna_handle_connection(int cfd)
+{
+    char buf[4096];
+    ssize_t n = read(cfd, buf, sizeof(buf) - 1);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    shelf_log("dlna: recv '%.120s'", buf);
+    if (n >= 10 && memcmp(buf, "get_volume", 10) == 0) {
+        reply_text(cfd, "100");
+    } else if (n >= 8 && memcmp(buf, "get_mute", 8) == 0) {
+        reply_text(cfd, "0");
+    } else if (n >= 6 && memcmp(buf, "state@", 6) == 0) {
+        shelf_audio_state_t st;
+        memset(&st, 0, sizeof(st));
+        bool have = shelf_audio_read_state(&st);
+        const char * reply = "STOPPED";
+        if (atomic_load(&g_playing) && have && st.state == SHELF_AUDIO_PAUSED)
+            reply = "PAUSED_PLAYBACK";
+        else if (atomic_load(&g_playing) && have && st.state == SHELF_AUDIO_PLAYING)
+            reply = "PLAYING";
+        else if (atomic_load(&g_playing) && !have)
+            reply = "STOPPED";
+        reply_text(cfd, reply);
+    } else if (n > 8 && memcmp(buf, "set_uri:", 8) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_uri, sizeof(g_pending_uri), buf + 8);
+        pthread_mutex_unlock(&g_lock);
+    } else if (n > 15 && memcmp(buf, "set_meta:title:", 15) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_title, sizeof(g_pending_title), buf + 15);
+        pthread_mutex_unlock(&g_lock);
+    } else if (n > 16 && memcmp(buf, "set_meta:artist:", 16) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_artist, sizeof(g_pending_artist), buf + 16);
+        pthread_mutex_unlock(&g_lock);
+    } else if (n > 15 && memcmp(buf, "set_meta:album:", 15) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_album, sizeof(g_pending_album), buf + 15);
+        pthread_mutex_unlock(&g_lock);
+    } else if (n >= 5 && memcmp(buf, "play@", 5) == 0) {
+        dlna_handle_play();
+    } else if (n >= 5 && memcmp(buf, "pause", 5) == 0) {
+        shelf_audio_command("pause");
+        atomic_store(&g_playing, true);
+    } else if (n >= 4 && memcmp(buf, "stop", 4) == 0) {
+        pthread_mutex_lock(&g_lock);
+        g_cancel_download = true;
+        ++g_generation;
+        pthread_mutex_unlock(&g_lock);
+        shelf_audio_command("stop");
+        atomic_store(&g_playing, false);
+        g_current_path[0] = '\0';
+    }
+}
+
+static void * dlna_listener_thread(void * arg)
+{
+    (void) arg;
+    while (atomic_load(&g_running)) {
+        int fd = g_listen_fd;
+        if (fd < 0) break;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, 200);
+        if (pr <= 0) continue;
+        int cfd = accept(fd, NULL, NULL);
+        if (cfd < 0) continue;
+        struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (atomic_load(&g_running)) dlna_handle_connection(cfd);
+        close(cfd);
+    }
+    return NULL;
+}
+
+bool shelf_dlna_start(void)
+{
+    if (atomic_load(&g_active)) return true;
+    if (shelf_airplay_is_active()) shelf_airplay_stop();
+    if (access(dmrd_path(), X_OK) != 0) {
+        shelf_log("dlna: dmrd not found at %s", dmrd_path());
+        return false;
+    }
+    if (atomic_load(&g_running)) {
+        /* Clean up a half-stopped listener. */
+        shelf_dlna_stop();
+    }
+    mkdir("/data", 0777);
+    unlink(dlna_socket_path());
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        shelf_log("dlna: socket failed: %s", strerror(errno));
+        return false;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", dlna_socket_path());
+    if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0) {
+        shelf_log("dlna: bind %s failed: %s", dlna_socket_path(), strerror(errno));
+        close(fd);
+        return false;
+    }
+    chmod(dlna_socket_path(), 0777);
+    if (listen(fd, 4) != 0) {
+        shelf_log("dlna: listen failed: %s", strerror(errno));
+        close(fd);
+        unlink(dlna_socket_path());
+        return false;
+    }
+    g_listen_fd = fd;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        shelf_log("dlna: fork failed: %s", strerror(errno));
+        close(fd);
+        g_listen_fd = -1;
+        unlink(dlna_socket_path());
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        int logfd = open(DLNA_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (logfd >= 0) {
+            dup2(logfd, STDOUT_FILENO);
+            dup2(logfd, STDERR_FILENO);
+            if (logfd > 2) close(logfd);
+        }
+        execl(dmrd_path(), "dmrd", (char *) NULL);
+        _exit(127);
+    }
+    g_dmrd_pid = pid;
+    g_pending_uri[0] = g_pending_title[0] = '\0';
+    g_current_path[0] = '\0';
+    g_cancel_download = false;
+    atomic_store(&g_playing, false);
+    atomic_store(&g_running, true);
+    if (pthread_create(&g_listener, NULL, dlna_listener_thread, NULL) != 0) {
+        shelf_log("dlna: listener thread failed: %s", strerror(errno));
+        atomic_store(&g_running, false);
+        close(fd);
+        g_listen_fd = -1;
+        unlink(dlna_socket_path());
+        dlna_kill_dmrd();
+        return false;
+    }
+    g_listener_started = true;
+    atomic_store(&g_active, true);
+    shelf_log("dlna: started (dmrd pid=%d)", (int) pid);
+    return true;
+}
+
+void shelf_dlna_stop(void)
+{
+    if (!atomic_load(&g_active) && !g_listener_started) return;
+    atomic_store(&g_running, false);
+    atomic_store(&g_active, false);
+    pthread_mutex_lock(&g_lock);
+    g_cancel_download = true;
+    ++g_generation;
+    pthread_mutex_unlock(&g_lock);
+    if (g_listen_fd >= 0) shutdown(g_listen_fd, SHUT_RDWR);
+    if (g_listener_started) {
+        pthread_join(g_listener, NULL);
+        g_listener_started = false;
+    }
+    if (g_listen_fd >= 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+    }
+    unlink(dlna_socket_path());
+    if (atomic_load(&g_playing)) shelf_audio_command("stop");
+    atomic_store(&g_playing, false);
+    dlna_kill_dmrd();
+    shelf_log("dlna: stopped");
+}
+
+bool shelf_dlna_is_active(void)
+{
+    return atomic_load(&g_active);
+}
