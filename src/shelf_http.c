@@ -502,7 +502,7 @@ bool shelf_http_request(const shelf_http_request_t * req,
     resp->content_length = SIZE_MAX;
     size_t max_body = req->max_body ? req->max_body : HTTP_DEFAULT_MAX_BODY;
     const char * method = req->method && req->method[0] ? req->method : "GET";
-    int redirects = req->max_redirects >= 0 ? req->max_redirects : HTTP_DEFAULT_REDIRECTS;
+    int redirects = req->max_redirects > 0 ? req->max_redirects : HTTP_DEFAULT_REDIRECTS;
     char current[2048];
     if (strlen(req->url) >= sizeof(current)) return false;
     snprintf(current, sizeof(current), "%s", req->url);
