@@ -17,10 +17,12 @@
 #include "shelf_wps_xml.h"
 #include "shelf_image.h"
 #include "shelf_ui_config.h"
+#include "shelf_persist.h"
 #include "shelf_bt.h"
 #include "shelf_pinyin_lut.inc"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
@@ -32,6 +34,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 
 #define BT_LYRIC_CAP 128
 
@@ -119,9 +122,149 @@ static void bt_format_lyric_slot(int idx)
     g_bt_lyric_lines[idx].text = g_bt_lyric_lines[idx].sub[0];
 }
 
+typedef struct {
+    char name[48];
+    time_t mtime;
+} bt_cache_ent_t;
+
+static int bt_cache_ent_cmp(const void * a, const void * b)
+{
+    const bt_cache_ent_t * ea = (const bt_cache_ent_t *) a;
+    const bt_cache_ent_t * eb = (const bt_cache_ent_t *) b;
+    if (ea->mtime < eb->mtime) return -1;
+    if (ea->mtime > eb->mtime) return 1;
+    return strcmp(ea->name, eb->name);
+}
+
+static void bt_lyrics_cache_enforce_lru(int max_entries)
+{
+    if (max_entries < 50) max_entries = 50;
+    char dir[640];
+    shelf_path(dir, sizeof(dir), "/data/bt_lyrics");
+    DIR * d = opendir(dir);
+    if (!d) return;
+    int cap = 128, cnt = 0;
+    bt_cache_ent_t * arr = (bt_cache_ent_t *) malloc((size_t) cap * sizeof(*arr));
+    if (!arr) { closedir(d); return; }
+    struct dirent * e;
+    while ((e = readdir(d)) != NULL) {
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".lrc") != 0) continue;
+        if (cnt >= cap) {
+            cap *= 2;
+            bt_cache_ent_t * nb = (bt_cache_ent_t *) realloc(arr, (size_t) cap * sizeof(*arr));
+            if (!nb) break;
+            arr = nb;
+        }
+        char full[720];
+        snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+        struct stat st;
+        time_t mt = (stat(full, &st) == 0) ? st.st_mtime : 0;
+        snprintf(arr[cnt].name, sizeof(arr[cnt].name), "%s", e->d_name);
+        arr[cnt].mtime = mt;
+        cnt++;
+    }
+    closedir(d);
+    if (cnt > max_entries) {
+        qsort(arr, (size_t) cnt, sizeof(*arr), bt_cache_ent_cmp);
+        int del = cnt - max_entries;
+        for (int i = 0; i < del; i++) {
+            char full[720];
+            snprintf(full, sizeof(full), "%s/%s", dir, arr[i].name);
+            unlink(full);
+        }
+    }
+    free(arr);
+}
+
+static void bt_lyrics_cache_stats(int * out_count, uint64_t * out_bytes)
+{
+    int cnt = 0;
+    uint64_t bytes = 0;
+    char dir[640];
+    shelf_path(dir, sizeof(dir), "/data/bt_lyrics");
+    DIR * d = opendir(dir);
+    if (d) {
+        struct dirent * e;
+        while ((e = readdir(d)) != NULL) {
+            size_t n = strlen(e->d_name);
+            if (n < 5 || strcmp(e->d_name + n - 4, ".lrc") != 0) continue;
+            char full[720];
+            snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+            struct stat st;
+            if (stat(full, &st) == 0) {
+                cnt++;
+                bytes += (uint64_t) st.st_size;
+            }
+        }
+        closedir(d);
+    }
+    if (out_count) *out_count = cnt;
+    if (out_bytes) *out_bytes = bytes;
+}
+
+static void bt_lyrics_cache_clear_all(void)
+{
+    char dir[640];
+    shelf_path(dir, sizeof(dir), "/data/bt_lyrics");
+    DIR * d = opendir(dir);
+    if (d) {
+        struct dirent * e;
+        while ((e = readdir(d)) != NULL) {
+            size_t n = strlen(e->d_name);
+            if (n < 5 || strcmp(e->d_name + n - 4, ".lrc") != 0) continue;
+            char full[720];
+            snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+            unlink(full);
+        }
+        closedir(d);
+    }
+    g_bt_lyrics_dirty = false;
+    g_bt_lyrics_from_cache = false;
+}
+
+static void bt_lyrics_cache_set_limit(int v)
+{
+    shelf_ui_set_bt_lyrics_cache_max(v);
+    bt_lyrics_cache_enforce_lru(shelf_ui_bt_lyrics_cache_max());
+}
+
+static const shelf_persist_item_t g_music_persist_items[] = {
+    {
+        .id = "bt_lyrics_cache",
+        .title = "蓝牙 DAC 歌词缓存",
+        .toggle_title = "开启歌词缓存",
+        .limit_title = "缓存条目数",
+        .limit_unit = "首",
+        .note = "缓存来自蓝牙播放端的歌词，以便重复播放时可以快速匹配并显示全量歌词。",
+        .limit_min = 50,
+        .limit_max = 1000,
+        .limit_step = 50,
+        .get_enabled = shelf_ui_bt_lyrics_cache_enabled,
+        .set_enabled = shelf_ui_set_bt_lyrics_cache_enabled,
+        .get_limit = shelf_ui_bt_lyrics_cache_max,
+        .set_limit = bt_lyrics_cache_set_limit,
+        .get_stats = bt_lyrics_cache_stats,
+        .clear_cache = bt_lyrics_cache_clear_all,
+    },
+};
+
+static const shelf_persist_app_t g_music_persist_app = {
+    .app_id = "music",
+    .app_name = "音乐",
+    .icon_fallback = "music_note",
+    .items = g_music_persist_items,
+    .item_count = (int) (sizeof(g_music_persist_items) / sizeof(g_music_persist_items[0])),
+};
+SHELF_PERSIST_REGISTER(g_music_persist_app);
+
 static void bt_lyrics_cache_save(void)
 {
     if (!g_bt_lyrics_dirty || g_bt_lyrics.count <= 0) return;
+    if (!shelf_ui_bt_lyrics_cache_enabled()) {
+        g_bt_lyrics_dirty = false;
+        return;
+    }
     char dir[640], path[640], tmp[656];
     if (!bt_lyrics_cache_path(g_bt_lyrics_title, g_bt_lyrics_artist, path, sizeof(path))) {
         g_bt_lyrics_dirty = false;
@@ -131,6 +274,7 @@ static void bt_lyrics_cache_save(void)
     mkdir(dir, 0755);
     shelf_path(dir, sizeof(dir), "/data/bt_lyrics");
     mkdir(dir, 0755);
+    bool is_new = (access(path, F_OK) != 0);
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE * f = fopen(tmp, "wb");
     if (!f) return;
@@ -145,10 +289,12 @@ static void bt_lyrics_cache_save(void)
     fclose(f);
     rename(tmp, path);
     g_bt_lyrics_dirty = false;
+    if (is_new) bt_lyrics_cache_enforce_lru(shelf_ui_bt_lyrics_cache_max());
 }
 
 static bool bt_lyrics_cache_load(const char * title, const char * artist)
 {
+    if (!shelf_ui_bt_lyrics_cache_enabled()) return false;
     char path[640];
     if (!bt_lyrics_cache_path(title, artist, path, sizeof(path))) return false;
     FILE * f = fopen(path, "rb");
@@ -173,6 +319,8 @@ static bool bt_lyrics_cache_load(const char * title, const char * artist)
     }
     fclose(f);
     if (cnt <= 0) return false;
+    /* Touch mtime so LRU keeps frequently played songs cached. */
+    utime(path, NULL);
     g_bt_lyrics.count = cnt;
     g_bt_lyrics_from_cache = true;
     g_bt_lyrics_live_idx = -1;
@@ -1147,6 +1295,7 @@ static void maybe_restore_last_queue(void)
 }
 
 static int g_qfb_last_q = -1;
+static int g_qfb_last_qpos = -2;
 static int g_qfb_last_tc = -1;
 static int g_qfb_first_id = -1;
 
@@ -1154,17 +1303,25 @@ static int queue_fallback_track(const shelf_audio_state_t * st)
 {
     if (!g_tracks || g_track_count <= 0) return -1;
     int q = st ? st->queue : 0;
-    if (q != g_qfb_last_q || g_track_count != g_qfb_last_tc) {
+    int qp = st ? st->qpos : 0;
+    if (q != g_qfb_last_q || qp != g_qfb_last_qpos || g_track_count != g_qfb_last_tc) {
         g_qfb_last_q = q;
+        g_qfb_last_qpos = qp;
         g_qfb_last_tc = g_track_count;
         g_qfb_first_id = -1;
-        int first[4];
-        int cnt = 0;
-        if (shelf_audio_read_queue(first, 4, &cnt) && cnt > 0 &&
-            first[0] >= 0 && first[0] < g_track_count)
-            g_qfb_first_id = first[0];
-        else if (st && st->track >= 0 && st->track < g_track_count)
-            g_qfb_first_id = st->track;
+        if (q > 0) {
+            int cap = q > 256 ? 256 : q;
+            int * qids = (int *) malloc((size_t) cap * sizeof(int));
+            int cnt = 0;
+            if (qids && shelf_audio_read_queue(qids, cap, &cnt) && cnt > 0) {
+                int pick = (qp >= 0 && qp < cnt) ? qids[qp] : qids[0];
+                if (pick >= 0 && pick < g_track_count)
+                    g_qfb_first_id = pick;
+            }
+            free(qids);
+        }
+        /* Do NOT fall back to arbitrary track 0 ("demo") when the queue is
+         * genuinely empty on boot or while stopped! */
     }
     return g_qfb_first_id;
 }
@@ -1677,6 +1834,7 @@ static void try_load_list(void)
     g_row_first = -1;
     for (int i = 0; i < LIST_POOL; i++) g_row_track[i] = -1;
     shelf_log("music UI: loaded %d tracks", count);
+    maybe_restore_last_queue();
     update_tabs();
     build_view_data();
     g_last_subtitle[0] = '\0';
@@ -7004,7 +7162,7 @@ static void wps_refresh_blur_bg(void)
 {
     if (!g_wps_bg_img) return;
     bool bt_np = bt_dac_should_show();
-    const char * key = "__ambient__";
+    const char * key = "__local_aurora__";
     if (bt_np) {
         key = g_bt_dac_st.dac_art_path[0] ? g_bt_dac_st.dac_art_path : "__bt_aurora__";
     } else if (g_cover_valid && g_cover_track[0]) {
@@ -7018,7 +7176,7 @@ static void wps_refresh_blur_bg(void)
     lv_image_dsc_t tmp_dsc;
     memset(&tmp_dsc, 0, sizeof(tmp_dsc));
 
-    if (strcmp(key, "__bt_aurora__") != 0 && strcmp(key, "__ambient__") != 0) {
+    if (strcmp(key, "__bt_aurora__") != 0 && strcmp(key, "__local_aurora__") != 0) {
         if (!bt_np && g_cover_pixels_mode && g_cover_dsc.data) {
             src_dsc = &g_cover_dsc;
         } else {
@@ -7045,7 +7203,7 @@ static void wps_refresh_blur_bg(void)
     if (g_wps_bg_pixels) {
         if (src_dsc) ok = shelf_wps_make_blur_backdrop(src_dsc, g_wps_bg_pixels);
         else if (bt_np) ok = shelf_wps_make_aurora_backdrop(g_wps_bg_pixels);
-        else ok = shelf_wps_make_ambient_backdrop(g_wps_bg_pixels);
+        else ok = shelf_wps_make_green_aurora_backdrop(g_wps_bg_pixels);
     }
     free(tmp_px);
     if (ok) {
@@ -7066,38 +7224,17 @@ static void wps_refresh_blur_bg(void)
 
 static void wps_apply_cover_placeholder(const char * title, bool has_real_cover)
 {
-    if (!g_wps_cover_art) return;
-    if (has_real_cover) {
-        if (g_wps_cover_art_label) lv_obj_add_flag(g_wps_cover_art_label, LV_OBJ_FLAG_HIDDEN);
-        if (g_wps_cover_art_emblem) lv_obj_add_flag(g_wps_cover_art_emblem, LV_OBJ_FLAG_HIDDEN);
-        return;
+    (void) title;
+    /* Built-in "Shelf 默认" theme: when no real album cover exists (local
+     * coverless -> Green Aurora, BT DAC coverless -> Blue Aurora), hide the
+     * cover square cleanly and let the aurora shine through while keeping
+     * g_wps_cover active as a transparent touch hotspot to enter lyrics! */
+    if (g_wps_cover) {
+        lv_obj_set_style_shadow_opa(g_wps_cover, has_real_cover ? 105 : 0, 0);
     }
-    bool gray = (shelf_ui_cover_placeholder() == SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL);
-    if (gray) {
-        /* Solid tonal surface avoids un-dithered RGB565 vertical gradient striping */
-        lv_obj_set_style_bg_color(g_wps_cover_art, lv_color_hex(0xE8E5F0), 0);
-        lv_obj_set_style_bg_grad_color(g_wps_cover_art, lv_color_hex(0xE8E5F0), 0);
-        lv_obj_set_style_bg_grad_dir(g_wps_cover_art, LV_GRAD_DIR_NONE, 0);
-        lv_obj_set_style_border_width(g_wps_cover_art, 1, 0);
-        lv_obj_set_style_border_color(g_wps_cover_art, lv_color_hex(0xD3CEE0), 0);
-        lv_obj_set_style_border_opa(g_wps_cover_art, 200, 0);
-        if (g_wps_cover_art_label) lv_obj_add_flag(g_wps_cover_art_label, LV_OBJ_FLAG_HIDDEN);
-        if (g_wps_cover_art_emblem) lv_obj_remove_flag(g_wps_cover_art_emblem, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        uint32_t c1 = name_color(title ? title : "", 7);
-        uint32_t c2 = mix_color(c1, 0x0C0D12, 60);
-        lv_obj_set_style_bg_color(g_wps_cover_art, lv_color_hex(c1), 0);
-        lv_obj_set_style_bg_grad_color(g_wps_cover_art, lv_color_hex(c2), 0);
-        lv_obj_set_style_bg_grad_dir(g_wps_cover_art, LV_GRAD_DIR_VER, 0);
-        lv_obj_set_style_border_width(g_wps_cover_art, 0, 0);
-        if (g_wps_cover_art_emblem) lv_obj_add_flag(g_wps_cover_art_emblem, LV_OBJ_FLAG_HIDDEN);
-        if (g_wps_cover_art_label) {
-            char g[8];
-            first_glyph(title ? title : "", g);
-            lv_label_set_text(g_wps_cover_art_label, g);
-            lv_obj_remove_flag(g_wps_cover_art_label, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
+    if (g_wps_cover_art) lv_obj_add_flag(g_wps_cover_art, LV_OBJ_FLAG_HIDDEN);
+    if (g_wps_cover_art_label) lv_obj_add_flag(g_wps_cover_art_label, LV_OBJ_FLAG_HIDDEN);
+    if (g_wps_cover_art_emblem) lv_obj_add_flag(g_wps_cover_art_emblem, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void wps_sync_cover(void)
@@ -7774,17 +7911,23 @@ static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
     if (g_wps_mini_lyr_pri && g_wps_mini_lyr_sub) {
         if (lyr && lyr->count > 0) {
             int idx = lyr->synced ? shelf_lyrics_line_at(lyr, pos_ms) : 0;
-            if (idx < 0) idx = 0;
-            if (idx >= lyr->count) idx = lyr->count - 1;
-            const shelf_lyric_line_t * ln = &lyr->lines[idx];
-            const char * pri = (ln->sub_count > 0 && ln->sub[0]) ? ln->sub[0] : (ln->text ? ln->text : "");
-            const char * sub = (ln->sub_count >= 2 && ln->sub[1]) ? ln->sub[1] : "";
-            if (strcmp(lv_label_get_text(g_wps_mini_lyr_pri), pri) != 0)
-                lv_label_set_text(g_wps_mini_lyr_pri, pri);
-            if (strcmp(lv_label_get_text(g_wps_mini_lyr_sub), sub) != 0)
-                lv_label_set_text(g_wps_mini_lyr_sub, sub);
-            if (sub[0]) lv_obj_remove_flag(g_wps_mini_lyr_sub, LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_add_flag(g_wps_mini_lyr_sub, LV_OBJ_FLAG_HIDDEN);
+            if (idx < 0) {
+                /* Song intro before first lyric timestamp: keep blank cleanly */
+                if (lv_label_get_text(g_wps_mini_lyr_pri)[0] != '\0')
+                    lv_label_set_text(g_wps_mini_lyr_pri, "");
+                lv_obj_add_flag(g_wps_mini_lyr_sub, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                if (idx >= lyr->count) idx = lyr->count - 1;
+                const shelf_lyric_line_t * ln = &lyr->lines[idx];
+                const char * pri = (ln->sub_count > 0 && ln->sub[0]) ? ln->sub[0] : (ln->text ? ln->text : "");
+                const char * sub = (ln->sub_count >= 2 && ln->sub[1]) ? ln->sub[1] : "";
+                if (strcmp(lv_label_get_text(g_wps_mini_lyr_pri), pri) != 0)
+                    lv_label_set_text(g_wps_mini_lyr_pri, pri);
+                if (strcmp(lv_label_get_text(g_wps_mini_lyr_sub), sub) != 0)
+                    lv_label_set_text(g_wps_mini_lyr_sub, sub);
+                if (sub[0]) lv_obj_remove_flag(g_wps_mini_lyr_sub, LV_OBJ_FLAG_HIDDEN);
+                else lv_obj_add_flag(g_wps_mini_lyr_sub, LV_OBJ_FLAG_HIDDEN);
+            }
         } else {
             if (lv_label_get_text(g_wps_mini_lyr_pri)[0] != '\0')
                 lv_label_set_text(g_wps_mini_lyr_pri, "");

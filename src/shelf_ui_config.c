@@ -31,6 +31,8 @@ static bool g_lyrics_smart_split = true;
 static bool g_lyrics_sys_lang_first = true;
 static bool g_lyrics_sub_smaller = true;
 static unsigned g_lyrics_rev = 1;
+static bool g_bt_lyrics_cache_enabled = true;
+static int g_bt_lyrics_cache_max = 200;
 
 static bool is_valid_order(const int order[8])
 {
@@ -86,6 +88,8 @@ static void save_config(void)
     fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
     fprintf(f, "lyrics_sys_lang_first=%d\n", g_lyrics_sys_lang_first ? 1 : 0);
     fprintf(f, "lyrics_sub_smaller=%d\n", g_lyrics_sub_smaller ? 1 : 0);
+    fprintf(f, "bt_lyrics_cache_enabled=%d\n", g_bt_lyrics_cache_enabled ? 1 : 0);
+    fprintf(f, "bt_lyrics_cache_max=%d\n", g_bt_lyrics_cache_max);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -188,6 +192,15 @@ void shelf_ui_config_load(void)
             g_lyrics_sys_lang_first = atoi(line + 22) != 0;
         } else if (strncmp(line, "lyrics_sub_smaller=", 19) == 0) {
             g_lyrics_sub_smaller = atoi(line + 19) != 0;
+        } else if (strncmp(line, "bt_lyrics_cache_enabled=", 24) == 0) {
+            g_bt_lyrics_cache_enabled = atoi(line + 24) != 0;
+        } else if (strncmp(line, "bt_lyrics_cache_max=", 20) == 0) {
+            int v = atoi(line + 20);
+            if (v < 50) v = 50;
+            if (v > 1000) v = 1000;
+            g_bt_lyrics_cache_max = ((v + 25) / 50) * 50;
+            if (g_bt_lyrics_cache_max < 50) g_bt_lyrics_cache_max = 50;
+            if (g_bt_lyrics_cache_max > 1000) g_bt_lyrics_cache_max = 1000;
         }
     }
     fclose(f);
@@ -470,4 +483,37 @@ unsigned shelf_ui_lyrics_config_rev(void)
 {
     shelf_ui_config_load();
     return g_lyrics_rev;
+}
+
+bool shelf_ui_bt_lyrics_cache_enabled(void)
+{
+    shelf_ui_config_load();
+    return g_bt_lyrics_cache_enabled;
+}
+
+void shelf_ui_set_bt_lyrics_cache_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_lyrics_cache_enabled == on) return;
+    g_bt_lyrics_cache_enabled = on;
+    save_config();
+}
+
+int shelf_ui_bt_lyrics_cache_max(void)
+{
+    shelf_ui_config_load();
+    return g_bt_lyrics_cache_max;
+}
+
+void shelf_ui_set_bt_lyrics_cache_max(int max_entries)
+{
+    shelf_ui_config_load();
+    if (max_entries < 50) max_entries = 50;
+    if (max_entries > 1000) max_entries = 1000;
+    max_entries = ((max_entries + 25) / 50) * 50;
+    if (max_entries < 50) max_entries = 50;
+    if (max_entries > 1000) max_entries = 1000;
+    if (g_bt_lyrics_cache_max == max_entries) return;
+    g_bt_lyrics_cache_max = max_entries;
+    save_config();
 }

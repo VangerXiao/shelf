@@ -424,9 +424,12 @@ int shelf_wps_xml_scan(void)
     char card[640] = "";
     char opt[768] = "";
     if (root && root[0]) {
+        snprintf(opt, sizeof(opt), "%s/Themes", root);
+        xml_scan_plugins(opt);
         snprintf(opt, sizeof(opt), "%s/.plugins", root);
         xml_scan_plugins(opt);
     }
+    xml_scan_plugins("/card/Themes");
     xml_scan_plugins("/card/.plugins");
     if (root && root[0]) {
         snprintf(card, sizeof(card), "%s/player_layouts", root);
@@ -2234,6 +2237,76 @@ bool shelf_wps_make_aurora_backdrop(uint16_t * out_480x800)
     return true;
 }
 
+/* Dreamy Gaussian-blurred Emerald-Jade Green Aurora (绿色极光) 480x800 backdrop
+ * with 16-bit box blur + 8x8 Bayer dithering for local coverless tracks. */
+bool shelf_wps_make_green_aurora_backdrop(uint16_t * out_480x800)
+{
+    if (!out_480x800) return false;
+    size_t n = (size_t) BG_WORK_W * BG_WORK_H;
+    uint16_t * planes = (uint16_t *) malloc(n * 4u * sizeof(uint16_t));
+    if (!planes) return false;
+    uint16_t * rp = planes;
+    uint16_t * gp = planes + n;
+    uint16_t * bp = planes + n * 2u;
+    uint16_t * tmp = planes + n * 3u;
+
+    for (int y = 0; y < BG_WORK_H; y++) {
+        float ny = (float) y / (float) (BG_WORK_H - 1);
+        for (int x = 0; x < BG_WORK_W; x++) {
+            float nx = (float) x / (float) (BG_WORK_W - 1);
+
+            /* Deep nocturnal pine-slate arctic sky base */
+            float r = 6.0f + 8.0f * (1.0f - ny);
+            float g = 22.0f + 18.0f * (1.0f - ny);
+            float b = 26.0f + 16.0f * (1.0f - ny);
+
+            /* Primary luminous northern-lights emerald-jade ribbon */
+            float wave1 = 0.26f + 0.13f * sinf(nx * 3.5f + 0.7f) + 0.09f * nx;
+            float d1 = (ny - wave1) / 0.17f;
+            float a1 = expf(-d1 * d1) * (0.74f + 0.26f * cosf(nx * 2.2f - 0.4f));
+            r += 24.0f * a1;
+            g += 162.0f * a1;
+            b += 92.0f * a1;
+
+            /* Secondary soft mint-teal curtain weaving below */
+            float wave2 = 0.49f + 0.11f * cosf(nx * 3.0f - 0.5f) - 0.08f * nx;
+            float d2 = (ny - wave2) / 0.19f;
+            float a2 = expf(-d2 * d2) * (0.68f + 0.32f * sinf(nx * 2.6f + 0.8f));
+            r += 14.0f * a2;
+            g += 118.0f * a2;
+            b += 108.0f * a2;
+
+            /* Subtle warm chartreuse / deep forest glow pockets */
+            float dx3 = (nx - 0.78f) / 0.52f, dy3 = (ny - 0.64f) / 0.30f;
+            float a3 = expf(-(dx3 * dx3 + dy3 * dy3));
+            float dx4 = (nx - 0.22f) / 0.48f, dy4 = (ny - 0.16f) / 0.25f;
+            float a4 = expf(-(dx4 * dx4 + dy4 * dy4)) * 0.75f;
+            float av = a3 + a4;
+            r += 48.0f * av;
+            g += 126.0f * av;
+            b += 54.0f * av;
+
+            /* Gentle darkening & vignette so white/dimmed lyrics stay super legible */
+            float vig = 0.76f * (1.0f - 0.36f * (ny * ny));
+            r *= vig; g *= vig; b *= vig;
+            if (r > 255.0f) r = 255.0f;
+            if (g > 255.0f) g = 255.0f;
+            if (b > 255.0f) b = 255.0f;
+
+            size_t o = (size_t) y * BG_WORK_W + x;
+            rp[o] = (uint16_t) (r * 256.0f);
+            gp[o] = (uint16_t) (g * 256.0f);
+            bp[o] = (uint16_t) (b * 256.0f);
+        }
+    }
+    bg_box_blur16(rp, tmp, BG_WORK_W, BG_WORK_H, 5, 3);
+    bg_box_blur16(gp, tmp, BG_WORK_W, BG_WORK_H, 5, 3);
+    bg_box_blur16(bp, tmp, BG_WORK_W, BG_WORK_H, 5, 3);
+    bg_upscale16_bayer(rp, gp, bp, 0, out_480x800);
+    free(planes);
+    return true;
+}
+
 /* Smooth Bayer-dithered dark indigo-violet ambient backdrop (zero banding). */
 bool shelf_wps_make_ambient_backdrop(uint16_t * out_480x800)
 {
@@ -2290,7 +2363,8 @@ static void xml_set_backdrop(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * 
     }
 
     bool use_bt_aurora = (!src_dsc && st && st->format && strcmp(st->format, "BT DAC") == 0);
-    if (src_dsc || use_bt_aurora) {
+    bool use_local_aurora = (!src_dsc && !use_bt_aurora && st && st->have_track);
+    if (src_dsc || use_bt_aurora || use_local_aurora) {
         /* Detach & drop cache BEFORE modifying x->bg_pixels to prevent UAF! */
         lv_image_set_src(x->bg_img, NULL);
         if (r->background) lv_image_set_src(r->background, NULL);
@@ -2299,7 +2373,8 @@ static void xml_set_backdrop(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * 
         if (!x->bg_pixels)
             x->bg_pixels = (uint16_t *) malloc(480u * 800u * 2u);
         bool ok = x->bg_pixels && (src_dsc ? xml_make_backdrop(src_dsc, x->bg_pixels)
-                                           : shelf_wps_make_aurora_backdrop(x->bg_pixels));
+                                           : (use_bt_aurora ? shelf_wps_make_aurora_backdrop(x->bg_pixels)
+                                                            : shelf_wps_make_green_aurora_backdrop(x->bg_pixels)));
         free(tmp_dec);
         if (ok) {
             memset(&x->bg_dsc, 0, sizeof(x->bg_dsc));

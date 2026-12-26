@@ -115,6 +115,9 @@ static void apply_item_visual(shelf_lyrics_view_t * v, int idx, int32_t t_1000)
     if (t_1000 < 0) t_1000 = 0;
     if (t_1000 > 1000) t_1000 = 1000;
 
+    bool prev_prog = v->programmatic_scroll;
+    v->programmatic_scroll = true;
+
     int32_t pad_v = 6 + (t_1000 * 6) / 1000;
     lv_obj_set_style_pad_top(it->row, pad_v, 0);
     lv_obj_set_style_pad_bottom(it->row, pad_v, 0);
@@ -145,6 +148,8 @@ static void apply_item_visual(shelf_lyrics_view_t * v, int idx, int32_t t_1000)
         lv_obj_set_style_text_opa(lbl, s == 0 ? opa_pri : opa_sub, 0);
         lv_obj_set_style_text_align(lbl, v->align, 0);
     }
+
+    v->programmatic_scroll = prev_prog;
 }
 
 static void scroll_anim_exec(void * var, int32_t val)
@@ -166,12 +171,25 @@ static void highlight_anim_exec(void * var, int32_t val)
         apply_item_visual(v, v->active_idx, val);
 }
 
+static void scroll_to_active(shelf_lyrics_view_t * v, bool animate, bool slow_return);
+
+static void highlight_anim_done_cb(lv_anim_t * a)
+{
+    shelf_lyrics_view_t * v = (shelf_lyrics_view_t *) a->var;
+    if (!v || v->deleted || !v->list || v->user_browsing || v->active_idx < 0) return;
+    /* Re-verify target after font-size wrapping height has settled. */
+    scroll_to_active(v, true, false);
+}
+
 static int32_t compute_target_scroll_y(shelf_lyrics_view_t * v, int idx)
 {
     if (!v || !v->list || idx < 0 || idx >= v->item_count) return 0;
     lyr_item_t * it = &v->items[idx];
     if (!it->row) return 0;
+    bool prev_prog = v->programmatic_scroll;
+    v->programmatic_scroll = true;
     lv_obj_update_layout(v->list);
+    v->programmatic_scroll = prev_prog;
     int32_t vh = lv_obj_get_height(v->list);
     if (vh <= 0) vh = 500;
     int32_t iy = lv_obj_get_y(it->row);
@@ -239,6 +257,10 @@ static void list_scroll_cb(lv_event_t * e)
     if (!v || v->deleted || v->programmatic_scroll) return;
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_SCROLL_BEGIN) {
+        /* Only genuine user touch drags enter manual browsing mode; ignore
+         * internal LVGL layout readjustments (e.g. from font wrap changes)
+         * which previously froze auto-scroll for 3 seconds at a time! */
+        if (lv_indev_active() == NULL) return;
         lv_anim_delete(v, scroll_anim_exec);
         v->user_browsing = true;
         arm_return_timer(v);
@@ -566,7 +588,8 @@ void shelf_lyrics_view_update_pos(shelf_lyrics_view_t * v,
             hi = mid - 1;
         }
     }
-    if (found < 0) found = 0;
+    /* Keep found == -1 during song intro (before items[0].time_ms) so the
+     * first lyric line is NOT highlighted prematurely. */
     if (found == v->active_idx) return;
 
     lv_anim_delete(v, highlight_anim_exec);
@@ -577,6 +600,12 @@ void shelf_lyrics_view_update_pos(shelf_lyrics_view_t * v,
     v->prev_active_idx = v->active_idx;
     v->active_idx = found;
 
+    if (found < 0) {
+        if (v->prev_active_idx >= 0) apply_item_visual(v, v->prev_active_idx, 0);
+        if (!v->user_browsing) scroll_anim_exec(v, 0);
+        return;
+    }
+
     if (animate && !lv_obj_has_flag(v->list, LV_OBJ_FLAG_HIDDEN)) {
         lv_anim_t ha;
         lv_anim_init(&ha);
@@ -585,6 +614,7 @@ void shelf_lyrics_view_update_pos(shelf_lyrics_view_t * v,
         lv_anim_set_duration(&ha, 340);
         lv_anim_set_path_cb(&ha, lv_anim_path_ease_out);
         lv_anim_set_exec_cb(&ha, highlight_anim_exec);
+        lv_anim_set_completed_cb(&ha, highlight_anim_done_cb);
         lv_anim_start(&ha);
     } else {
         if (v->prev_active_idx >= 0 && v->prev_active_idx != v->active_idx)

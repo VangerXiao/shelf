@@ -63,6 +63,7 @@ bool shelf_wps_xml_lyrics_enabled(shelf_wps_xml_t * xml);
 /* Shared fast Gaussian-blurred 480x800 RGB565 backdrop generators (Bayer-dithered). */
 bool shelf_wps_make_blur_backdrop(const lv_image_dsc_t * src_dsc, uint16_t * out_480x800);
 bool shelf_wps_make_aurora_backdrop(uint16_t * out_480x800);
+bool shelf_wps_make_green_aurora_backdrop(uint16_t * out_480x800);
 bool shelf_wps_make_ambient_backdrop(uint16_t * out_480x800);
 
 #endif

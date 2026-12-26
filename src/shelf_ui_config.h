@@ -88,4 +88,10 @@ bool shelf_ui_lyrics_sub_smaller(void);          /* 使副语言文字大小小�
 void shelf_ui_set_lyrics_sub_smaller(bool on);
 unsigned shelf_ui_lyrics_config_rev(void);
 
+/* Data persistence: Bluetooth DAC lyrics cache settings. */
+bool shelf_ui_bt_lyrics_cache_enabled(void);     /* 开启歌词缓存 (default true) */
+void shelf_ui_set_bt_lyrics_cache_enabled(bool on);
+int shelf_ui_bt_lyrics_cache_max(void);          /* 缓存条目数 50..1000 (default 200) */
+void shelf_ui_set_bt_lyrics_cache_max(int max_entries);
+
 #endif

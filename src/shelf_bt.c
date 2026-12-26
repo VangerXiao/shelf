@@ -423,25 +423,24 @@ static void * bt_enable_thread(void * arg)
     bool audio_ok = ok && ensure_bluealsa(want_dac);
     bool dac_ok = false;
     if (ok && audio_ok && want_dac) {
-        shelf_audio_command("stop");
-        usleep(300000);
+        /* Register A2DP Sink ready for phone connections WITHOUT interrupting
+         * any currently playing local music! bluealsa-aplay stays suspended
+         * until a phone actually begins playback. */
         (void) shelf_bt_dbus_set_adapter_bool("Pairable", true);
         (void) shelf_bt_dbus_set_adapter_bool("Discoverable", true);
         (void) shelf_bt_dbus_set_adapter_alias("Shelf BT DAC");
-        dac_ok = start_dac_aplay();
-        if (!dac_ok) {
-            stop_dac_route();
-            (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
-            (void) shelf_bt_dbus_set_adapter_alias("Shelf");
-            (void) ensure_bluealsa(false);
-        }
+        dac_ok = true;
     }
     shelf_net_radio_unlock();
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = ok;
     g_st.dac_mode = dac_ok;
-    g_st.dac_audio_suspended = false;
+    g_st.dac_audio_suspended = dac_ok;
+    if (dac_ok) {
+        g_dac_suspend_ms = 0;
+        g_dac_saw_nonplaying_since_suspend = true;
+    }
     g_st.adapter_present = access("/sys/class/bluetooth/hci0", F_OK) == 0;
     if (ok) {
         shelf_net_write_file("/tmp/shelf-bt-enabled", "1\n");
@@ -812,11 +811,13 @@ static void monitor_poll_once(void)
             shelf_audio_state_t lst;
             bool local_stopped = !shelf_audio_read_state(&lst) ||
                                  lst.state == SHELF_AUDIO_STOPPED;
-            uint64_t since = bt_mono_ms() - g_dac_suspend_ms;
-            if (since > 1800 && phone_playing &&
-                (g_dac_saw_nonplaying_since_suspend || local_stopped ||
-                 (dac_receiving && !g_dac_prev_receiving))) {
-                shelf_log("bt: phone resumed playback, reclaiming audio for BT DAC");
+            uint64_t since = g_dac_suspend_ms ? (bt_mono_ms() - g_dac_suspend_ms) : 999999ull;
+            bool bt_started = (phone_playing &&
+                               (g_dac_saw_nonplaying_since_suspend || local_stopped ||
+                                (dac_receiving && !g_dac_prev_receiving))) ||
+                              (g_dac_suspend_ms == 0 && dac_receiving);
+            if (since > 1800 && bt_started) {
+                shelf_log("bt: phone started playback, reclaiming audio for BT DAC");
                 shelf_audio_command("stop");
                 usleep(250000);
                 start_dac_aplay();
@@ -1527,8 +1528,8 @@ static void * bt_dac_thread(void * arg)
     }
 
     if (enable) {
-        shelf_audio_command("stop");
-        usleep(400000);
+        /* Register A2DP Sink without stopping local playback; bluealsa-aplay
+         * will be spawned automatically once a phone begins playing audio. */
         bool chip_ok = bt_chip_up();
         bool blue_ok = chip_ok && ensure_bluealsa(true);
         if (!shelf_bt_dbus_set_adapter_bool("Powered", true)) {
@@ -1548,8 +1549,7 @@ static void * bt_dac_thread(void * arg)
                                (char *) "Shelf BT DAC", NULL };
             run_cmd(alias, NULL, 0, 2000);
         }
-        bool aplay_ok = blue_ok && start_dac_aplay();
-        bool ok = chip_ok && blue_ok && aplay_ok;
+        bool ok = chip_ok && blue_ok;
         if (!ok && chip_ok) {
             stop_dac_route();
             (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
@@ -1569,17 +1569,21 @@ static void * bt_dac_thread(void * arg)
         shelf_net_radio_unlock();
         pthread_mutex_lock(&g_lock);
         g_st.dac_mode = ok;
-        g_st.dac_audio_suspended = false;
+        g_st.dac_audio_suspended = ok;
+        if (ok) {
+            g_dac_suspend_ms = 0;
+            g_dac_saw_nonplaying_since_suspend = true;
+        }
         g_st.dac_receiving = false;
         g_st.audio_connected = false;
         snprintf(g_st.message, sizeof(g_st.message),
-                 ok ? "蓝牙 DAC 已开启 · 等待手机连接" : "蓝牙 DAC 启动失败（检查蓝牙音频服务）");
+                 ok ? "蓝牙 DAC 已开启 · 等待手机播放" : "蓝牙 DAC 启动失败（检查蓝牙音频服务）");
         g_st.busy = false;
         g_st.seq++;
         pthread_mutex_unlock(&g_lock);
-        shelf_log("bt: dac mode %s chip=%s bluealsa=%s aplay=%s",
+        shelf_log("bt: dac mode %s chip=%s bluealsa=%s (standby until phone plays)",
                   ok ? "enabled" : "failed",
-                  chip_ok ? "ok" : "fail", blue_ok ? "ok" : "fail", aplay_ok ? "ok" : "fail");
+                  chip_ok ? "ok" : "fail", blue_ok ? "ok" : "fail");
     } else {
         stop_dac_route();
         bt_chip_up();

@@ -1456,6 +1456,84 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "round16-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_settings_preview_scroll(int y);
+
+        /* 1. Settings -> WPS sectioned gallery ("内置主题" + "Compás 主题" + footnote) */
+        shelf_wps_xml_select("");
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        shelf_settings_preview_page("wps");
+        advance(450);
+        shelf_settings_preview_scroll(240);
+        advance(150);
+        save(dir, "r16_wps_sections.raw");
+        shelf_settings_preview_scroll(1150);
+        advance(150);
+        save(dir, "r16_wps_footnote.raw");
+
+        /* 2. Settings -> 数据持久化 -> 音乐 -> 蓝牙 DAC 歌词缓存 */
+        shelf_settings_preview_page("persist");
+        advance(400);
+        save(dir, "r16_persist_root.raw");
+        shelf_settings_preview_page("persist-item");
+        advance(400);
+        save(dir, "r16_persist_item.raw");
+
+        /* 3. Built-in WPS BT DAC coverless -> Blue Aurora, NO cover box */
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.dac_receiving = true;
+        bs.connected = true;
+        bs.dac_phone_control = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "アスノヨゾラ哨戒班");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "Orangestar");
+        snprintf(bs.dac_album, sizeof(bs.dac_album), "未完成エイトビーツ");
+        bs.dac_duration_ms = 178000;
+        bs.dac_position_ms = 2000; /* Intro (before [00:12.00] cached line 0!) */
+        shelf_bt_preview_set(&bs);
+
+        shelf_preview_open_app("music");
+        advance(750);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        save(dir, "r16_bt_nocover_aurora.raw");
+
+        /* 4. Intro check on cached BT lyrics (pos=2000ms < 12000ms -> NO line highlighted!) */
+        shelf_music_ui_preview_wps_lyrics();
+        advance(500);
+        save(dir, "r16_bt_intro_dim.raw");
+
+        /* 5. Built-in WPS local coverless track -> Green Aurora, NO cover box */
+        bs.dac_mode = false;
+        bs.dac_receiving = false;
+        bs.dac_phone_control = false;
+        bs.dac_title[0] = '\0';
+        shelf_bt_preview_set(&bs);
+        advance(300);
+        /* Also directly preview Green Aurora rendered into 480x800 via helper */
+        {
+            uint16_t * gbuf = (uint16_t *) malloc(480u * 800u * 2u);
+            if (gbuf && shelf_wps_make_green_aurora_backdrop(gbuf)) {
+                char p[256];
+                snprintf(p, sizeof(p), "%s/r16_green_aurora.raw", dir);
+                FILE * f = fopen(p, "wb");
+                if (f) { fwrite(gbuf, 2, 480u * 800u, f); fclose(f); }
+                fprintf(stderr, "wrote %s\n", p);
+            }
+            free(gbuf);
+        }
+        return 0;
+    }
+
     if (strcmp(only, "round15-verify") == 0) {
         /* 1. Built-in WPS fullscreen lyrics with native A8 bitmap_mask_src FadeEdge
          *    over 16-bit Bayer-dithered Gaussian-blurred album art */
