@@ -5,8 +5,11 @@
 #include "shelf_http.h"
 #include "shelf_wifi.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <poll.h>
 #include <signal.h>
@@ -77,6 +80,23 @@ static int64_t dlna_now_ms(void)
 
 bool shelf_dlna_network_ready(void)
 {
+    /* Prefer the real interface address over Shelf's cached Wi-Fi UI state:
+     * the kernel address is what dmrd/UpnpInit actually uses. */
+    struct ifaddrs * ifas = NULL;
+    if (getifaddrs(&ifas) == 0) {
+        bool any = false;
+        for (struct ifaddrs * ifa = ifas; ifa; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+            if (strcmp(ifa->ifa_name, "lo") == 0) continue;
+            struct sockaddr_in * sin = (struct sockaddr_in *) ifa->ifa_addr;
+            if (sin->sin_addr.s_addr == 0 || sin->sin_addr.s_addr == htonl(INADDR_LOOPBACK))
+                continue;
+            any = true;
+            break;
+        }
+        freeifaddrs(ifas);
+        if (any) return true;
+    }
     shelf_wifi_state_t w;
     memset(&w, 0, sizeof(w));
     shelf_wifi_get_state(&w);
@@ -246,7 +266,11 @@ void shelf_dlna_poll(void)
 
     if (!net) {
         if (!g_wait_logged) {
-            shelf_log("dlna: waiting for Wi-Fi association/IP before starting dmrd");
+            shelf_wifi_state_t w;
+            memset(&w, 0, sizeof(w));
+            shelf_wifi_get_state(&w);
+            shelf_log("dlna: waiting for network (enabled=%d assoc=%d ip='%s' msg='%s')",
+                      w.enabled ? 1 : 0, w.associated ? 1 : 0, w.ip, w.message);
             g_wait_logged = true;
         }
         return;
