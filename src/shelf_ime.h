@@ -20,6 +20,7 @@ void shelf_ime_set_dict(lv_pinyin_dict_t * dict);
 #ifdef HOST_PREVIEW
 void shelf_ime_preview_set_cn(bool cn);
 void shelf_ime_preview_type(const char * letters);
+void shelf_ime_preview_press_key(const char * label);
 #endif
 
 #endif

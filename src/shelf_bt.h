@@ -36,12 +36,14 @@ typedef struct {
     char conn_mac[18];
     char conn_name[65];
     bool dac_receiving;
+    bool dac_audio_suspended;
     char dac_mac[18];
     bool dac_phone_control;
     char dac_status[16];
     char dac_title[128];
     char dac_artist[96];
     char dac_album[96];
+    char dac_lyric[192];
     uint32_t dac_duration_ms;
     uint32_t dac_position_ms;
     char dac_art_path[160];
@@ -63,6 +65,8 @@ void shelf_bt_remove_device(const char * mac);
 void shelf_bt_set_dac_mode(bool enabled);
 void shelf_bt_set_transmit(bool enabled);
 void shelf_bt_dac_control(int direction);
+void shelf_bt_dac_suspend_audio(void);
+void shelf_bt_dac_resume_audio(void);
 void shelf_bt_post_avrcp_action(int action);
 bool shelf_bt_take_avrcp_action(int * action);
 

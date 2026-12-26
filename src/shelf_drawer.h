@@ -12,4 +12,8 @@ void shelf_drawer_open_notifications(void);
 void shelf_drawer_close(void);
 bool shelf_drawer_is_open(void);
 
+#ifdef HOST_PREVIEW
+void shelf_drawer_preview_reorder(int tile_id);
+#endif
+
 #endif

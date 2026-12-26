@@ -9,6 +9,46 @@
 
 static bool g_loaded;
 static int g_transition_style = SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH;
+static int g_cover_lazy_ms = 100;
+static int g_cover_prefetch_mode = SHELF_COVER_PREFETCH_VISIBLE_FIRST;
+static int g_cover_prefetch_rows = 4;
+static int g_cover_placeholder = SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+static char g_icon_pack[64] = "m3_tonal";
+static int g_drawer_order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static char g_dock_apps[4][32] = { "music", "settings", "files", "clock" };
+static bool g_perf_overlay = false;
+static bool g_cover_lazy_enabled = true;
+static bool g_cover_prefetch_enabled = true;
+static bool g_bt_dac_show_np = true;
+static bool g_bt_dac_sync = true;
+static bool g_bt_remember_state = true;
+static bool g_bt_show_unnamed = false;
+static bool g_bt_dac_pref = false;
+static bool g_bt_enabled_pref = false;
+static int g_lyrics_size = 2;
+static bool g_lyrics_split_trans = true;
+static bool g_lyrics_smart_split = true;
+static bool g_lyrics_sys_lang_first = true;
+static bool g_lyrics_sub_smaller = true;
+static unsigned g_lyrics_rev = 1;
+
+static bool is_valid_order(const int order[8])
+{
+    int seen = 0;
+    for (int i = 0; i < 8; i++) {
+        if (order[i] < 0 || order[i] >= 8) return false;
+        if (seen & (1 << order[i])) return false;
+        seen |= (1 << order[i]);
+    }
+    return seen == 0xFF;
+}
+
+static bool is_safe_pack_id(const char * id)
+{
+    if (!id || !id[0] || strlen(id) >= sizeof(g_icon_pack)) return false;
+    if (strcmp(id, ".") == 0 || strcmp(id, "..") == 0) return false;
+    return strchr(id, '/') == NULL && strchr(id, '\\') == NULL;
+}
 
 static void save_config(void)
 {
@@ -22,6 +62,30 @@ static void save_config(void)
     }
     fprintf(f, "# shelf ui\n");
     fprintf(f, "page_transition=%d\n", g_transition_style);
+    fprintf(f, "cover_lazy_ms=%d\n", g_cover_lazy_ms);
+    fprintf(f, "cover_prefetch_mode=%d\n", g_cover_prefetch_mode);
+    fprintf(f, "cover_prefetch_rows=%d\n", g_cover_prefetch_rows);
+    fprintf(f, "cover_placeholder=%d\n", g_cover_placeholder);
+    fprintf(f, "icon_pack=%s\n", g_icon_pack);
+    fprintf(f, "drawer_order=%d,%d,%d,%d,%d,%d,%d,%d\n",
+            g_drawer_order[0], g_drawer_order[1], g_drawer_order[2], g_drawer_order[3],
+            g_drawer_order[4], g_drawer_order[5], g_drawer_order[6], g_drawer_order[7]);
+    fprintf(f, "dock_apps=%s,%s,%s,%s\n",
+            g_dock_apps[0], g_dock_apps[1], g_dock_apps[2], g_dock_apps[3]);
+    fprintf(f, "perf_overlay=%d\n", g_perf_overlay ? 1 : 0);
+    fprintf(f, "cover_lazy_enabled=%d\n", g_cover_lazy_enabled ? 1 : 0);
+    fprintf(f, "cover_prefetch_enabled=%d\n", g_cover_prefetch_enabled ? 1 : 0);
+    fprintf(f, "bt_dac_show_np=%d\n", g_bt_dac_show_np ? 1 : 0);
+    fprintf(f, "bt_dac_sync=%d\n", g_bt_dac_sync ? 1 : 0);
+    fprintf(f, "bt_remember_state=%d\n", g_bt_remember_state ? 1 : 0);
+    fprintf(f, "bt_show_unnamed=%d\n", g_bt_show_unnamed ? 1 : 0);
+    fprintf(f, "bt_dac_pref=%d\n", g_bt_dac_pref ? 1 : 0);
+    fprintf(f, "bt_enabled_pref=%d\n", g_bt_enabled_pref ? 1 : 0);
+    fprintf(f, "lyrics_size=%d\n", g_lyrics_size);
+    fprintf(f, "lyrics_split_trans=%d\n", g_lyrics_split_trans ? 1 : 0);
+    fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
+    fprintf(f, "lyrics_sys_lang_first=%d\n", g_lyrics_sys_lang_first ? 1 : 0);
+    fprintf(f, "lyrics_sub_smaller=%d\n", g_lyrics_sub_smaller ? 1 : 0);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -53,6 +117,77 @@ void shelf_ui_config_load(void)
                 g_transition_style = SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH;
             else
                 g_transition_style = SHELF_UI_TRANSITION_HORIZONTAL;
+        } else if (strncmp(line, "cover_lazy_ms=", 14) == 0) {
+            int v = atoi(line + 14);
+            if (v < 0) v = 0;
+            if (v > 500) v = 500;
+            g_cover_lazy_ms = v;
+        } else if (strncmp(line, "cover_prefetch_mode=", 20) == 0) {
+            int v = atoi(line + 20);
+            if (v < SHELF_COVER_PREFETCH_OFF || v > SHELF_COVER_PREFETCH_LOOKAHEAD_FIRST)
+                v = SHELF_COVER_PREFETCH_VISIBLE_FIRST;
+            g_cover_prefetch_mode = v;
+        } else if (strncmp(line, "cover_prefetch_rows=", 20) == 0) {
+            int v = atoi(line + 20);
+            if (v < 0) v = 0;
+            if (v > 16) v = 16;
+            g_cover_prefetch_rows = v;
+        } else if (strncmp(line, "cover_placeholder=", 18) == 0) {
+            int v = atoi(line + 18);
+            g_cover_placeholder = (v == SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL)
+                ? SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL
+                : SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+        } else if (strncmp(line, "icon_pack=", 10) == 0) {
+            if (is_safe_pack_id(line + 10))
+                snprintf(g_icon_pack, sizeof(g_icon_pack), "%s", line + 10);
+        } else if (strncmp(line, "drawer_order=", 13) == 0) {
+            int ord[8];
+            if (sscanf(line + 13, "%d,%d,%d,%d,%d,%d,%d,%d",
+                       &ord[0], &ord[1], &ord[2], &ord[3],
+                       &ord[4], &ord[5], &ord[6], &ord[7]) == 8 &&
+                is_valid_order(ord)) {
+                memcpy(g_drawer_order, ord, sizeof(ord));
+            }
+        } else if (strncmp(line, "dock_apps=", 10) == 0) {
+            char tmp[128];
+            snprintf(tmp, sizeof(tmp), "%s", line + 10);
+            char * save = NULL;
+            char * tok = strtok_r(tmp, ",", &save);
+            for (int i = 0; i < 4 && tok; i++, tok = strtok_r(NULL, ",", &save)) {
+                if (tok[0] && strlen(tok) < sizeof(g_dock_apps[0]))
+                    snprintf(g_dock_apps[i], sizeof(g_dock_apps[i]), "%s", tok);
+            }
+        } else if (strncmp(line, "perf_overlay=", 13) == 0) {
+            g_perf_overlay = atoi(line + 13) != 0;
+        } else if (strncmp(line, "cover_lazy_enabled=", 19) == 0) {
+            g_cover_lazy_enabled = atoi(line + 19) != 0;
+        } else if (strncmp(line, "cover_prefetch_enabled=", 23) == 0) {
+            g_cover_prefetch_enabled = atoi(line + 23) != 0;
+        } else if (strncmp(line, "bt_dac_show_np=", 15) == 0) {
+            g_bt_dac_show_np = atoi(line + 15) != 0;
+        } else if (strncmp(line, "bt_dac_sync=", 12) == 0) {
+            g_bt_dac_sync = atoi(line + 12) != 0;
+        } else if (strncmp(line, "bt_remember_state=", 18) == 0) {
+            g_bt_remember_state = atoi(line + 18) != 0;
+        } else if (strncmp(line, "bt_show_unnamed=", 16) == 0) {
+            g_bt_show_unnamed = atoi(line + 16) != 0;
+        } else if (strncmp(line, "bt_dac_pref=", 12) == 0) {
+            g_bt_dac_pref = atoi(line + 12) != 0;
+        } else if (strncmp(line, "bt_enabled_pref=", 16) == 0) {
+            g_bt_enabled_pref = atoi(line + 16) != 0;
+        } else if (strncmp(line, "lyrics_size=", 12) == 0) {
+            int v = atoi(line + 12);
+            if (v < 0) v = 0;
+            if (v > 4) v = 4;
+            g_lyrics_size = v;
+        } else if (strncmp(line, "lyrics_split_trans=", 19) == 0) {
+            g_lyrics_split_trans = atoi(line + 19) != 0;
+        } else if (strncmp(line, "lyrics_smart_split=", 19) == 0) {
+            g_lyrics_smart_split = atoi(line + 19) != 0;
+        } else if (strncmp(line, "lyrics_sys_lang_first=", 22) == 0) {
+            g_lyrics_sys_lang_first = atoi(line + 22) != 0;
+        } else if (strncmp(line, "lyrics_sub_smaller=", 19) == 0) {
+            g_lyrics_sub_smaller = atoi(line + 19) != 0;
         }
     }
     fclose(f);
@@ -73,4 +208,266 @@ void shelf_ui_set_transition_style(int style)
     if (style == g_transition_style) return;
     g_transition_style = style;
     save_config();
+}
+
+int shelf_ui_cover_lazy_ms(void)
+{
+    shelf_ui_config_load();
+    return g_cover_lazy_enabled ? g_cover_lazy_ms : 0;
+}
+
+int shelf_ui_cover_lazy_ms_raw(void)
+{
+    shelf_ui_config_load();
+    return g_cover_lazy_ms;
+}
+
+void shelf_ui_set_cover_lazy_ms(int ms)
+{
+    shelf_ui_config_load();
+    if (ms < 0) ms = 0;
+    if (ms > 500) ms = 500;
+    if (ms == g_cover_lazy_ms) return;
+    g_cover_lazy_ms = ms;
+    save_config();
+}
+
+int shelf_ui_cover_prefetch_mode(void)
+{
+    shelf_ui_config_load();
+    return g_cover_prefetch_enabled ? g_cover_prefetch_mode : SHELF_COVER_PREFETCH_OFF;
+}
+
+int shelf_ui_cover_prefetch_mode_raw(void)
+{
+    shelf_ui_config_load();
+    return g_cover_prefetch_mode;
+}
+
+void shelf_ui_set_cover_prefetch_mode(int mode)
+{
+    shelf_ui_config_load();
+    if (mode < SHELF_COVER_PREFETCH_OFF || mode > SHELF_COVER_PREFETCH_LOOKAHEAD_FIRST)
+        mode = SHELF_COVER_PREFETCH_VISIBLE_FIRST;
+    if (mode == g_cover_prefetch_mode) return;
+    g_cover_prefetch_mode = mode;
+    save_config();
+}
+
+int shelf_ui_cover_prefetch_rows(void)
+{
+    shelf_ui_config_load();
+    return g_cover_prefetch_rows;
+}
+
+void shelf_ui_set_cover_prefetch_rows(int rows)
+{
+    shelf_ui_config_load();
+    if (rows < 0) rows = 0;
+    if (rows > 16) rows = 16;
+    if (rows == g_cover_prefetch_rows) return;
+    g_cover_prefetch_rows = rows;
+    save_config();
+}
+
+int shelf_ui_cover_placeholder(void)
+{
+    shelf_ui_config_load();
+    return g_cover_placeholder;
+}
+
+void shelf_ui_set_cover_placeholder(int style)
+{
+    shelf_ui_config_load();
+    style = (style == SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL)
+        ? SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL
+        : SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+    if (style == g_cover_placeholder) return;
+    g_cover_placeholder = style;
+    save_config();
+}
+
+const char * shelf_ui_icon_pack(void)
+{
+    shelf_ui_config_load();
+    return g_icon_pack;
+}
+
+void shelf_ui_set_icon_pack(const char * pack_id)
+{
+    shelf_ui_config_load();
+    if (!is_safe_pack_id(pack_id)) return;
+    if (strcmp(g_icon_pack, pack_id) == 0) return;
+    snprintf(g_icon_pack, sizeof(g_icon_pack), "%s", pack_id);
+    save_config();
+}
+
+void shelf_ui_drawer_order(int out[8])
+{
+    shelf_ui_config_load();
+    if (out) memcpy(out, g_drawer_order, sizeof(g_drawer_order));
+}
+
+void shelf_ui_set_drawer_order(const int order[8])
+{
+    shelf_ui_config_load();
+    if (!order || !is_valid_order(order)) return;
+    if (memcmp(g_drawer_order, order, sizeof(g_drawer_order)) == 0) return;
+    memcpy(g_drawer_order, order, sizeof(g_drawer_order));
+    save_config();
+}
+
+void shelf_ui_dock_apps(char out[4][32])
+{
+    shelf_ui_config_load();
+    if (out) memcpy(out, g_dock_apps, sizeof(g_dock_apps));
+}
+
+void shelf_ui_set_dock_app(int slot, const char * app_id)
+{
+    shelf_ui_config_load();
+    if (slot < 0 || slot >= 4 || !app_id || !app_id[0]) return;
+    if (strlen(app_id) >= sizeof(g_dock_apps[0])) return;
+    if (strcmp(g_dock_apps[slot], app_id) == 0) return;
+    snprintf(g_dock_apps[slot], sizeof(g_dock_apps[slot]), "%s", app_id);
+    save_config();
+}
+
+bool shelf_ui_perf_overlay(void) { shelf_ui_config_load(); return g_perf_overlay; }
+void shelf_ui_set_perf_overlay(bool on)
+{
+    shelf_ui_config_load();
+    if (g_perf_overlay == on) return;
+    g_perf_overlay = on;
+    save_config();
+}
+
+bool shelf_ui_cover_lazy_enabled(void) { shelf_ui_config_load(); return g_cover_lazy_enabled; }
+void shelf_ui_set_cover_lazy_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_cover_lazy_enabled == on) return;
+    g_cover_lazy_enabled = on;
+    save_config();
+}
+
+bool shelf_ui_cover_prefetch_enabled(void) { shelf_ui_config_load(); return g_cover_prefetch_enabled; }
+void shelf_ui_set_cover_prefetch_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_cover_prefetch_enabled == on) return;
+    g_cover_prefetch_enabled = on;
+    save_config();
+}
+
+bool shelf_ui_bt_dac_show_np(void) { shelf_ui_config_load(); return g_bt_dac_show_np; }
+void shelf_ui_set_bt_dac_show_np(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_dac_show_np == on) return;
+    g_bt_dac_show_np = on;
+    save_config();
+}
+
+bool shelf_ui_bt_dac_sync(void) { shelf_ui_config_load(); return g_bt_dac_sync; }
+void shelf_ui_set_bt_dac_sync(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_dac_sync == on) return;
+    g_bt_dac_sync = on;
+    save_config();
+}
+
+bool shelf_ui_bt_remember_state(void) { shelf_ui_config_load(); return g_bt_remember_state; }
+void shelf_ui_set_bt_remember_state(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_remember_state == on) return;
+    g_bt_remember_state = on;
+    save_config();
+}
+
+bool shelf_ui_bt_show_unnamed(void) { shelf_ui_config_load(); return g_bt_show_unnamed; }
+void shelf_ui_set_bt_show_unnamed(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_show_unnamed == on) return;
+    g_bt_show_unnamed = on;
+    save_config();
+}
+
+bool shelf_ui_bt_dac_pref(void) { shelf_ui_config_load(); return g_bt_dac_pref; }
+void shelf_ui_set_bt_dac_pref(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_dac_pref == on) return;
+    g_bt_dac_pref = on;
+    save_config();
+}
+
+bool shelf_ui_bt_enabled_pref(void) { shelf_ui_config_load(); return g_bt_enabled_pref; }
+void shelf_ui_set_bt_enabled_pref(bool on)
+{
+    shelf_ui_config_load();
+    if (g_bt_enabled_pref == on) return;
+    g_bt_enabled_pref = on;
+    save_config();
+}
+
+int shelf_ui_lyrics_size(void) { shelf_ui_config_load(); return g_lyrics_size; }
+void shelf_ui_set_lyrics_size(int level)
+{
+    shelf_ui_config_load();
+    if (level < 0) level = 0;
+    if (level > 4) level = 4;
+    if (g_lyrics_size == level) return;
+    g_lyrics_size = level;
+    g_lyrics_rev++;
+    save_config();
+}
+
+bool shelf_ui_lyrics_split_trans(void) { shelf_ui_config_load(); return g_lyrics_split_trans; }
+void shelf_ui_set_lyrics_split_trans(bool on)
+{
+    shelf_ui_config_load();
+    if (g_lyrics_split_trans == on) return;
+    g_lyrics_split_trans = on;
+    g_lyrics_rev++;
+    save_config();
+}
+
+bool shelf_ui_lyrics_smart_split(void) { shelf_ui_config_load(); return g_lyrics_smart_split; }
+void shelf_ui_set_lyrics_smart_split(bool on)
+{
+    shelf_ui_config_load();
+    if (g_lyrics_smart_split == on) return;
+    g_lyrics_smart_split = on;
+    g_lyrics_rev++;
+    save_config();
+}
+
+bool shelf_ui_lyrics_sys_lang_first(void) { shelf_ui_config_load(); return g_lyrics_sys_lang_first; }
+void shelf_ui_set_lyrics_sys_lang_first(bool on)
+{
+    shelf_ui_config_load();
+    if (g_lyrics_sys_lang_first == on) return;
+    g_lyrics_sys_lang_first = on;
+    g_lyrics_rev++;
+    save_config();
+}
+
+bool shelf_ui_lyrics_sub_smaller(void) { shelf_ui_config_load(); return g_lyrics_sub_smaller; }
+void shelf_ui_set_lyrics_sub_smaller(bool on)
+{
+    shelf_ui_config_load();
+    if (g_lyrics_sub_smaller == on) return;
+    g_lyrics_sub_smaller = on;
+    g_lyrics_rev++;
+    save_config();
+}
+
+unsigned shelf_ui_lyrics_config_rev(void)
+{
+    shelf_ui_config_load();
+    return g_lyrics_rev;
 }

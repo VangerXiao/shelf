@@ -1,15 +1,91 @@
 #ifndef SHELF_UI_CONFIG_H
 #define SHELF_UI_CONFIG_H
 
+#include <stdbool.h>
+
 /* Page transition style shared by Settings and Gallery.
  * 0 = horizontal (new page slides in from the right)
- * 1 = vertical (new page slides in from below) */
+ * 1 = vertical (new page slides in from below)
+ * 2 = horizontal smooth */
 #define SHELF_UI_TRANSITION_HORIZONTAL 0
 #define SHELF_UI_TRANSITION_VERTICAL 1
 #define SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH 2
 
+/* Music library cover prefetch mode. */
+#define SHELF_COVER_PREFETCH_OFF 0
+#define SHELF_COVER_PREFETCH_VISIBLE_FIRST 1
+#define SHELF_COVER_PREFETCH_LOOKAHEAD_FIRST 2
+
+/* Default album cover placeholder style. */
+#define SHELF_COVER_PLACEHOLDER_COLOR_GLYPH 0
+#define SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL 1
+
 void shelf_ui_config_load(void);
+
 int shelf_ui_transition_style(void);
 void shelf_ui_set_transition_style(int style);
+
+int shelf_ui_cover_lazy_ms(void);
+int shelf_ui_cover_lazy_ms_raw(void);
+void shelf_ui_set_cover_lazy_ms(int ms);
+
+int shelf_ui_cover_prefetch_mode(void);
+int shelf_ui_cover_prefetch_mode_raw(void);
+void shelf_ui_set_cover_prefetch_mode(int mode);
+
+int shelf_ui_cover_prefetch_rows(void);
+void shelf_ui_set_cover_prefetch_rows(int rows);
+
+int shelf_ui_cover_placeholder(void);
+void shelf_ui_set_cover_placeholder(int style);
+
+const char * shelf_ui_icon_pack(void);
+void shelf_ui_set_icon_pack(const char * pack_id);
+
+void shelf_ui_drawer_order(int out[8]);
+void shelf_ui_set_drawer_order(const int order[8]);
+
+void shelf_ui_dock_apps(char out[4][32]);
+void shelf_ui_set_dock_app(int slot, const char * app_id);
+
+bool shelf_ui_perf_overlay(void);
+void shelf_ui_set_perf_overlay(bool on);
+
+bool shelf_ui_cover_lazy_enabled(void);
+void shelf_ui_set_cover_lazy_enabled(bool on);
+
+bool shelf_ui_cover_prefetch_enabled(void);
+void shelf_ui_set_cover_prefetch_enabled(bool on);
+
+bool shelf_ui_bt_dac_show_np(void);
+void shelf_ui_set_bt_dac_show_np(bool on);
+
+bool shelf_ui_bt_dac_sync(void);
+void shelf_ui_set_bt_dac_sync(bool on);
+
+bool shelf_ui_bt_remember_state(void);
+void shelf_ui_set_bt_remember_state(bool on);
+
+bool shelf_ui_bt_show_unnamed(void);
+void shelf_ui_set_bt_show_unnamed(bool on);
+
+bool shelf_ui_bt_dac_pref(void);
+void shelf_ui_set_bt_dac_pref(bool on);
+
+bool shelf_ui_bt_enabled_pref(void);
+void shelf_ui_set_bt_enabled_pref(bool on);
+
+/* Lyrics display & multi-language splitting settings (Personalize > 歌词). */
+int shelf_ui_lyrics_size(void);                  /* 0..4 (default 2 = 标准) */
+void shelf_ui_set_lyrics_size(int level);
+bool shelf_ui_lyrics_split_trans(void);          /* 歌词翻译分行 (default true) */
+void shelf_ui_set_lyrics_split_trans(bool on);
+bool shelf_ui_lyrics_smart_split(void);          /* 智能分行 (default true) */
+void shelf_ui_set_lyrics_smart_split(bool on);
+bool shelf_ui_lyrics_sys_lang_first(void);       /* 优先将当前系统语言作为主语言 (default true) */
+void shelf_ui_set_lyrics_sys_lang_first(bool on);
+bool shelf_ui_lyrics_sub_smaller(void);          /* 使副语言文字大小小于主语言文字 (default true) */
+void shelf_ui_set_lyrics_sub_smaller(bool on);
+unsigned shelf_ui_lyrics_config_rev(void);
 
 #endif

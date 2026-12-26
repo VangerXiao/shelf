@@ -67,7 +67,10 @@ void shelf_ui_init(lv_display_t * disp);
 void shelf_ui_open_app_index(int index);
 void shelf_settings_open_database(void);
 void shelf_ui_app_gesture(lv_dir_t dir);
+bool shelf_ui_is_closing(void);
+void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);
+void shelf_ui_refresh_icons(void);
 void shelf_ui_toast(const char * text, uint32_t ms);
 
 /* Logging (stderr is redirected to shelf.log on the device). */

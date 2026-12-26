@@ -7,6 +7,7 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,23 @@ static lv_obj_t * g_play_btn;
 static int g_view = PYMO_VIEW_GAMES;
 static pymo_item_t g_items[PYMO_MAX_ITEMS];
 static int g_count;
+static pymo_item_t g_cached_items[PYMO_MAX_ITEMS];
+static int g_cached_count;
+static bool g_cached_valid;
+
+typedef struct {
+    pymo_item_t items[PYMO_MAX_ITEMS];
+    int count;
+    char root_env[512];
+    int cancel;
+    int done;
+    int abandoned;
+} pymo_scan_job_t;
+
+static pthread_mutex_t g_scan_mu = PTHREAD_MUTEX_INITIALIZER;
+static pymo_scan_job_t * g_scan_job;
+static lv_timer_t * g_scan_timer;
+static bool g_scanning;
 
 static lv_obj_t * v_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -115,35 +133,29 @@ static void clean_name(const char * dir, char * out, size_t cap)
         out[n - 5] = '\0';
 }
 
-static bool already_added(const char * path)
+static bool job_try_add_game(pymo_scan_job_t * job, const char * dir)
 {
-    for (int i = 0; i < g_count; i++)
-        if (strcmp(g_items[i].path, path) == 0) return true;
-    return false;
-}
-
-static bool try_add_game(const char * dir)
-{
-    if (!dir || !dir[0] || g_count >= PYMO_MAX_ITEMS) return false;
+    if (!dir || !dir[0] || job->count >= PYMO_MAX_ITEMS) return false;
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return false;
     if (!shelf_pymo_is_game_dir(dir)) return false;
     char canon[PATH_MAX];
     const char * use = dir;
     if (realpath(dir, canon)) use = canon;
     struct stat st;
     if (stat(use, &st) != 0) return false;
-    for (int i = 0; i < g_count; i++) {
-        if (g_items[i].dev == st.st_dev && g_items[i].ino == st.st_ino)
+    for (int i = 0; i < job->count; i++) {
+        if (job->items[i].dev == st.st_dev && job->items[i].ino == st.st_ino)
             return true;
-        if (strcasecmp(g_items[i].path, use) == 0) return true;
+        if (strcasecmp(job->items[i].path, use) == 0) return true;
     }
-    pymo_item_t * it = &g_items[g_count];
+    pymo_item_t * it = &job->items[job->count];
     memset(it, 0, sizeof(*it));
     clean_name(use, it->name, sizeof(it->name));
     if (!it->name[0]) snprintf(it->name, sizeof(it->name), "PyMO 游戏");
     snprintf(it->path, sizeof(it->path), "%s", use);
     it->dev = st.st_dev;
     it->ino = st.st_ino;
-    g_count++;
+    job->count++;
     return true;
 }
 
@@ -159,33 +171,37 @@ static bool skip_scan_dir(const char * name)
     return false;
 }
 
-static void scan_dir(const char * dir, int depth)
+static void job_scan_dir(pymo_scan_job_t * job, const char * dir, int depth)
 {
-    if (g_count >= PYMO_MAX_ITEMS || depth > 2) return;
+    if (job->count >= PYMO_MAX_ITEMS || depth > 2) return;
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
     DIR * d = opendir(dir);
     if (!d) return;
     struct dirent * ent;
-    while ((ent = readdir(d)) != NULL && g_count < PYMO_MAX_ITEMS) {
+    while ((ent = readdir(d)) != NULL && job->count < PYMO_MAX_ITEMS &&
+           !__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) {
         if (ent->d_name[0] == '.') continue;
         char full[PYMO_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name) >= (int) sizeof(full))
             continue;
         struct stat st;
         if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        if (try_add_game(full)) continue;
+        if (job_try_add_game(job, full)) continue;
         if (depth < 1 && !skip_scan_dir(ent->d_name))
-            scan_dir(full, depth + 1);
+            job_scan_dir(job, full, depth + 1);
     }
     closedir(d);
 }
 
-static void scan_root_pymo(const char * root)
+static void job_scan_root_pymo(pymo_scan_job_t * job, const char * root)
 {
-    if (g_count >= PYMO_MAX_ITEMS) return;
+    if (job->count >= PYMO_MAX_ITEMS) return;
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
     DIR * d = opendir(root);
     if (!d) return;
     struct dirent * ent;
-    while ((ent = readdir(d)) != NULL && g_count < PYMO_MAX_ITEMS) {
+    while ((ent = readdir(d)) != NULL && job->count < PYMO_MAX_ITEMS &&
+           !__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) {
         if (ent->d_name[0] == '.') continue;
         size_t n = strlen(ent->d_name);
         bool pymo_ext = n > 5 && strcasecmp(ent->d_name + n - 5, ".pymo") == 0;
@@ -193,23 +209,24 @@ static void scan_root_pymo(const char * root)
         char full[PYMO_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", root, ent->d_name) >= (int) sizeof(full))
             continue;
-        try_add_game(full);
+        job_try_add_game(job, full);
     }
     closedir(d);
 }
 
-static void scan_base(const char * base)
+static void job_scan_base(pymo_scan_job_t * job, const char * base)
 {
     static const char * const dirs[] = {
         "Games", "games", "Game", "PyMO", "pymo", "Galgame", "galgame"
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
         char full[PYMO_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", base, dirs[i]) >= (int) sizeof(full))
             continue;
-        scan_dir(full, 0);
+        job_scan_dir(job, full, 0);
     }
-    scan_root_pymo(base);
+    job_scan_root_pymo(job, base);
 }
 
 static int item_cmp(const void * a, const void * b)
@@ -217,6 +234,102 @@ static int item_cmp(const void * a, const void * b)
     const pymo_item_t * x = (const pymo_item_t *) a;
     const pymo_item_t * y = (const pymo_item_t *) b;
     return strcasecmp(x->name, y->name);
+}
+
+static void * pymo_scan_thread(void * arg)
+{
+    pymo_scan_job_t * job = (pymo_scan_job_t *) arg;
+    job->count = 0;
+    if (access("/card", F_OK) == 0) job_scan_base(job, "/card");
+    if (job->root_env[0]) job_scan_base(job, job->root_env);
+    else if (access("/opt/shelf", F_OK) == 0) job_scan_base(job, "/opt/shelf");
+    if (!__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE) && job->count > 1)
+        qsort(job->items, (size_t) job->count, sizeof(job->items[0]), item_cmp);
+    pthread_mutex_lock(&g_scan_mu);
+    job->done = 1;
+    bool abandon = job->abandoned != 0;
+    pthread_mutex_unlock(&g_scan_mu);
+    if (abandon) free(job);
+    return NULL;
+}
+
+static void pymo_scan_stop(void)
+{
+    pymo_scan_job_t * to_free = NULL;
+    pthread_mutex_lock(&g_scan_mu);
+    if (g_scan_job) {
+        __atomic_store_n(&g_scan_job->cancel, 1, __ATOMIC_RELEASE);
+        g_scan_job->abandoned = 1;
+        if (g_scan_job->done) to_free = g_scan_job;
+        g_scan_job = NULL;
+    }
+    pthread_mutex_unlock(&g_scan_mu);
+    free(to_free);
+    g_scanning = false;
+}
+
+static void populate_rows(void);
+
+static void pymo_scan_timer_cb(lv_timer_t * t)
+{
+    (void) t;
+    if (shelf_ui_is_closing()) return;
+    pymo_scan_job_t * ready = NULL;
+    pthread_mutex_lock(&g_scan_mu);
+    if (g_scan_job && g_scan_job->done) {
+        ready = g_scan_job;
+        g_scan_job = NULL;
+    }
+    pthread_mutex_unlock(&g_scan_mu);
+    if (!ready) return;
+    memcpy(g_items, ready->items, sizeof(g_items));
+    g_count = ready->count;
+    memcpy(g_cached_items, ready->items, sizeof(g_cached_items));
+    g_cached_count = ready->count;
+    g_cached_valid = true;
+    free(ready);
+    g_scanning = false;
+    if (g_view == PYMO_VIEW_GAMES && g_rows) populate_rows();
+    if (g_scan_timer) {
+        lv_timer_delete(g_scan_timer);
+        g_scan_timer = NULL;
+    }
+}
+
+static void pymo_scan_start(void)
+{
+    pymo_scan_stop();
+    pymo_scan_job_t * job = (pymo_scan_job_t *) calloc(1, sizeof(*job));
+    if (!job) return;
+    const char * env = getenv("SHELF_ROOT");
+    if (env && env[0]) snprintf(job->root_env, sizeof(job->root_env), "%s", env);
+    g_scanning = true;
+    pthread_mutex_lock(&g_scan_mu);
+    g_scan_job = job;
+    pthread_mutex_unlock(&g_scan_mu);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t tid;
+    if (pthread_create(&tid, &attr, pymo_scan_thread, job) != 0) {
+        pthread_attr_destroy(&attr);
+        pymo_scan_thread(job);
+        memcpy(g_items, job->items, sizeof(g_items));
+        g_count = job->count;
+        memcpy(g_cached_items, job->items, sizeof(g_cached_items));
+        g_cached_count = job->count;
+        g_cached_valid = true;
+        pthread_mutex_lock(&g_scan_mu);
+        if (g_scan_job == job) g_scan_job = NULL;
+        pthread_mutex_unlock(&g_scan_mu);
+        free(job);
+        g_scanning = false;
+        if (g_view == PYMO_VIEW_GAMES && g_rows) populate_rows();
+        return;
+    }
+    pthread_attr_destroy(&attr);
+    if (!g_scan_timer)
+        g_scan_timer = lv_timer_create(pymo_scan_timer_cb, 50, NULL);
 }
 
 static void row_clicked_cb(lv_event_t * e)
@@ -236,20 +349,9 @@ static void row_clicked_cb(lv_event_t * e)
     pymo_update_play_btn();
 }
 
-static void rebuild_list(void)
+static void populate_rows(void)
 {
     if (!g_list || !g_rows) return;
-    g_count = 0;
-    if (access("/card", F_OK) == 0) scan_base("/card");
-    const char * env = getenv("SHELF_ROOT");
-    if (env && env[0]) {
-        scan_base(env);
-    } else if (access("/opt/shelf", F_OK) == 0) {
-        scan_base("/opt/shelf");
-    }
-    if (g_count > 1)
-        qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
-
     lv_obj_clean(g_rows);
     for (int i = 0; i < g_count; i++) {
         pymo_item_t * it = &g_items[i];
@@ -289,8 +391,9 @@ static void rebuild_list(void)
         lv_obj_set_pos(sub, 68, 38);
     }
     if (g_count == 0 && g_empty) {
-        lv_label_set_text(g_empty,
-                          "还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
+        lv_label_set_text(g_empty, g_scanning
+            ? "正在扫描游戏…"
+            : "还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
         lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_empty);
     } else if (g_empty) {
@@ -398,6 +501,7 @@ static void pymo_rescan_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     g_view = PYMO_VIEW_GAMES;
+    pymo_scan_start();
     pymo_render();
 }
 
@@ -478,7 +582,7 @@ static void pymo_render(void)
         lv_obj_set_pos(g_empty, 0, 360);
         lv_obj_set_size(g_empty, 436, 140);
         lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-        rebuild_list();
+        populate_rows();
     }
     pymo_bar_refresh();
     pymo_update_play_btn();
@@ -497,11 +601,18 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_play_btn = NULL;
     g_view = PYMO_VIEW_GAMES;
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
+    if (g_cached_valid) {
+        memcpy(g_items, g_cached_items, sizeof(g_items));
+        g_count = g_cached_count;
+    } else {
+        g_count = 0;
+    }
 
     light_page(parent);
     g_content = v_obj(parent, 0, 0, SHELF_W, SHELF_H);
     lv_obj_clear_flag(g_content, LV_OBJ_FLAG_CLICKABLE);
     pymo_play_build(parent);
+    pymo_scan_start();
     pymo_render();
     pymo_bar_build(parent);
     pymo_bar_refresh();
@@ -514,6 +625,11 @@ static void app_tick(void)
 
 static void app_destroy(void)
 {
+    if (g_scan_timer) {
+        lv_timer_delete(g_scan_timer);
+        g_scan_timer = NULL;
+    }
+    pymo_scan_stop();
     shelf_ime_hide();
     g_parent = NULL;
     g_content = NULL;

@@ -153,8 +153,8 @@ TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 
 UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_storage.c src/shelf_audio.c src/shelf_audioc.c src/shelf_eq.c \
-	src/shelf_artist.c src/shelf_database.c src/shelf_ui_config.c src/shelf_embedded.c src/shelf_lyrics.c \
-	src/shelf_music_style.c src/shelf_blur.c src/shelf_drawer.c src/shelf_fx_ui.c \
+	src/shelf_artist.c src/shelf_database.c src/shelf_ui_config.c src/shelf_embedded.c src/shelf_lyrics.c src/shelf_lyrics_view.c \
+	src/shelf_music_style.c src/shelf_blur.c src/shelf_drawer.c src/shelf_vol_hud.c src/shelf_widgets.c src/shelf_fx_ui.c \
 	src/shelf_power.c src/shelf_battery.c src/shelf_keys.c src/shelf_ime.c \
 	src/shelf_notes.c src/shelf_clock.c src/shelf_video_launcher.c src/shelf_wps.c src/shelf_wps_xml.c \
 	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c src/shelf_wallpaper.c \

@@ -46,6 +46,9 @@ int shelf_wps_xml_scan(void);
 int shelf_wps_xml_count(void);
 const char * shelf_wps_xml_layout_path(int index);
 const char * shelf_wps_xml_layout_title(int index);
+const char * shelf_wps_xml_layout_preview(int index);
+const char * shelf_wps_xml_find_title(const char * xml_path);
+const char * shelf_wps_xml_find_preview(const char * xml_path);
 const char * shelf_wps_xml_selected(void);
 void shelf_wps_xml_select(const char * path);
 
@@ -56,5 +59,10 @@ lv_obj_t * shelf_wps_xml_root(shelf_wps_xml_t * xml);
 void shelf_wps_xml_update(shelf_wps_xml_t * xml, const shelf_wps_xml_state_t * state);
 void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * xml, bool open, bool animate);
 bool shelf_wps_xml_lyrics_enabled(shelf_wps_xml_t * xml);
+
+/* Shared fast Gaussian-blurred 480x800 RGB565 backdrop generators (Bayer-dithered). */
+bool shelf_wps_make_blur_backdrop(const lv_image_dsc_t * src_dsc, uint16_t * out_480x800);
+bool shelf_wps_make_aurora_backdrop(uint16_t * out_480x800);
+bool shelf_wps_make_ambient_backdrop(uint16_t * out_480x800);
 
 #endif

@@ -5,6 +5,7 @@
 #include "shelf_audioc.h"
 #include "shelf_bt_avrcp.h"
 #include "shelf_net.h"
+#include "shelf_ui_config.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -29,9 +30,25 @@ static bool g_codec_cfg_loaded;
 static char g_dac_softvol_pcm[256];
 static pthread_t g_monitor;
 static bool g_monitor_started;
+static uint64_t g_dac_suspend_ms;
+static bool g_dac_saw_nonplaying_since_suspend;
+static bool g_dac_prev_receiving;
 #ifdef HOST_PREVIEW
 static bool g_preview_mode;
 #endif
+
+static uint64_t bt_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
+}
+
+static bool start_dac_aplay(void);
+static void stop_dac_route(void);
+static bool query_connected_device(bool * connected, char mac[18], char name[65]);
+static bool ensure_bluealsa(bool sink_profile);
+static void * bt_rehandshake_thread(void * arg);
 
 static void set_message(const char * text)
 {
@@ -102,13 +119,42 @@ uint32_t shelf_bt_codec_mask(bool source)
 void shelf_bt_codec_set_mask(bool source, uint32_t mask)
 {
     mask = bt_codec_normalize(mask);
+    bool changed = false;
     pthread_mutex_lock(&g_codec_mu);
     bt_codec_load_locked();
-    if (source) g_codec_source_mask = mask;
-    else g_codec_sink_mask = mask;
+    if (source) {
+        changed = (g_codec_source_mask != mask);
+        g_codec_source_mask = mask;
+    } else {
+        changed = (g_codec_sink_mask != mask);
+        g_codec_sink_mask = mask;
+    }
     bt_codec_save_locked();
     pthread_mutex_unlock(&g_codec_mu);
-    set_message("编码器设置已保存，重新开启蓝牙或 DAC 模式后生效");
+
+    bool trigger = false;
+    pthread_mutex_lock(&g_lock);
+    if (changed && g_inited && g_st.enabled && !g_st.busy &&
+        ((source && !g_st.dac_mode) || (!source && g_st.dac_mode))) {
+        g_st.busy = true;
+        snprintf(g_st.message, sizeof(g_st.message), "正在应用编解码器并重新握手…");
+        g_st.seq++;
+        trigger = true;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (trigger) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, bt_rehandshake_thread, NULL) == 0) {
+            pthread_detach(th);
+            return;
+        }
+        pthread_mutex_lock(&g_lock);
+        g_st.busy = false;
+        g_st.seq++;
+        pthread_mutex_unlock(&g_lock);
+    }
+    set_message("编解码器设置已保存");
 }
 
 static void bt_store_pin_conf(void)
@@ -371,34 +417,133 @@ static bool bt_chip_up(void)
 static void * bt_enable_thread(void * arg)
 {
     (void) arg;
-    bool sink = false;
-    pthread_mutex_lock(&g_lock);
-    sink = g_st.dac_mode;
-    pthread_mutex_unlock(&g_lock);
+    bool want_dac = shelf_ui_bt_dac_pref();
     shelf_net_radio_lock();
     bool ok = bt_chip_up();
-    bool audio_ok = ok && ensure_bluealsa(sink);
+    bool audio_ok = ok && ensure_bluealsa(want_dac);
+    bool dac_ok = false;
+    if (ok && audio_ok && want_dac) {
+        shelf_audio_command("stop");
+        usleep(300000);
+        (void) shelf_bt_dbus_set_adapter_bool("Pairable", true);
+        (void) shelf_bt_dbus_set_adapter_bool("Discoverable", true);
+        (void) shelf_bt_dbus_set_adapter_alias("Shelf BT DAC");
+        dac_ok = start_dac_aplay();
+        if (!dac_ok) {
+            stop_dac_route();
+            (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
+            (void) shelf_bt_dbus_set_adapter_alias("Shelf");
+            (void) ensure_bluealsa(false);
+        }
+    }
     shelf_net_radio_unlock();
     pthread_mutex_lock(&g_lock);
     g_st.busy = false;
     g_st.enabled = ok;
+    g_st.dac_mode = dac_ok;
+    g_st.dac_audio_suspended = false;
     g_st.adapter_present = access("/sys/class/bluetooth/hci0", F_OK) == 0;
     if (ok) {
         shelf_net_write_file("/tmp/shelf-bt-enabled", "1\n");
         snprintf(g_st.message, sizeof(g_st.message), "%s",
+                 dac_ok ? "蓝牙与蓝牙 DAC 已开启" :
                  audio_ok ? "蓝牙已开启" : "蓝牙已开启（音频服务异常）");
     } else {
         snprintf(g_st.message, sizeof(g_st.message), "蓝牙开启失败（检查射频/固件）");
     }
     g_st.seq++;
     pthread_mutex_unlock(&g_lock);
-    shelf_log("bt: enable %s audio=%s", ok ? "ok" : "failed", audio_ok ? "ok" : "fail");
+    shelf_log("bt: enable %s audio=%s dac=%s", ok ? "ok" : "failed",
+              audio_ok ? "ok" : "fail", dac_ok ? "on" : "off");
+    /* Auto-trigger initial device scan once Bluetooth is up. */
+    if (ok) shelf_bt_scan();
     return NULL;
+}
+
+static bool start_dac_aplay(void)
+{
+    shelf_proc_kill_all("bluealsa-aplay");
+    for (int i = 0; i < 15 && shelf_proc_count("bluealsa-aplay") > 0; i++)
+        usleep(30000);
+    /* BlueALSA 5 bluealsa-aplay has no --volume=software flag (passing it
+     * exits immediately); soft-volume is applied via bluealsactl once the
+     * sink PCM appears. */
+    char * aplay[] = { (char *) "/usr/bin/bluealsa-aplay",
+                       (char *) "--pcm-buffer-time=200000",
+                       (char *) "--pcm-period-time=50000",
+                       (char *) "00:00:00:00:00:00", NULL };
+    bool ok = shelf_net_spawn_daemon(aplay);
+    if (ok) {
+        usleep(250000);
+        ok = shelf_proc_count("bluealsa-aplay") > 0;
+    }
+    return ok;
 }
 
 static void stop_dac_route(void)
 {
     shelf_proc_kill_all("bluealsa-aplay");
+    for (int i = 0; i < 15 && shelf_proc_count("bluealsa-aplay") > 0; i++)
+        usleep(25000);
+}
+
+static void bt_disconnect_mac(const char * mac)
+{
+    if (!mac || !mac[0]) return;
+    if (!shelf_bt_dbus_device_disconnect(mac)) {
+        char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "disconnect",
+                          (char *) mac, NULL };
+        run_cmd(argv, NULL, 0, 4000);
+    }
+    usleep(450000);
+}
+
+static void bt_reconnect_mac(const char * mac)
+{
+    if (!mac || !mac[0]) return;
+    usleep(350000);
+    if (!shelf_bt_dbus_device_pair_and_connect(mac, true)) {
+        char * argv[] = { (char *) "/usr/bin/bluetoothctl", (char *) "connect",
+                          (char *) mac, NULL };
+        run_cmd(argv, NULL, 0, 12000);
+    }
+}
+
+static void * bt_rehandshake_thread(void * arg)
+{
+    (void) arg;
+    shelf_net_radio_lock();
+    bool dac_mode = false;
+    pthread_mutex_lock(&g_lock);
+    dac_mode = g_st.dac_mode;
+    pthread_mutex_unlock(&g_lock);
+
+    bool had_conn = false;
+    char prev_mac[18] = "", prev_name[65] = "";
+    (void) query_connected_device(&had_conn, prev_mac, prev_name);
+    if (had_conn && prev_mac[0]) {
+        shelf_log("bt: codec re-handshake disconnecting %s", prev_mac);
+        bt_disconnect_mac(prev_mac);
+    }
+    if (dac_mode) stop_dac_route();
+    bool blue_ok = ensure_bluealsa(dac_mode);
+    if (dac_mode && blue_ok && !g_st.dac_audio_suspended) {
+        shelf_audio_command("stop");
+        usleep(250000);
+        start_dac_aplay();
+    }
+    if (had_conn && prev_mac[0]) {
+        shelf_log("bt: codec re-handshake reconnecting %s", prev_mac);
+        bt_reconnect_mac(prev_mac);
+    }
+    shelf_net_radio_unlock();
+    pthread_mutex_lock(&g_lock);
+    g_st.busy = false;
+    snprintf(g_st.message, sizeof(g_st.message),
+             blue_ok ? "编解码器已更新并重新握手" : "编解码器更新失败");
+    g_st.seq++;
+    pthread_mutex_unlock(&g_lock);
+    return NULL;
 }
 
 static void * bt_disable_thread(void * arg)
@@ -651,6 +796,48 @@ static void monitor_poll_once(void)
     if (dac_mode) snprintf(dac_target, sizeof(dac_target), "%s", dac_mac[0] ? dac_mac : cmac);
     shelf_bt_avrcp_set_dac_target(dac_target);
 
+    /* Zero-contention ALSA handoff & watchdog for Bluetooth DAC audio. */
+    bool is_busy = false, suspended = false;
+    pthread_mutex_lock(&g_lock);
+    is_busy = g_st.busy;
+    suspended = g_st.dac_audio_suspended;
+    pthread_mutex_unlock(&g_lock);
+    if (dac_mode && !is_busy) {
+        shelf_bt_remote_t rem;
+        shelf_bt_avrcp_get_remote(&rem);
+        bool phone_playing = rem.available && strcmp(rem.status, "playing") == 0;
+        if (suspended) {
+            if (!phone_playing || (!dac_receiving && g_dac_prev_receiving))
+                g_dac_saw_nonplaying_since_suspend = true;
+            shelf_audio_state_t lst;
+            bool local_stopped = !shelf_audio_read_state(&lst) ||
+                                 lst.state == SHELF_AUDIO_STOPPED;
+            uint64_t since = bt_mono_ms() - g_dac_suspend_ms;
+            if (since > 1800 && phone_playing &&
+                (g_dac_saw_nonplaying_since_suspend || local_stopped ||
+                 (dac_receiving && !g_dac_prev_receiving))) {
+                shelf_log("bt: phone resumed playback, reclaiming audio for BT DAC");
+                shelf_audio_command("stop");
+                usleep(250000);
+                start_dac_aplay();
+                pthread_mutex_lock(&g_lock);
+                g_st.dac_audio_suspended = false;
+                g_st.seq++;
+                pthread_mutex_unlock(&g_lock);
+            }
+        } else if (dac_receiving && shelf_proc_count("bluealsa-aplay") == 0) {
+            /* Watchdog: respawn bluealsa-aplay if it exited unexpectedly. */
+            shelf_audio_state_t lst;
+            if (!shelf_audio_read_state(&lst) || lst.state != SHELF_AUDIO_PLAYING) {
+                shelf_log("bt: watchdog respawning bluealsa-aplay");
+                shelf_audio_command("stop");
+                usleep(200000);
+                start_dac_aplay();
+            }
+        }
+    }
+    g_dac_prev_receiving = dac_receiving;
+
     shelf_audioc_state_t ast;
     bool aud_ok = shelf_audioc_read_state(&ast);
     bool tx_pref;
@@ -691,7 +878,7 @@ static void * monitor_thread(void * arg)
 {
     (void) arg;
     for (;;) {
-        usleep(2000000);
+        usleep(800000);
         if (!g_inited) continue;
 #ifdef HOST_PREVIEW
         if (g_preview_mode) continue;
@@ -726,6 +913,11 @@ void shelf_bt_init(void)
             g_monitor_started = true;
         }
     }
+#ifndef HOST_PREVIEW
+    if (first && shelf_ui_bt_remember_state() && shelf_ui_bt_enabled_pref()) {
+        shelf_bt_set_enabled(true);
+    }
+#endif
 }
 
 void shelf_bt_poll(void)
@@ -761,6 +953,7 @@ void shelf_bt_get_state(shelf_bt_state_t * out)
     snprintf(out->dac_title, sizeof(out->dac_title), "%s", rem.title);
     snprintf(out->dac_artist, sizeof(out->dac_artist), "%s", rem.artist);
     snprintf(out->dac_album, sizeof(out->dac_album), "%s", rem.album);
+    snprintf(out->dac_lyric, sizeof(out->dac_lyric), "%s", rem.lyric);
     out->dac_duration_ms = rem.duration_ms;
     out->dac_position_ms = rem.position_ms;
     snprintf(out->dac_art_path, sizeof(out->dac_art_path), "%s", rem.art_path);
@@ -770,6 +963,61 @@ void shelf_bt_get_state(shelf_bt_state_t * out)
 void shelf_bt_dac_control(int direction)
 {
     shelf_bt_avrcp_control_phone(direction);
+}
+
+void shelf_bt_dac_suspend_audio(void)
+{
+    bool was_dac = false;
+    pthread_mutex_lock(&g_lock);
+    was_dac = g_st.dac_mode;
+    if (was_dac) {
+        g_st.dac_audio_suspended = true;
+        g_dac_suspend_ms = bt_mono_ms();
+        g_dac_saw_nonplaying_since_suspend = false;
+        g_st.seq++;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!was_dac) return;
+    /* Explicitly send AVRCP Pause (2) and release ALSA hw:0,0 synchronously
+     * so local shelf-audiod playback opens cleanly without contention. */
+    shelf_bt_avrcp_control_phone(2);
+#ifndef HOST_PREVIEW
+    stop_dac_route();
+#endif
+    shelf_log("bt: suspended BT DAC audio for local playback");
+}
+
+static void * bt_dac_resume_audio_thread(void * arg)
+{
+    (void) arg;
+    shelf_audio_command("stop");
+    usleep(250000);
+    bool want = false;
+    pthread_mutex_lock(&g_lock);
+    want = g_st.dac_mode && g_st.enabled;
+    pthread_mutex_unlock(&g_lock);
+    if (want) {
+#ifndef HOST_PREVIEW
+        start_dac_aplay();
+#endif
+        pthread_mutex_lock(&g_lock);
+        g_st.dac_audio_suspended = false;
+        g_st.seq++;
+        pthread_mutex_unlock(&g_lock);
+        shelf_log("bt: resumed BT DAC audio");
+    }
+    return NULL;
+}
+
+void shelf_bt_dac_resume_audio(void)
+{
+    pthread_mutex_lock(&g_lock);
+    bool need = g_st.dac_mode && g_st.enabled && g_st.dac_audio_suspended;
+    pthread_mutex_unlock(&g_lock);
+    if (!need) return;
+    pthread_t th;
+    if (pthread_create(&th, NULL, bt_dac_resume_audio_thread, NULL) == 0)
+        pthread_detach(th);
 }
 
 void shelf_bt_post_avrcp_action(int action)
@@ -828,6 +1076,7 @@ void shelf_bt_set_transmit(bool enabled)
 void shelf_bt_set_enabled(bool enabled)
 {
     if (!g_inited) shelf_bt_init();
+    shelf_ui_set_bt_enabled_pref(enabled);
     pthread_mutex_lock(&g_lock);
     if (g_st.busy) {
         pthread_mutex_unlock(&g_lock);
@@ -974,13 +1223,13 @@ static void * bt_scan_thread(void * arg)
 {
     (void) arg;
     pthread_mutex_lock(&g_lock);
-    bool enabled = g_st.enabled && !g_st.dac_mode;
+    bool enabled = g_st.enabled;
     pthread_mutex_unlock(&g_lock);
     if (!enabled) {
         pthread_mutex_lock(&g_lock);
         g_st.busy = false;
         g_st.scanning = false;
-        snprintf(g_st.message, sizeof(g_st.message), "请先开启蓝牙（DAC 模式下不可扫描）");
+        snprintf(g_st.message, sizeof(g_st.message), "请先开启蓝牙");
         g_st.seq++;
         pthread_mutex_unlock(&g_lock);
         return NULL;
@@ -1086,7 +1335,7 @@ static void * bt_action_thread(void * arg)
 {
     char * mac = (char *) arg;
     shelf_net_radio_lock();
-    bool connected = false, paired = false, tx_pref = false;
+    bool connected = false, paired = false, tx_pref = false, dac_mode = false;
     pthread_mutex_lock(&g_lock);
     int idx = dev_index_by_mac(mac);
     if (idx >= 0) {
@@ -1094,6 +1343,7 @@ static void * bt_action_thread(void * arg)
         paired = g_st.devs[idx].paired;
     }
     tx_pref = g_st.transmit_enabled;
+    dac_mode = g_st.dac_mode;
     pthread_mutex_unlock(&g_lock);
 
     char out[1024] = "";
@@ -1105,9 +1355,8 @@ static void * bt_action_thread(void * arg)
             run_cmd(argv, out, sizeof(out), 6000);
         }
     } else {
-        /* A2DP headsets expect BlueALSA's a2dp-source SDP endpoint to be live
-         * before pairing/connecting. */
-        ensure_bluealsa(false);
+        /* Keep active profile (a2dp-sink in DAC mode, a2dp-source otherwise). */
+        ensure_bluealsa(dac_mode);
 
         bool known_paired = false, known_conn = false;
         if (!shelf_bt_dbus_device_known(mac, &known_paired, &known_conn)) {
@@ -1152,7 +1401,7 @@ static void * bt_action_thread(void * arg)
             if (audio_up) break;
             usleep(200000);
         }
-        if (tx_pref) shelf_audioc_command("set_output bluetooth");
+        if (tx_pref && !dac_mode) shelf_audioc_command("set_output bluetooth");
     }
 
     pthread_mutex_lock(&g_lock);
@@ -1186,9 +1435,8 @@ void shelf_bt_device_action(const char * mac)
     if (!mac || !bt_mac_valid(mac)) return;
     if (!g_inited) shelf_bt_init();
     pthread_mutex_lock(&g_lock);
-    if (g_st.busy || !g_st.enabled || g_st.dac_mode) {
-        snprintf(g_st.message, sizeof(g_st.message), "%s",
-                 g_st.dac_mode ? "蓝牙 DAC 模式中" : "请先开启蓝牙");
+    if (g_st.busy || !g_st.enabled) {
+        snprintf(g_st.message, sizeof(g_st.message), "请先开启蓝牙");
         g_st.seq++;
         pthread_mutex_unlock(&g_lock);
         return;
@@ -1266,13 +1514,23 @@ void shelf_bt_remove_device(const char * mac)
 static void * bt_dac_thread(void * arg)
 {
     bool enable = (int) (intptr_t) arg != 0;
+    shelf_ui_set_bt_dac_pref(enable);
     shelf_net_radio_lock();
+
+    /* Capture currently connected peer so we can trigger a clean A2DP re-handshake. */
+    bool had_conn = false;
+    char prev_mac[18] = "", prev_name[65] = "";
+    (void) query_connected_device(&had_conn, prev_mac, prev_name);
+    if (had_conn && prev_mac[0]) {
+        shelf_log("bt: dac toggle disconnecting %s for re-handshake", prev_mac);
+        bt_disconnect_mac(prev_mac);
+    }
+
     if (enable) {
         shelf_audio_command("stop");
         usleep(400000);
         bool chip_ok = bt_chip_up();
         bool blue_ok = chip_ok && ensure_bluealsa(true);
-        shelf_proc_kill_all("bluealsa-aplay");
         if (!shelf_bt_dbus_set_adapter_bool("Powered", true)) {
             char * pwr[] = { (char *) "/usr/bin/bluetoothctl", (char *) "power", (char *) "on", NULL };
             run_cmd(pwr, NULL, 0, 3000);
@@ -1290,24 +1548,17 @@ static void * bt_dac_thread(void * arg)
                                (char *) "Shelf BT DAC", NULL };
             run_cmd(alias, NULL, 0, 2000);
         }
-        /* BlueALSA 5 bluealsa-aplay has no --volume=software flag (passing it
-         * exits immediately); soft-volume is applied via bluealsactl once the
-         * sink PCM appears. */
-        char * aplay[] = { (char *) "/usr/bin/bluealsa-aplay",
-                           (char *) "--pcm-buffer-time=200000",
-                           (char *) "--pcm-period-time=50000",
-                           (char *) "00:00:00:00:00:00", NULL };
-        bool aplay_ok = blue_ok && shelf_net_spawn_daemon(aplay);
-        if (aplay_ok) {
-            usleep(300000);
-            aplay_ok = shelf_proc_count("bluealsa-aplay") > 0;
-        }
+        bool aplay_ok = blue_ok && start_dac_aplay();
         bool ok = chip_ok && blue_ok && aplay_ok;
         if (!ok && chip_ok) {
             stop_dac_route();
             (void) shelf_bt_dbus_set_adapter_bool("Discoverable", false);
             (void) shelf_bt_dbus_set_adapter_alias("Shelf");
             (void) ensure_bluealsa(false);
+        }
+        if (ok && had_conn && prev_mac[0]) {
+            shelf_log("bt: dac enabled, reconnecting %s for A2DP sink media handshake", prev_mac);
+            bt_reconnect_mac(prev_mac);
         }
         char sdp[2048] = "";
         char * sdpargv[] = { (char *) "/usr/bin/sdptool", (char *) "browse", (char *) "local", NULL };
@@ -1318,6 +1569,7 @@ static void * bt_dac_thread(void * arg)
         shelf_net_radio_unlock();
         pthread_mutex_lock(&g_lock);
         g_st.dac_mode = ok;
+        g_st.dac_audio_suspended = false;
         g_st.dac_receiving = false;
         g_st.audio_connected = false;
         snprintf(g_st.message, sizeof(g_st.message),
@@ -1338,9 +1590,14 @@ static void * bt_dac_thread(void * arg)
         }
         (void) shelf_bt_dbus_set_adapter_alias("Shelf");
         shelf_bt_avrcp_set_dac_target("");
+        if (had_conn && prev_mac[0]) {
+            shelf_log("bt: dac disabled, reconnecting %s in source mode", prev_mac);
+            bt_reconnect_mac(prev_mac);
+        }
         shelf_net_radio_unlock();
         pthread_mutex_lock(&g_lock);
         g_st.dac_mode = false;
+        g_st.dac_audio_suspended = false;
         g_st.dac_receiving = false;
         g_st.dac_mac[0] = '\0';
         snprintf(g_st.message, sizeof(g_st.message), "已退出蓝牙 DAC 模式");

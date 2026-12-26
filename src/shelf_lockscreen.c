@@ -1,24 +1,52 @@
 #include "shelf_lockscreen.h"
 #include "shelf_audio.h"
+#include "shelf_bt.h"
+#include "shelf_cover.h"
+#include "shelf_icon.h"
+#include "shelf_ui_config.h"
 #include "shelf_wallpaper.h"
 #include "shelf.h"
+#include "misc/cache/instance/lv_image_cache.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 static lv_obj_t * g_ls_root;
 static lv_obj_t * g_ls_wallpaper;
 static lv_obj_t * g_ls_time;
+static lv_obj_t * g_ls_time2;
 static lv_obj_t * g_ls_date;
 static lv_obj_t * g_ls_batt;
-static lv_obj_t * g_ls_music;
 static lv_obj_t * g_ls_hint;
+
+/* Music card widgets */
+static lv_obj_t * g_ls_mcard;
+static lv_obj_t * g_ls_mbg_img;
+static lv_obj_t * g_ls_mscrim;
+static lv_obj_t * g_ls_mthumb;
+static lv_obj_t * g_ls_mtitle;
+static lv_obj_t * g_ls_martist;
+static lv_obj_t * g_ls_mplay_ic;
+static lv_obj_t * g_ls_mprog_bg;
+static lv_obj_t * g_ls_mprog_fill;
+static uint16_t * g_ls_cover_px;
+static lv_image_dsc_t g_ls_cover_dsc;
+static char g_ls_cover_key[512];
+static char g_ls_bt_art_src[200];
+
 static bool g_ls_locked;
 static bool g_ls_visible;
 static bool g_ls_inited;
+static bool g_ls_master = true;
 static bool g_ls_enabled = true;
+static int g_ls_clock_style = SHELF_LS_CLOCK_CENTER_BOLD;
+static bool g_ls_music_on = true;
+static int g_ls_music_style = SHELF_LS_MUSIC_COVER;
+static int g_ls_built_mstyle = -1;
+
 static shelf_battery_state_t g_ls_bst;
 static bool g_ls_have_bst;
 static bool g_ls_dragging;
@@ -41,7 +69,11 @@ static void set_font(lv_obj_t * l, lv_font_t * f)
 
 static void load_cfg(void)
 {
+    g_ls_master = true;
     g_ls_enabled = true;
+    g_ls_clock_style = SHELF_LS_CLOCK_CENTER_BOLD;
+    g_ls_music_on = true;
+    g_ls_music_style = SHELF_LS_MUSIC_COVER;
     char path[512];
     shelf_path(path, sizeof(path), "/lockscreen.cfg");
     FILE * f = fopen(path, "r");
@@ -50,8 +82,19 @@ static void load_cfg(void)
     while (fgets(line, sizeof(line), f)) {
         char * nl = strpbrk(line, "\r\n");
         if (nl) *nl = '\0';
-        if (strncmp(line, "lock_on_sleep=", 14) == 0)
+        if (strncmp(line, "master_enabled=", 15) == 0)
+            g_ls_master = atoi(line + 15) != 0;
+        else if (strncmp(line, "lock_on_sleep=", 14) == 0)
             g_ls_enabled = atoi(line + 14) != 0;
+        else if (strncmp(line, "clock_style=", 12) == 0) {
+            int v = atoi(line + 12);
+            if (v >= 0 && v < SHELF_LS_CLOCK_STYLE_COUNT) g_ls_clock_style = v;
+        } else if (strncmp(line, "music_card=", 11) == 0)
+            g_ls_music_on = atoi(line + 11) != 0;
+        else if (strncmp(line, "music_style=", 12) == 0) {
+            int v = atoi(line + 12);
+            if (v >= 0 && v < SHELF_LS_MUSIC_STYLE_COUNT) g_ls_music_style = v;
+        }
     }
     fclose(f);
 }
@@ -63,22 +106,437 @@ static void save_cfg(void)
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE * f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# shelf lock screen\nlock_on_sleep=%d\n", g_ls_enabled ? 1 : 0);
+    fprintf(f, "# shelf lock screen\n");
+    fprintf(f, "master_enabled=%d\n", g_ls_master ? 1 : 0);
+    fprintf(f, "lock_on_sleep=%d\n", g_ls_enabled ? 1 : 0);
+    fprintf(f, "clock_style=%d\n", g_ls_clock_style);
+    fprintf(f, "music_card=%d\n", g_ls_music_on ? 1 : 0);
+    fprintf(f, "music_style=%d\n", g_ls_music_style);
     fflush(f);
     fclose(f);
     rename(tmp, path);
 }
 
-bool shelf_lockscreen_enabled_get(void)
+static void apply_clock_layout(void);
+static void rebuild_music_card(void);
+static void update_labels(void);
+
+bool shelf_lockscreen_master_get(void) { return g_ls_master; }
+void shelf_lockscreen_master_set(bool on)
 {
-    return g_ls_enabled;
+    g_ls_master = on;
+    save_cfg();
 }
 
+bool shelf_lockscreen_enabled_get(void) { return g_ls_master && g_ls_enabled; }
 void shelf_lockscreen_set_enabled(bool enabled)
 {
     g_ls_enabled = enabled;
     save_cfg();
     shelf_log("lockscreen: lock_on_sleep=%d", enabled ? 1 : 0);
+}
+
+int shelf_lockscreen_clock_style_get(void) { return g_ls_clock_style; }
+void shelf_lockscreen_clock_style_set(int style)
+{
+    if (style < 0 || style >= SHELF_LS_CLOCK_STYLE_COUNT) style = 0;
+    g_ls_clock_style = style;
+    save_cfg();
+    if (g_ls_inited) { apply_clock_layout(); update_labels(); }
+}
+
+bool shelf_lockscreen_music_enabled_get(void) { return g_ls_music_on; }
+void shelf_lockscreen_music_enabled_set(bool on)
+{
+    g_ls_music_on = on;
+    save_cfg();
+    if (g_ls_inited) { rebuild_music_card(); update_labels(); }
+}
+
+int shelf_lockscreen_music_style_get(void) { return g_ls_music_style; }
+void shelf_lockscreen_music_style_set(int style)
+{
+    if (style < 0 || style >= SHELF_LS_MUSIC_STYLE_COUNT) style = 0;
+    g_ls_music_style = style;
+    save_cfg();
+    if (g_ls_inited) { rebuild_music_card(); update_labels(); }
+}
+
+static bool ls_bt_active(shelf_bt_state_t * out_bt)
+{
+    memset(out_bt, 0, sizeof(*out_bt));
+    if (!shelf_ui_bt_dac_show_np()) return false;
+    shelf_bt_get_state(out_bt);
+    return out_bt->dac_mode && !out_bt->dac_audio_suspended &&
+           (out_bt->dac_receiving || out_bt->dac_phone_control || out_bt->dac_title[0]);
+}
+
+static void ls_prev_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_bt_state_t bt;
+    if (ls_bt_active(&bt)) shelf_bt_dac_control(-1);
+    else shelf_audio_command("prev");
+}
+
+static void ls_play_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_bt_state_t bt;
+    if (ls_bt_active(&bt)) shelf_bt_dac_control(0);
+    else shelf_audio_command("toggle");
+}
+
+static void ls_next_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_bt_state_t bt;
+    if (ls_bt_active(&bt)) shelf_bt_dac_control(1);
+    else shelf_audio_command("next");
+}
+
+static void ls_free_cover(void)
+{
+    if (g_ls_mbg_img) lv_image_set_src(g_ls_mbg_img, NULL);
+    if (g_ls_mthumb) lv_image_set_src(g_ls_mthumb, NULL);
+    if (g_ls_cover_px) {
+        lv_image_cache_drop(&g_ls_cover_dsc);
+        free(g_ls_cover_px);
+        g_ls_cover_px = NULL;
+    }
+    memset(&g_ls_cover_dsc, 0, sizeof(g_ls_cover_dsc));
+    g_ls_cover_key[0] = '\0';
+}
+
+static void ls_sync_cover(const char * key, bool is_bt_file, const char * path)
+{
+    if (!g_ls_mbg_img && !g_ls_mthumb) return;
+    if (!key || !key[0]) {
+        ls_free_cover();
+        if (g_ls_mbg_img) lv_obj_add_flag(g_ls_mbg_img, LV_OBJ_FLAG_HIDDEN);
+        if (g_ls_mthumb) lv_obj_add_flag(g_ls_mthumb, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    if (strcmp(key, g_ls_cover_key) == 0) return;
+    ls_free_cover();
+    snprintf(g_ls_cover_key, sizeof(g_ls_cover_key), "%s", key);
+
+    if (is_bt_file && path && path[0]) {
+        snprintf(g_ls_bt_art_src, sizeof(g_ls_bt_art_src), "S:%s", path);
+        if (g_ls_mbg_img) {
+            lv_image_set_src(g_ls_mbg_img, g_ls_bt_art_src);
+            lv_obj_remove_flag(g_ls_mbg_img, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (g_ls_mthumb) {
+            lv_image_set_src(g_ls_mthumb, g_ls_bt_art_src);
+            lv_obj_remove_flag(g_ls_mthumb, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+
+    if (!path || !path[0]) return;
+    uint8_t * src = NULL;
+    size_t src_sz = 0;
+    bool is_jpg = false;
+    if (!shelf_cover_load_source(path, &src, &src_sz, &is_jpg) || !src) return;
+    if (!is_jpg) { free(src); return; }
+    int side = g_ls_mbg_img ? 200 : 88;
+    uint16_t * px = (uint16_t *) malloc((size_t) side * (size_t) side * sizeof(uint16_t));
+    if (!px) { free(src); return; }
+    bool ok = shelf_cover_decode_jpeg_mem(src, src_sz, side, px);
+    free(src);
+    if (!ok) { free(px); return; }
+    g_ls_cover_px = px;
+    memset(&g_ls_cover_dsc, 0, sizeof(g_ls_cover_dsc));
+    g_ls_cover_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_ls_cover_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    g_ls_cover_dsc.header.w = (uint32_t) side;
+    g_ls_cover_dsc.header.h = (uint32_t) side;
+    g_ls_cover_dsc.header.stride = (uint32_t) side * 2;
+    g_ls_cover_dsc.data_size = (uint32_t) side * (uint32_t) side * 2;
+    g_ls_cover_dsc.data = (const uint8_t *) px;
+    if (g_ls_mbg_img) {
+        lv_image_set_src(g_ls_mbg_img, &g_ls_cover_dsc);
+        lv_obj_remove_flag(g_ls_mbg_img, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ls_mthumb) {
+        lv_image_set_src(g_ls_mthumb, &g_ls_cover_dsc);
+        lv_obj_remove_flag(g_ls_mthumb, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void apply_clock_layout(void)
+{
+    if (!g_ls_time || !g_ls_date) return;
+    if (g_ls_time2) lv_obj_add_flag(g_ls_time2, LV_OBJ_FLAG_HIDDEN);
+
+    if (g_ls_clock_style == SHELF_LS_CLOCK_CENTER_LIGHT) {
+        set_font(g_ls_time, g_font_48 ? g_font_48 : g_font_40);
+        lv_obj_set_style_text_opa(g_ls_time, 238, 0);
+        lv_obj_set_style_text_align(g_ls_time, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_time, 0, 148);
+        lv_obj_set_size(g_ls_time, SHELF_W, 74);
+
+        set_font(g_ls_date, g_font_14);
+        lv_obj_set_style_text_align(g_ls_date, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_date, 0, 224);
+        lv_obj_set_size(g_ls_date, SHELF_W, 24);
+    } else if (g_ls_clock_style == SHELF_LS_CLOCK_CENTER_STACKED) {
+        set_font(g_ls_time, g_font_72 ? g_font_72 : g_font_48);
+        lv_obj_set_style_text_opa(g_ls_time, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_align(g_ls_time, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_time, 0, 108);
+        lv_obj_set_size(g_ls_time, SHELF_W, 86);
+        if (g_ls_time2) {
+            lv_obj_remove_flag(g_ls_time2, LV_OBJ_FLAG_HIDDEN);
+            set_font(g_ls_time2, g_font_72 ? g_font_72 : g_font_48);
+            lv_obj_set_style_text_align(g_ls_time2, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_pos(g_ls_time2, 0, 188);
+            lv_obj_set_size(g_ls_time2, SHELF_W, 86);
+        }
+        set_font(g_ls_date, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_align(g_ls_date, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_date, 0, 286);
+        lv_obj_set_size(g_ls_date, SHELF_W, 28);
+    } else if (g_ls_clock_style == SHELF_LS_CLOCK_BOTTOM_LEFT) {
+        int base_y = g_ls_music_on ? 540 : 600;
+        set_font(g_ls_time, g_font_72 ? g_font_72 : g_font_48);
+        lv_obj_set_style_text_opa(g_ls_time, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_align(g_ls_time, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_pos(g_ls_time, 28, base_y);
+        lv_obj_set_size(g_ls_time, SHELF_W - 56, 86);
+
+        set_font(g_ls_date, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_align(g_ls_date, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_pos(g_ls_date, 30, base_y + 88);
+        lv_obj_set_size(g_ls_date, SHELF_W - 60, 28);
+    } else {
+        /* SHELF_LS_CLOCK_CENTER_BOLD */
+        set_font(g_ls_time, g_font_72 ? g_font_72 : g_font_40);
+        lv_obj_set_style_text_opa(g_ls_time, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_align(g_ls_time, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_time, 0, 146);
+        lv_obj_set_size(g_ls_time, SHELF_W, 96);
+
+        set_font(g_ls_date, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_align(g_ls_date, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_ls_date, 0, 248);
+        lv_obj_set_size(g_ls_date, SHELF_W, 28);
+    }
+}
+
+static lv_obj_t * ls_ctrl_btn(lv_obj_t * parent, int x, int y, int sz,
+                              const char * icon, lv_event_cb_t cb, bool pill,
+                              lv_obj_t ** out_ic)
+{
+    lv_obj_t * b = ls_obj(parent, x, y, pill ? sz + 14 : sz, sz);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(b, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_radius(b, pill ? sz / 2 : 16, 0);
+    if (pill) {
+        lv_obj_set_style_bg_color(b, lv_color_hex(0xF6DCE6), 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    } else {
+        lv_obj_set_style_bg_color(b, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(b, 0, 0);
+        lv_obj_set_style_bg_opa(b, 36, LV_PART_MAIN | LV_STATE_PRESSED);
+    }
+    lv_obj_add_event_cb(b, cb, LV_EVENT_SHORT_CLICKED, NULL);
+    int isz = pill ? 28 : 26;
+    lv_obj_t * ic = shelf_icon_create(b, icon, ((pill ? sz + 14 : sz) - isz) / 2,
+                                      (sz - isz) / 2, isz);
+    lv_obj_set_style_image_recolor(ic, pill ? lv_color_hex(0x462234) : lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+    if (out_ic) *out_ic = ic;
+    return b;
+}
+
+static void rebuild_music_card(void)
+{
+    if (!g_ls_root) return;
+    ls_free_cover();
+    if (g_ls_mcard) {
+        lv_obj_delete(g_ls_mcard);
+        g_ls_mcard = NULL;
+    }
+    g_ls_mbg_img = NULL;
+    g_ls_mscrim = NULL;
+    g_ls_mthumb = NULL;
+    g_ls_mtitle = NULL;
+    g_ls_martist = NULL;
+    g_ls_mplay_ic = NULL;
+    g_ls_mprog_bg = NULL;
+    g_ls_mprog_fill = NULL;
+    g_ls_built_mstyle = g_ls_music_style;
+    if (!g_ls_music_on) return;
+
+    int top_y = (g_ls_clock_style == SHELF_LS_CLOCK_BOTTOM_LEFT) ? 280 : 410;
+
+    if (g_ls_music_style == SHELF_LS_MUSIC_COVER ||
+        g_ls_music_style == SHELF_LS_MUSIC_COVER_WIDE) {
+        bool wide = (g_ls_music_style == SHELF_LS_MUSIC_COVER_WIDE);
+        int cw = wide ? 448 : 416;
+        int ch = wide ? 196 : 164;
+        int cx = (SHELF_W - cw) / 2;
+        g_ls_mcard = ls_obj(g_ls_root, cx, top_y, cw, ch);
+        lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_ls_mcard, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(g_ls_mcard, lv_color_hex(0x282342), 0);
+        lv_obj_set_style_bg_grad_color(g_ls_mcard, lv_color_hex(0x110E1E), 0);
+        lv_obj_set_style_bg_grad_dir(g_ls_mcard, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_opa(g_ls_mcard, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(g_ls_mcard, 28, 0);
+        lv_obj_set_style_clip_corner(g_ls_mcard, true, 0);
+
+        g_ls_mbg_img = lv_image_create(g_ls_mcard);
+        lv_obj_set_pos(g_ls_mbg_img, 0, 0);
+        lv_obj_set_size(g_ls_mbg_img, cw, ch);
+        lv_image_set_inner_align(g_ls_mbg_img, LV_IMAGE_ALIGN_COVER);
+        lv_obj_clear_flag(g_ls_mbg_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(g_ls_mbg_img, LV_OBJ_FLAG_HIDDEN);
+
+        g_ls_mscrim = ls_obj(g_ls_mcard, 0, 0, cw, ch);
+        lv_obj_set_style_bg_color(g_ls_mscrim, lv_color_hex(0x0B0C14), 0);
+        lv_obj_set_style_bg_opa(g_ls_mscrim, 145, 0);
+
+        g_ls_mtitle = lv_label_create(g_ls_mcard);
+        set_font(g_ls_mtitle, wide ? (g_font_24 ? g_font_24 : g_font_18)
+                                   : (g_font_18 ? g_font_18 : g_font_14));
+        lv_obj_set_style_text_color(g_ls_mtitle, lv_color_white(), 0);
+        lv_label_set_long_mode(g_ls_mtitle, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_mtitle, 22, wide ? 36 : 26);
+        lv_obj_set_size(g_ls_mtitle, cw - 124, wide ? 32 : 26);
+
+        g_ls_martist = lv_label_create(g_ls_mcard);
+        set_font(g_ls_martist, wide ? (g_font_18 ? g_font_18 : g_font_14) : g_font_14);
+        lv_obj_set_style_text_color(g_ls_martist, lv_color_hex(0xD8D2E8), 0);
+        lv_label_set_long_mode(g_ls_martist, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_martist, 22, wide ? 74 : 56);
+        lv_obj_set_size(g_ls_martist, cw - 124, 24);
+
+        /* Play pill on right (NO queue button on lockscreen) */
+        ls_ctrl_btn(g_ls_mcard, cw - 86, wide ? 44 : 32, 50,
+                    "play_arrow_fill", ls_play_cb, true, &g_ls_mplay_ic);
+
+        int bar_y = wide ? 142 : 114;
+        ls_ctrl_btn(g_ls_mcard, 16, bar_y - 12, 40, "skip_previous_fill", ls_prev_cb, false, NULL);
+        ls_ctrl_btn(g_ls_mcard, cw - 56, bar_y - 12, 40, "skip_next_fill", ls_next_cb, false, NULL);
+
+        g_ls_mprog_bg = ls_obj(g_ls_mcard, 66, bar_y + 6, cw - 132, 4);
+        lv_obj_set_style_bg_color(g_ls_mprog_bg, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_ls_mprog_bg, 68, 0);
+        lv_obj_set_style_radius(g_ls_mprog_bg, 2, 0);
+        g_ls_mprog_fill = ls_obj(g_ls_mprog_bg, 0, 0, 0, 4);
+        lv_obj_set_style_bg_color(g_ls_mprog_fill, lv_color_hex(0xF6DCE6), 0);
+        lv_obj_set_style_bg_opa(g_ls_mprog_fill, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(g_ls_mprog_fill, 2, 0);
+    } else if (g_ls_music_style == SHELF_LS_MUSIC_GLASS_BAR) {
+        /* Translucent pill bar matching former "上滑解锁" glass texture */
+        g_ls_mcard = ls_obj(g_ls_root, 24, top_y + 34, 432, 82);
+        lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_ls_mcard, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(g_ls_mcard, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_ls_mcard, 24, 0);
+        lv_obj_set_style_border_width(g_ls_mcard, 1, 0);
+        lv_obj_set_style_border_color(g_ls_mcard, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(g_ls_mcard, 48, 0);
+        lv_obj_set_style_radius(g_ls_mcard, 41, 0);
+
+        g_ls_mtitle = lv_label_create(g_ls_mcard);
+        set_font(g_ls_mtitle, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(g_ls_mtitle, lv_color_white(), 0);
+        lv_label_set_long_mode(g_ls_mtitle, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_mtitle, 26, 18);
+        lv_obj_set_size(g_ls_mtitle, 224, 24);
+
+        g_ls_martist = lv_label_create(g_ls_mcard);
+        set_font(g_ls_martist, g_font_12);
+        lv_obj_set_style_text_color(g_ls_martist, lv_color_hex(0xDDE4F4), 0);
+        lv_label_set_long_mode(g_ls_martist, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_martist, 26, 46);
+        lv_obj_set_size(g_ls_martist, 224, 18);
+
+        ls_ctrl_btn(g_ls_mcard, 262, 19, 44, "skip_previous_fill", ls_prev_cb, false, NULL);
+        ls_ctrl_btn(g_ls_mcard, 314, 19, 44, "play_arrow_fill", ls_play_cb, false, &g_ls_mplay_ic);
+        ls_ctrl_btn(g_ls_mcard, 366, 19, 44, "skip_next_fill", ls_next_cb, false, NULL);
+    } else if (g_ls_music_style == SHELF_LS_MUSIC_BLUR_COVER) {
+        /* Higher-opacity frosted glass card with square album thumbnail */
+        g_ls_mcard = ls_obj(g_ls_root, 24, top_y + 10, 432, 148);
+        lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_ls_mcard, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(g_ls_mcard, lv_color_hex(0x231E34), 0);
+        lv_obj_set_style_bg_opa(g_ls_mcard, 196, 0);
+        lv_obj_set_style_border_width(g_ls_mcard, 1, 0);
+        lv_obj_set_style_border_color(g_ls_mcard, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(g_ls_mcard, 56, 0);
+        lv_obj_set_style_radius(g_ls_mcard, 28, 0);
+
+        lv_obj_t * tbox = ls_obj(g_ls_mcard, 18, 22, 104, 104);
+        lv_obj_set_style_bg_color(tbox, lv_color_hex(0x3B3354), 0);
+        lv_obj_set_style_bg_opa(tbox, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(tbox, 18, 0);
+        lv_obj_set_style_clip_corner(tbox, true, 0);
+        lv_obj_t * mic = shelf_icon_create(tbox, "music_note", 34, 34, 36);
+        lv_obj_set_style_image_recolor(mic, lv_color_hex(0xD0C5E8), 0);
+        lv_obj_set_style_image_recolor_opa(mic, LV_OPA_COVER, 0);
+
+        g_ls_mthumb = lv_image_create(tbox);
+        lv_obj_set_pos(g_ls_mthumb, 0, 0);
+        lv_obj_set_size(g_ls_mthumb, 104, 104);
+        lv_image_set_inner_align(g_ls_mthumb, LV_IMAGE_ALIGN_COVER);
+        lv_obj_clear_flag(g_ls_mthumb, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(g_ls_mthumb, LV_OBJ_FLAG_HIDDEN);
+
+        g_ls_mtitle = lv_label_create(g_ls_mcard);
+        set_font(g_ls_mtitle, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(g_ls_mtitle, lv_color_white(), 0);
+        lv_label_set_long_mode(g_ls_mtitle, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_mtitle, 138, 22);
+        lv_obj_set_size(g_ls_mtitle, 274, 26);
+
+        g_ls_martist = lv_label_create(g_ls_mcard);
+        set_font(g_ls_martist, g_font_14);
+        lv_obj_set_style_text_color(g_ls_martist, lv_color_hex(0xC9C2DC), 0);
+        lv_label_set_long_mode(g_ls_martist, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_martist, 138, 52);
+        lv_obj_set_size(g_ls_martist, 274, 22);
+
+        ls_ctrl_btn(g_ls_mcard, 148, 86, 44, "skip_previous_fill", ls_prev_cb, false, NULL);
+        ls_ctrl_btn(g_ls_mcard, 214, 86, 44, "play_arrow_fill", ls_play_cb, true, &g_ls_mplay_ic);
+        ls_ctrl_btn(g_ls_mcard, 294, 86, 44, "skip_next_fill", ls_next_cb, false, NULL);
+    } else {
+        /* SHELF_LS_MUSIC_BLUR_CLEAN: Higher-opacity frosted glass without cover */
+        g_ls_mcard = ls_obj(g_ls_root, 24, top_y + 16, 432, 136);
+        lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_ls_mcard, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(g_ls_mcard, lv_color_hex(0x231E34), 0);
+        lv_obj_set_style_bg_opa(g_ls_mcard, 204, 0);
+        lv_obj_set_style_border_width(g_ls_mcard, 1, 0);
+        lv_obj_set_style_border_color(g_ls_mcard, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(g_ls_mcard, 56, 0);
+        lv_obj_set_style_radius(g_ls_mcard, 28, 0);
+
+        g_ls_mtitle = lv_label_create(g_ls_mcard);
+        set_font(g_ls_mtitle, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(g_ls_mtitle, lv_color_white(), 0);
+        lv_obj_set_style_text_align(g_ls_mtitle, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(g_ls_mtitle, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_mtitle, 24, 18);
+        lv_obj_set_size(g_ls_mtitle, 384, 26);
+
+        g_ls_martist = lv_label_create(g_ls_mcard);
+        set_font(g_ls_martist, g_font_14);
+        lv_obj_set_style_text_color(g_ls_martist, lv_color_hex(0xC9C2DC), 0);
+        lv_obj_set_style_text_align(g_ls_martist, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(g_ls_martist, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(g_ls_martist, 24, 48);
+        lv_obj_set_size(g_ls_martist, 384, 22);
+
+        ls_ctrl_btn(g_ls_mcard, 106, 78, 44, "skip_previous_fill", ls_prev_cb, false, NULL);
+        ls_ctrl_btn(g_ls_mcard, 187, 78, 44, "play_arrow_fill", ls_play_cb, true, &g_ls_mplay_ic);
+        ls_ctrl_btn(g_ls_mcard, 282, 78, 44, "skip_next_fill", ls_next_cb, false, NULL);
+    }
+    lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void update_labels(void)
@@ -87,15 +545,29 @@ static void update_labels(void)
     struct tm tm;
     localtime_r(&now, &tm);
     char buf[64];
-    if (tm.tm_year + 1900 < 2020) {
-        if (g_ls_time) lv_label_set_text(g_ls_time, "--:--");
-        if (g_ls_date) lv_label_set_text(g_ls_date, "等待系统时间");
-    } else {
+    bool valid_time = (tm.tm_year + 1900 >= 2020);
+    if (g_ls_clock_style == SHELF_LS_CLOCK_CENTER_STACKED) {
         if (g_ls_time) {
-            snprintf(buf, sizeof(buf), "%02d:%02d", tm.tm_hour, tm.tm_min);
+            snprintf(buf, sizeof(buf), valid_time ? "%02d" : "--", tm.tm_hour);
             lv_label_set_text(g_ls_time, buf);
         }
-        if (g_ls_date) {
+        if (g_ls_time2) {
+            snprintf(buf, sizeof(buf), valid_time ? "%02d" : "--", tm.tm_min);
+            lv_label_set_text(g_ls_time2, buf);
+        }
+    } else {
+        if (g_ls_time) {
+            if (!valid_time) lv_label_set_text(g_ls_time, "--:--");
+            else {
+                snprintf(buf, sizeof(buf), "%02d:%02d", tm.tm_hour, tm.tm_min);
+                lv_label_set_text(g_ls_time, buf);
+            }
+        }
+    }
+    if (g_ls_date) {
+        if (!valid_time) {
+            lv_label_set_text(g_ls_date, "等待系统时间");
+        } else {
             static const char * const wd[] = { "日", "一", "二", "三", "四", "五", "六" };
             snprintf(buf, sizeof(buf), "%d年%d月%d日 星期%s",
                      tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd[tm.tm_wday % 7]);
@@ -120,21 +592,48 @@ static void update_labels(void)
         lv_label_set_text(g_ls_batt, text);
         lv_obj_set_style_text_color(g_ls_batt, lv_color_hex(col), 0);
     }
-    if (g_ls_music) {
-        shelf_audio_state_t st;
-        memset(&st, 0, sizeof(st));
-        if (shelf_audio_read_state(&st) &&
-            (st.state == SHELF_AUDIO_PLAYING || st.state == SHELF_AUDIO_PAUSED) &&
-            st.title[0]) {
-            char m[256];
-            snprintf(m, sizeof(m), "%s · %s",
-                     st.state == SHELF_AUDIO_PLAYING ? "正在播放" : "已暂停", st.title);
-            lv_label_set_text(g_ls_music, m);
-            lv_obj_remove_flag(g_ls_music, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(g_ls_music, LV_OBJ_FLAG_HIDDEN);
-        }
+
+    if (!g_ls_music_on) {
+        if (g_ls_mcard) lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
+        return;
     }
+    if (!g_ls_mcard || g_ls_built_mstyle != g_ls_music_style) rebuild_music_card();
+    if (!g_ls_mcard) return;
+
+    shelf_bt_state_t bt;
+    bool bt_np = ls_bt_active(&bt);
+    shelf_audio_state_t st;
+    memset(&st, 0, sizeof(st));
+    bool local_np = !bt_np && shelf_audio_read_state(&st) &&
+                    (st.state == SHELF_AUDIO_PLAYING || st.state == SHELF_AUDIO_PAUSED) &&
+                    st.title[0];
+    if (!bt_np && !local_np) {
+        lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
+
+    const char * title = bt_np ? (bt.dac_title[0] ? bt.dac_title : "蓝牙音频") : st.title;
+    const char * artist = bt_np ? (bt.dac_artist[0] ? bt.dac_artist :
+                                   (bt.conn_name[0] ? bt.conn_name : "蓝牙DAC"))
+                                : (st.artist[0] ? st.artist : "Shelf 音乐");
+    bool playing = bt_np ? (strcasecmp(bt.dac_status, "playing") == 0)
+                         : (st.state == SHELF_AUDIO_PLAYING);
+    uint64_t dur = bt_np ? bt.dac_duration_ms : st.duration_ms;
+    uint64_t pos = bt_np ? bt.dac_position_ms : st.position_ms;
+
+    if (g_ls_mtitle) lv_label_set_text(g_ls_mtitle, title);
+    if (g_ls_martist) lv_label_set_text(g_ls_martist, artist);
+    if (g_ls_mplay_ic) shelf_icon_set(g_ls_mplay_ic, playing ? "pause_fill" : "play_arrow_fill");
+    if (g_ls_mprog_bg && g_ls_mprog_fill) {
+        int bw = (int) lv_obj_get_width(g_ls_mprog_bg);
+        int pw = (dur > 0) ? (int) (pos * (uint64_t) bw / dur) : 0;
+        if (pw < 0) pw = 0;
+        if (pw > bw) pw = bw;
+        lv_obj_set_width(g_ls_mprog_fill, pw);
+    }
+    if (bt_np) ls_sync_cover(bt.dac_art_path[0] ? bt.dac_art_path : NULL, true, bt.dac_art_path);
+    else ls_sync_cover(st.path[0] ? st.path : NULL, false, st.path);
 }
 
 void shelf_lockscreen_update(const shelf_battery_state_t * bst)
@@ -172,6 +671,7 @@ static void show_immediate(bool show)
         lv_obj_remove_flag(g_ls_root, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_ls_root);
         g_ls_visible = true;
+        apply_clock_layout();
         update_labels();
     } else {
         lv_anim_delete(g_ls_root, anim_y_cb);
@@ -241,7 +741,7 @@ static void lock_drag_cb(lv_event_t * e)
         if (!g_ls_dragging) return;
         g_ls_dragging = false;
         int y = (int) lv_obj_get_y(g_ls_root);
-        if (y <= -160) begin_unlock();
+        if (y <= -140) begin_unlock();
         else lock_snap_back();
     }
 }
@@ -289,70 +789,32 @@ void shelf_lockscreen_init(void)
     lv_obj_add_event_cb(g_ls_root, lock_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(g_ls_root, lock_backdrop_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    lv_obj_t * glow1 = ls_obj(g_ls_root, -170, -160, 460, 460);
-    lv_obj_set_style_radius(glow1, 230, 0);
-    lv_obj_set_style_bg_color(glow1, lv_color_hex(0x2F6BFF), 0);
-    lv_obj_set_style_bg_opa(glow1, 28, 0);
-    lv_obj_clear_flag(glow1, LV_OBJ_FLAG_CLICKABLE);
-
-    lv_obj_t * glow2 = ls_obj(g_ls_root, 230, 520, 430, 430);
-    lv_obj_set_style_radius(glow2, 215, 0);
-    lv_obj_set_style_bg_color(glow2, lv_color_hex(0x7C4DFF), 0);
-    lv_obj_set_style_bg_opa(glow2, 22, 0);
-    lv_obj_clear_flag(glow2, LV_OBJ_FLAG_CLICKABLE);
-
-    lv_obj_t * tag = lv_label_create(g_ls_root);
-    lv_label_set_text(tag, "已锁定 · SHELF");
-    set_font(tag, g_font_12);
-    lv_obj_set_style_text_color(tag, lv_color_hex(0xDDE7F7), 0);
-    lv_obj_set_style_text_opa(tag, 170, 0);
-    lv_obj_set_style_text_align(tag, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(tag, 0, 70);
-    lv_obj_set_size(tag, SHELF_W, 20);
-
     g_ls_batt = lv_label_create(g_ls_root);
     lv_label_set_text(g_ls_batt, "");
     set_font(g_ls_batt, g_font_12);
     lv_obj_set_style_text_color(g_ls_batt, lv_color_hex(0xE8ECF5), 0);
     lv_obj_set_style_text_align(g_ls_batt, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(g_ls_batt, 300, 40);
+    lv_obj_set_pos(g_ls_batt, 300, 34);
     lv_obj_set_size(g_ls_batt, 156, 22);
 
     g_ls_time = lv_label_create(g_ls_root);
     lv_label_set_text(g_ls_time, "--:--");
-    set_font(g_ls_time, g_font_72 ? g_font_72 : g_font_40);
     lv_obj_set_style_text_color(g_ls_time, lv_color_white(), 0);
-    lv_obj_set_style_text_align(g_ls_time, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_ls_time, 0, 170);
-    lv_obj_set_size(g_ls_time, SHELF_W, 112);
+
+    g_ls_time2 = lv_label_create(g_ls_root);
+    lv_label_set_text(g_ls_time2, "");
+    lv_obj_set_style_text_color(g_ls_time2, lv_color_hex(0xE6DCFF), 0);
+    lv_obj_add_flag(g_ls_time2, LV_OBJ_FLAG_HIDDEN);
 
     g_ls_date = lv_label_create(g_ls_root);
     lv_label_set_text(g_ls_date, "");
-    set_font(g_ls_date, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(g_ls_date, lv_color_hex(0xC8D5EA), 0);
-    lv_obj_set_style_text_align(g_ls_date, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_ls_date, 0, 300);
-    lv_obj_set_size(g_ls_date, SHELF_W, 28);
+    lv_obj_set_style_text_color(g_ls_date, lv_color_hex(0xDDE4F4), 0);
 
-    g_ls_music = lv_label_create(g_ls_root);
-    lv_label_set_text(g_ls_music, "");
-    set_font(g_ls_music, g_font_14);
-    lv_obj_set_style_text_color(g_ls_music, lv_color_hex(0xB8C7DE), 0);
-    lv_label_set_long_mode(g_ls_music, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(g_ls_music, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_ls_music, 32, 520);
-    lv_obj_set_size(g_ls_music, SHELF_W - 64, 22);
-    lv_obj_add_flag(g_ls_music, LV_OBJ_FLAG_HIDDEN);
-
-    g_ls_hint = ls_obj(g_ls_root, 120, 672, 240, 54);
+    /* Clean borderless floating "上滑解锁" text (no translucent pill box). */
+    g_ls_hint = ls_obj(g_ls_root, 120, 722, 240, 40);
     lv_obj_add_flag(g_ls_hint, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_ls_hint, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(g_ls_hint, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(g_ls_hint, 20, 0);
-    lv_obj_set_style_border_width(g_ls_hint, 1, 0);
-    lv_obj_set_style_border_color(g_ls_hint, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(g_ls_hint, 36, 0);
-    lv_obj_set_style_radius(g_ls_hint, 27, 0);
+    lv_obj_set_style_bg_opa(g_ls_hint, LV_OPA_TRANSP, 0);
     lv_obj_add_event_cb(g_ls_hint, unlock_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESSING, NULL);
@@ -362,21 +824,24 @@ void shelf_lockscreen_init(void)
     lv_label_set_text(hl, "上滑解锁");
     set_font(hl, g_font_14);
     lv_obj_set_style_text_color(hl, lv_color_white(), 0);
+    lv_obj_set_style_text_opa(hl, 180, 0);
     lv_obj_center(hl);
 
-    lv_obj_t * bar = ls_obj(g_ls_root, (SHELF_W - 140) / 2, 770, 140, 5);
+    lv_obj_t * bar = ls_obj(g_ls_root, (SHELF_W - 130) / 2, 774, 130, 5);
     lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(bar, 150, 0);
     lv_obj_set_style_radius(bar, 3, 0);
 
+    apply_clock_layout();
+    rebuild_music_card();
     shelf_lockscreen_refresh_wallpaper();
     show_immediate(false);
 }
 
 void shelf_lockscreen_set_locked(bool locked)
 {
-    g_ls_locked = locked;
-    if (!locked && g_ls_visible) show_immediate(false);
+    g_ls_locked = locked && g_ls_master;
+    if (!g_ls_locked && g_ls_visible) show_immediate(false);
 }
 
 bool shelf_lockscreen_is_locked(void)
@@ -387,13 +852,14 @@ bool shelf_lockscreen_is_locked(void)
 void shelf_lockscreen_show(bool show)
 {
     if (!g_ls_inited) return;
+    if (show && !g_ls_master) return;
     if (show) show_immediate(true);
     else show_immediate(false);
 }
 
 void shelf_lockscreen_lock_now(void)
 {
-    if (!g_ls_inited) return;
+    if (!g_ls_inited || !g_ls_master) return;
     g_ls_locked = true;
     show_immediate(true);
     shelf_log("lockscreen: locked");

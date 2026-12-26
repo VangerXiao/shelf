@@ -7,13 +7,20 @@
 #include "shelf_notify_ui.h"
 #include "shelf_drawer.h"
 #include "shelf_ime.h"
+#include "shelf_lyrics.h"
+#include "shelf_wps_xml.h"
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
 #include "shelf_otg.h"
 #include "shelf_gallery.h"
 #include "shelf_lockscreen.h"
+#include "shelf_ui_config.h"
+#include "shelf_vol_hud.h"
 
 void shelf_settings_preview_scroll(int y);
+void shelf_preview_edit_mode(bool on);
+void shelf_preview_widget_picker(bool show);
+void shelf_preview_add_demo_widgets(void);
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -257,6 +264,132 @@ int main(int argc, char ** argv)
 
     shelf_ui_init(disp);
 
+    if (strcmp(only, "home-status-dock") == 0) {
+        shelf_preview_show_page(0);
+        advance(300);
+        save(dir, "home_status_dock.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "home-edit-mode") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_edit_mode(true);
+        advance(200);
+        save(dir, "home_edit_mode.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "home-widget-picker") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_edit_mode(true);
+        shelf_preview_widget_picker(true);
+        advance(400);
+        save(dir, "home_widget_picker.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "home-widgets-page") == 0) {
+        shelf_preview_add_demo_widgets();
+        shelf_preview_show_page(1);
+        advance(400);
+        save(dir, "home_widgets_p1.raw");
+        shelf_preview_show_page(2);
+        advance(400);
+        save(dir, "home_widgets_p2.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "vol-hud-mid") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_vol_hud_preview(3, 68);
+        advance(200);
+        save(dir, "vol_hud_mid.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "home-m3-tonal") == 0 || strcmp(only, "home-m3-vibrant") == 0) {
+        bool vibrant = strcmp(only, "home-m3-vibrant") == 0;
+        shelf_ui_set_icon_pack(vibrant ? "m3_vibrant" : "m3_tonal");
+        shelf_ui_refresh_icons();
+        shelf_preview_show_page(0);
+        advance(300);
+        save(dir, vibrant ? "home_m3_vibrant.raw" : "home_m3_tonal.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-icon-packs") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label("图标包");
+        advance(600);
+        save(dir, "settings_icon_packs.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-wifi-busy") == 0 || strcmp(only, "settings-bt-busy") == 0) {
+        if (strcmp(only, "settings-wifi-busy") == 0) {
+            shelf_wifi_state_t ws;
+            memset(&ws, 0, sizeof(ws));
+            ws.enabled = true;
+            ws.busy = true;
+            snprintf(ws.message, sizeof(ws.message), "正在启用 WLAN…");
+            shelf_wifi_preview_set(&ws);
+            shelf_preview_show_page(0);
+            advance(200);
+            shelf_preview_open_app("settings");
+            advance(800);
+            click_label("WLAN");
+            advance(500);
+            save(dir, "settings_wifi_busy.raw");
+        } else {
+            shelf_bt_state_t bs;
+            memset(&bs, 0, sizeof(bs));
+            bs.enabled = true;
+            bs.adapter_present = true;
+            bs.busy = true;
+            snprintf(bs.message, sizeof(bs.message), "正在开启蓝牙…");
+            shelf_bt_preview_set(&bs);
+            shelf_preview_show_page(0);
+            advance(200);
+            shelf_preview_open_app("settings");
+            advance(800);
+            click_label("蓝牙");
+            advance(500);
+            save(dir, "settings_bt_busy.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "drawer-m3") == 0 || strcmp(only, "drawer-m3-reorder") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_drawer_open();
+        advance(400);
+        if (strcmp(only, "drawer-m3-reorder") == 0) {
+            shelf_drawer_preview_reorder(0);
+            advance(200);
+            save(dir, "drawer_m3_reorder.raw");
+        } else {
+            save(dir, "drawer_m3.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "vol-hud-wide") == 0 || strcmp(only, "vol-hud-thin") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        bool thin = strcmp(only, "vol-hud-thin") == 0;
+        shelf_vol_hud_preview(thin ? 2 : 1, thin ? 42 : 68);
+        advance(200);
+        save(dir, thin ? "vol_hud_thin.raw" : "vol_hud_wide.raw");
+        return 0;
+    }
+
     if (strcmp(only, "home-cc") == 0) {
         shelf_preview_show_page(0);
         advance(200);
@@ -282,12 +415,38 @@ int main(int argc, char ** argv)
     }
 
     if (strcmp(only, "app-swipe-nav") == 0) {
+        write_fake_playing_state();
         shelf_preview_show_page(0);
         advance(200);
-        shelf_preview_open_app("music");
-        advance(2000);
-        fake_swipe_up(240, 720, 580);
-        advance(1000);
+        for (int iter = 0; iter < 3; iter++) {
+            shelf_preview_open_app("music");
+            advance(1000);
+            shelf_music_ui_preview_wps();
+            advance(500);
+            click_at(240, 300);
+            if (iter == 0) {
+                /* Mid-animation close while lyrics open is in flight */
+                advance(80);
+                shelf_ui_app_gesture(LV_DIR_TOP);
+                advance(700);
+            } else if (iter == 1) {
+                /* Dismiss WPS back to Music home, then real swipe-up to desktop */
+                advance(400);
+                click_at(240, 300);
+                advance(400);
+                click_at(32, 72);
+                advance(400);
+                fake_swipe_up(240, 720, 560);
+                advance(700);
+            } else {
+                /* Tap again to close lyrics, then mid-animation swipe-up */
+                advance(400);
+                click_at(240, 300);
+                advance(80);
+                shelf_ui_app_gesture(LV_DIR_TOP);
+                advance(700);
+            }
+        }
         save(dir, "app_swipe_nav.raw");
         return 0;
     }
@@ -355,13 +514,32 @@ int main(int argc, char ** argv)
         return 0;
     }
 
-    if (strcmp(only, "settings-music-ui") == 0 ||
-        strcmp(only, "settings-music-ui-qq") == 0) {
+    if (strcmp(only, "settings-developer") == 0 ||
+        strcmp(only, "settings-developer-scrolled") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        open_settings_item("音乐与界面", "音乐界面");
+        click_label("开发者选项");
+        advance(800);
+        if (strcmp(only, "settings-developer-scrolled") == 0) {
+            shelf_settings_preview_scroll(260);
+            advance(400);
+            save(dir, "settings_developer_scrolled.raw");
+        } else {
+            save(dir, "settings_developer.raw");
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "settings-music-ui") == 0 ||
+        strcmp(only, "settings-music-ui-qq") == 0 ||
+        strcmp(only, "settings-music-ui-scrolled") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label("音乐界面");
         advance(800);
         if (strcmp(only, "settings-music-ui-qq") == 0) {
             lv_obj_t * row = find_label(lv_screen_active(), "QQ 音乐风格");
@@ -369,9 +547,26 @@ int main(int argc, char ** argv)
                 lv_obj_send_event(lv_obj_get_parent(row), LV_EVENT_SHORT_CLICKED, NULL);
             advance(400);
             save(dir, "settings_music_ui_qq.raw");
+        } else if (strcmp(only, "settings-music-ui-scrolled") == 0) {
+            shelf_settings_preview_scroll(260);
+            advance(400);
+            save(dir, "settings_music_ui_scrolled.raw");
         } else {
             save(dir, "settings_music_ui.raw");
         }
+        return 0;
+    }
+
+    if (strcmp(only, "app-gallery-exit") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        for (int iter = 0; iter < 3; iter++) {
+            shelf_preview_open_app("photos");
+            advance(500);
+            shelf_ui_app_gesture(LV_DIR_TOP);
+            advance(600);
+        }
+        save(dir, "app_gallery_exit.raw");
         return 0;
     }
 
@@ -574,6 +769,32 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "wps-anim-frames") == 0) {
+        write_fake_playing_state();
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(900);
+        shelf_music_ui_preview_wps();
+        advance(500);
+        save(dir, "open_000.raw");
+        click_at(240, 300);
+        advance(16);
+        save(dir, "open_016.raw");
+        advance(112);
+        save(dir, "open_128.raw");
+        advance(256);
+        save(dir, "open_384.raw");
+        click_at(64, 96);
+        advance(16);
+        save(dir, "close_016.raw");
+        advance(112);
+        save(dir, "close_128.raw");
+        advance(256);
+        save(dir, "close_384.raw");
+        return 0;
+    }
+
     if (strcmp(only, "music-wps-xml-cycle") == 0) {
         write_fake_playing_state();
         shelf_preview_show_page(0);
@@ -749,9 +970,7 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        click_label("连接");
-        advance(600);
-        click_label(strcmp(only, "settings-wifi") == 0 ? "无线网络" :
+        click_label(strcmp(only, "settings-wifi") == 0 ? "WLAN" :
                     (strcmp(only, "settings-bt") == 0 || strcmp(only, "settings-bt-dac") == 0) ? "蓝牙" :
                     "USB OTG");
         advance(600);
@@ -764,29 +983,71 @@ int main(int argc, char ** argv)
     }
 
     if (strcmp(only, "settings-wps") == 0 || strcmp(only, "settings-keys") == 0 ||
-        strcmp(only, "settings-search") == 0) {
+        strcmp(only, "settings-search") == 0 || strcmp(only, "settings-database") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
         if (strcmp(only, "settings-wps") == 0) {
-            click_label("音乐与界面");
-            advance(600);
             click_label("播放界面");
             advance(600);
             save(dir, "settings_wps.raw");
         } else if (strcmp(only, "settings-keys") == 0) {
-            click_label("系统");
-            advance(600);
             click_label("按键设置");
             advance(600);
             save(dir, "settings_keys.raw");
+        } else if (strcmp(only, "settings-database") == 0) {
+            click_label("数据库");
+            advance(600);
+            save(dir, "settings_database.raw");
         } else {
             lv_obj_t * ta = find_textarea(lv_screen_active());
             if (ta) lv_textarea_set_text(ta, "按键");
             advance(400);
             save(dir, "settings_search.raw");
         }
+        return 0;
+    }
+
+    if (strcmp(only, "gallery-rapid-swipe") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("photos");
+        advance(1000);
+        char p[8][64];
+        const char * paths[8];
+        for (int i = 0; i < 8; i++) {
+            snprintf(p[i], sizeof(p[i]), "/tmp/gswipe/img_%d.png", i + 1);
+            paths[i] = p[i];
+        }
+        shelf_gallery_open_viewer(paths, 8, 0);
+        advance(300);
+        if (!g_fake_ptr) {
+            g_fake_ptr = lv_indev_create();
+            lv_indev_set_type(g_fake_ptr, LV_INDEV_TYPE_POINTER);
+            lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
+            lv_indev_set_display(g_fake_ptr, lv_display_get_default());
+        }
+        /* 6 rapid consecutive left swipes back-to-back without waiting for full decode/settle */
+        for (int rep = 0; rep < 6; rep++) {
+            g_fake_ptr_x = 380;
+            g_fake_ptr_y = 400;
+            g_fake_ptr_auto_dx = 0;
+            g_fake_ptr_auto_dy = 0;
+            g_fake_ptr_down = true;
+            advance(16);
+            g_fake_ptr_x = 240;
+            advance(16);
+            g_fake_ptr_x = 120;
+            advance(16);
+            g_fake_ptr_down = false;
+            advance(48);
+            if (rep == 2) save(dir, "gswipe_mid.raw");
+        }
+        advance(900);
+        save(dir, "gswipe_end.raw");
+        click_at(40, 56);
+        advance(400);
         return 0;
     }
 
@@ -823,16 +1084,21 @@ int main(int argc, char ** argv)
                 lv_indev_set_read_cb(g_fake_ptr, fake_ptr_read);
                 lv_indev_set_display(g_fake_ptr, lv_display_get_default());
             }
-            g_fake_ptr_x = 400;
-            g_fake_ptr_y = 400;
-            g_fake_ptr_auto_dx = 0;
-            g_fake_ptr_auto_dy = 0;
-            g_fake_ptr_down = true;
-            advance(32);
-            g_fake_ptr_x = 160;
-            advance(32);
-            g_fake_ptr_down = false;
-            advance(500);
+            /* Rapid multi-flick: left -> left -> right (interrupting settle) */
+            for (int rep = 0; rep < 3; rep++) {
+                int x0 = (rep == 2) ? 100 : 400;
+                int x1 = (rep == 2) ? 380 : 120;
+                g_fake_ptr_x = x0;
+                g_fake_ptr_y = 400;
+                g_fake_ptr_auto_dx = 0;
+                g_fake_ptr_auto_dy = 0;
+                g_fake_ptr_down = true;
+                advance(32);
+                g_fake_ptr_x = x1;
+                advance(32);
+                g_fake_ptr_down = false;
+                advance(rep < 2 ? 80 : 500);
+            }
             save(dir, "gallery_flick.raw");
         } else {
             save(dir, "gallery_view.raw");
@@ -860,13 +1126,33 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "settings-wifi-off") == 0 || strcmp(only, "settings-bt-off") == 0) {
+        if (strcmp(only, "settings-wifi-off") == 0) {
+            shelf_wifi_state_t ws;
+            memset(&ws, 0, sizeof(ws));
+            ws.enabled = false;
+            shelf_wifi_preview_set(&ws);
+        } else {
+            shelf_bt_state_t bs;
+            memset(&bs, 0, sizeof(bs));
+            bs.enabled = false;
+            shelf_bt_preview_set(&bs);
+        }
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label(strcmp(only, "settings-wifi-off") == 0 ? "WLAN" : "蓝牙");
+        advance(600);
+        save(dir, strcmp(only, "settings-wifi-off") == 0 ? "settings_wifi_off.raw" : "settings_bt_off.raw");
+        return 0;
+    }
+
     if (strcmp(only, "settings-lock") == 0) {
         shelf_preview_show_page(0);
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        click_label("系统");
-        advance(600);
         click_label("锁屏");
         advance(600);
         save(dir, "settings_lock.raw");
@@ -964,6 +1250,569 @@ int main(int argc, char ** argv)
         shelf_preview_open_app("music");
         advance(700);
         save(dir, "app.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round10-all") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.dac_receiving = true;
+        bs.dac_phone_control = true;
+        bs.connected = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "夜曲");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "周杰伦");
+        snprintf(bs.dac_album, sizeof(bs.dac_album), "十一月的萧邦");
+        bs.dac_duration_ms = 225000;
+        bs.dac_position_ms = 64000;
+        shelf_bt_preview_set(&bs);
+
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+
+        /* 1 & 2. Gboard English + Chinese */
+        lv_obj_t * ta = find_textarea(lv_screen_active());
+        if (ta) {
+            shelf_ime_show(ta);
+            shelf_ime_preview_set_cn(false);
+            advance(250);
+            save(dir, "r10_gboard_en.raw");
+            shelf_ime_preview_set_cn(true);
+            advance(200);
+            save(dir, "r10_gboard_zh.raw");
+            shelf_ime_hide();
+            advance(150);
+        }
+
+        /* 3..7. Settings pages */
+        static const char * const pages[][2] = {
+            { "bt-dac",      "r10_bt_dac_on.raw" },
+            { "bt-settings", "r10_bt_settings.raw" },
+            { "bt-codec",    "r10_bt_codec.raw" },
+            { "personalize", "r10_personalize.raw" },
+            { "lock",        "r10_lock_settings.raw" },
+        };
+        for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+            shelf_settings_preview_page(pages[i][0]);
+            advance(450);
+            save(dir, pages[i][1]);
+        }
+
+        /* 8 & 9. Live Lockscreen (Center Bold + Cover card; Bottom-Left + Blur Cover card) */
+        shelf_lockscreen_clock_style_set(SHELF_LS_CLOCK_CENTER_BOLD);
+        shelf_lockscreen_music_enabled_set(true);
+        shelf_lockscreen_music_style_set(SHELF_LS_MUSIC_COVER);
+        shelf_lockscreen_lock_now();
+        advance(300);
+        save(dir, "r10_lockscreen_cover.raw");
+
+        shelf_lockscreen_clock_style_set(SHELF_LS_CLOCK_BOTTOM_LEFT);
+        shelf_lockscreen_music_style_set(SHELF_LS_MUSIC_BLUR_COVER);
+        advance(250);
+        save(dir, "r10_lockscreen_bl.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "bt-dac-wps") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.dac_receiving = true;
+        bs.dac_phone_control = true;
+        bs.connected = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "夜曲");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "周杰伦");
+        snprintf(bs.dac_album, sizeof(bs.dac_album), "十一月的萧邦");
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "一群嗜血的蚂蚁 被腐肉所吸引");
+        bs.dac_duration_ms = 225000;
+        bs.dac_position_ms = 52000;
+        shelf_bt_preview_set(&bs);
+
+        /* 1. Music Home with BT DAC active */
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(600);
+        save(dir, "bt_music_home.raw");
+
+        /* 2. Open WPS -> must show BT DAC track, NOT 未播放 */
+        click_at(240, 290);
+        advance(500);
+        save(dir, "bt_music_wps.raw");
+
+        /* 3. Push a second lyric line and open lyrics view */
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "我面无表情 看孤独的风景");
+        bs.dac_position_ms = 57000;
+        shelf_bt_preview_set(&bs);
+        advance(250);
+        click_at(240, 260);
+        advance(450);
+        save(dir, "bt_music_wps_lrc.raw");
+
+        /* 4. BT DAC Settings page with busy spinner active */
+        bs.busy = true;
+        shelf_bt_preview_set(&bs);
+        shelf_preview_open_app("settings");
+        advance(400);
+        shelf_settings_preview_page("bt-dac");
+        advance(400);
+        save(dir, "bt_dac_busy.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round9-all") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_preview_edit_mode(bool on);
+
+        /* 1. Home Edit Mode with blurred backdrop */
+        shelf_preview_show_page(0);
+        advance(250);
+        shelf_preview_edit_mode(true);
+        advance(300);
+        save(dir, "r9_home_edit.raw");
+        shelf_preview_edit_mode(false);
+        advance(200);
+
+        /* Set up rich mock BT & WiFi states */
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.connected = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        bs.dev_count = 4;
+        snprintf(bs.devs[0].mac, sizeof(bs.devs[0].mac), "11:22:33:44:55:01");
+        snprintf(bs.devs[0].name, sizeof(bs.devs[0].name), "OPPO A5");
+        bs.devs[0].paired = true; bs.devs[0].connected = true;
+        snprintf(bs.devs[1].mac, sizeof(bs.devs[1].mac), "11:22:33:44:55:02");
+        snprintf(bs.devs[1].name, sizeof(bs.devs[1].name), "杂牌耳机");
+        bs.devs[1].paired = true;
+        snprintf(bs.devs[2].mac, sizeof(bs.devs[2].mac), "11:22:33:44:55:03");
+        snprintf(bs.devs[2].name, sizeof(bs.devs[2].name), "HUAWEI Freeclip");
+        bs.devs[2].paired = true;
+        snprintf(bs.devs[3].mac, sizeof(bs.devs[3].mac), "11:22:33:44:55:04");
+        snprintf(bs.devs[3].name, sizeof(bs.devs[3].name), "Mijia Washer");
+        shelf_bt_preview_set(&bs);
+
+        shelf_wifi_state_t ws;
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.42");
+        ws.signal = 4;
+        ws.ap_count = 3;
+        snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "Home-5G");
+        ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true; ws.aps[0].saved_id = 0;
+        snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "Studio-WiFi");
+        ws.aps[1].signal = 3; ws.aps[1].secured = true; ws.aps[1].saved = true; ws.aps[1].saved_id = 1;
+        snprintf(ws.aps[2].ssid, sizeof(ws.aps[2].ssid), "Guest-Net");
+        ws.aps[2].signal = 2; ws.aps[2].secured = false;
+        shelf_wifi_preview_set(&ws);
+
+        /* 2. Settings Root + M3 IME */
+        shelf_preview_open_app("settings");
+        advance(600);
+        save(dir, "r9_settings_root.raw");
+
+        lv_obj_t * ta = find_textarea(lv_screen_active());
+        if (ta) {
+            shelf_ime_show(ta);
+            advance(300);
+            save(dir, "r9_ime.raw");
+            shelf_ime_hide();
+            advance(150);
+        }
+
+        /* 3. Personalize, Dev Cover, FX Crossfeed, BT, BT DAC, BT Settings, BT Codec, WiFi */
+        static const char * const pages[][2] = {
+            { "personalize", "r9_personalize.raw" },
+            { "dev-cover",   "r9_dev_cover.raw" },
+            { "fx-cf",       "r9_fx_cf.raw" },
+            { "bt",          "r9_bt.raw" },
+            { "bt-dac",      "r9_bt_dac.raw" },
+            { "bt-settings", "r9_bt_settings.raw" },
+            { "bt-codec",    "r9_bt_codec.raw" },
+            { "wifi",        "r9_wifi.raw" },
+        };
+        for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
+            shelf_settings_preview_page(pages[i][0]);
+            advance(500);
+            save(dir, pages[i][1]);
+        }
+        return 0;
+    }
+
+    if (strcmp(only, "round15-verify") == 0) {
+        /* 1. Built-in WPS fullscreen lyrics with native A8 bitmap_mask_src FadeEdge
+         *    over 16-bit Bayer-dithered Gaussian-blurred album art */
+        shelf_wps_xml_select("");
+        shelf_ui_set_cover_placeholder(SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(800);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        shelf_music_ui_preview_wps_lyrics();
+        advance(650);
+        save(dir, "r15_builtin_fade_blur.raw");
+
+        /* 2. BT DAC Cover View: Gaussian-blurred Aurora backdrop + crisp GRAY_MINIMAL cover */
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.dac_receiving = true;
+        bs.connected = true;
+        bs.dac_phone_control = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "アスノヨゾラ哨戒班");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "Orangestar");
+        snprintf(bs.dac_album, sizeof(bs.dac_album), "未完成エイトビーツ");
+        bs.dac_duration_ms = 178000;
+        bs.dac_position_ms = 12000;
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "気分次第です僕は 随心所欲的我");
+        shelf_bt_preview_set(&bs);
+        advance(400);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        save(dir, "r15_bt_aurora_cover.raw");
+
+        /* 3. Stream 5 BT lines over Aurora backdrop + verify A8 FadeEdge */
+        static const char * const bt_lines[5] = {
+            "気分次第です僕は 随心所欲的我",
+            "敵を選んで戦う少年 选择敌人而战的少年",
+            "叶えたい未来も無くて 也没有想要实现的未来",
+            "夢に描かれるのを待ってた 只是等待着被描绘在梦中",
+            "君と僕もさ、また明日へ 你与我啊，再次走向明天",
+        };
+        shelf_music_ui_preview_wps_lyrics();
+        advance(450);
+        for (int i = 0; i < 5; i++) {
+            snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "%s", bt_lines[i]);
+            bs.dac_position_ms = (uint32_t) (12000 + i * 6000);
+            shelf_bt_preview_set(&bs);
+            advance(350);
+        }
+        advance(400);
+        save(dir, "r15_bt_aurora_lyrics.raw");
+
+        /* 4. Return to Home (destroys Music app), switch to another track & BACK
+         *    to verify BOTH in-RAM persistence and on-disk per-song .lrc cache reload! */
+        shelf_preview_show_page(0);
+        advance(300);
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "Other Song");
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "");
+        bs.dac_position_ms = 2000;
+        shelf_bt_preview_set(&bs);
+        advance(500);
+        /* Play original song again with empty live lyric -> must instantly load all 5 cached lines! */
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "アスノヨゾラ哨戒班");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "Orangestar");
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "");
+        bs.dac_position_ms = 25000;
+        shelf_bt_preview_set(&bs);
+        advance(500);
+        shelf_preview_open_app("music");
+        advance(650);
+        shelf_music_ui_preview_wps();
+        advance(400);
+        shelf_music_ui_preview_wps_lyrics();
+        advance(600);
+        save(dir, "r15_bt_cache_reloaded.raw");
+
+        /* 5. Compas XML OrbitPlayer under BT DAC with Aurora backdrop */
+        for (int i = 0; i < shelf_wps_xml_count(); i++) {
+            if (strstr(shelf_wps_xml_layout_title(i), "Orbit")) {
+                shelf_wps_xml_select(shelf_wps_xml_layout_path(i));
+                break;
+            }
+        }
+        shelf_music_ui_preview_wps();
+        advance(500);
+        save(dir, "r15_compas_aurora.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round14-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_settings_preview_scroll(int y);
+
+        /* 1. Hybrid JP<->ZH + Config-aware Lyrics Parser Unit Tests */
+        const char * jp_bilingual =
+            "[00:10.00]闇を照らす 魁星 照遍黑暗的魁星\n"
+            "[00:20.00]君と僕もさ、また明日へ 你与我啊，再次走向明天\n"
+            "[00:30.00]大丈夫 没关系\n"
+            "[00:40.00]夢で終わってしまうのならば 若然一切只能以夢作結\n"
+            "[00:50.00]笑わせて 一同嬉闹欢笑\n";
+        const char * jp_mono =
+            "[00:10.00]空を見上げて 未来\n"
+            "[00:20.00]夢を追いかけ 希望の光\n"
+            "[00:30.00]君と歩く 青春\n";
+
+        shelf_lyrics_opts_t opts_default = { true, true, true };
+        shelf_lyrics_opts_t opts_orig_order = { true, true, false };
+        shelf_lyrics_opts_t opts_flat = { false, true, true };
+        shelf_lyrics_opts_t opts_no_smart = { true, false, true };
+
+        shelf_lyrics_t tl;
+        fprintf(stderr, "=== R14 TEST 1: JP+ZH Bilingual (sys_lang_first=ON) ===\n");
+        if (shelf_lyrics_parse_string_opts(jp_bilingual, &opts_default, &tl)) {
+            for (int i = 0; i < tl.count; i++) {
+                fprintf(stderr, "  L%d sub=%d:", i, tl.lines[i].sub_count);
+                for (int s = 0; s < tl.lines[i].sub_count; s++)
+                    fprintf(stderr, " {%s}", tl.lines[i].sub[s]);
+                fprintf(stderr, "\n");
+            }
+            shelf_lyrics_free(&tl);
+        }
+        fprintf(stderr, "=== R14 TEST 2: JP+ZH Bilingual (sys_lang_first=OFF) ===\n");
+        if (shelf_lyrics_parse_string_opts(jp_bilingual, &opts_orig_order, &tl)) {
+            for (int i = 0; i < tl.count; i++) {
+                fprintf(stderr, "  L%d sub=%d:", i, tl.lines[i].sub_count);
+                for (int s = 0; s < tl.lines[i].sub_count; s++)
+                    fprintf(stderr, " {%s}", tl.lines[i].sub[s]);
+                fprintf(stderr, "\n");
+            }
+            shelf_lyrics_free(&tl);
+        }
+        fprintf(stderr, "=== R14 TEST 3: Pure Monolingual JP (must NOT split!) ===\n");
+        if (shelf_lyrics_parse_string_opts(jp_mono, &opts_default, &tl)) {
+            for (int i = 0; i < tl.count; i++) {
+                fprintf(stderr, "  L%d sub=%d:", i, tl.lines[i].sub_count);
+                for (int s = 0; s < tl.lines[i].sub_count; s++)
+                    fprintf(stderr, " {%s}", tl.lines[i].sub[s]);
+                fprintf(stderr, "\n");
+            }
+            shelf_lyrics_free(&tl);
+        }
+        fprintf(stderr, "=== R14 TEST 4: split_trans=OFF (Flat / 大杂烩) ===\n");
+        const char * multi_ts = "[00:15.00]I'm on a sugar crash [00:15.00]我血糖低了\n";
+        if (shelf_lyrics_parse_string_opts(multi_ts, &opts_flat, &tl)) {
+            fprintf(stderr, "  L0 sub=%d: {%s}\n", tl.lines[0].sub_count, tl.lines[0].sub[0]);
+            shelf_lyrics_free(&tl);
+        }
+        fprintf(stderr, "=== R14 TEST 5: split_trans=ON, smart_split=OFF ===\n");
+        if (shelf_lyrics_parse_string_opts(jp_bilingual, &opts_no_smart, &tl)) {
+            fprintf(stderr, "  L0 sub=%d: {%s}\n", tl.lines[0].sub_count, tl.lines[0].sub[0]);
+            shelf_lyrics_free(&tl);
+        }
+
+        /* 2. Settings > Personalize (scrolled down to show new 歌词 card) */
+        shelf_ui_set_lyrics_size(2);
+        shelf_ui_set_lyrics_split_trans(true);
+        shelf_ui_set_lyrics_smart_split(true);
+        shelf_ui_set_lyrics_sys_lang_first(true);
+        shelf_ui_set_lyrics_sub_smaller(true);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        shelf_settings_preview_page("personalize");
+        advance(450);
+        shelf_settings_preview_scroll(200);
+        advance(200);
+        save(dir, "r14_personalize.raw");
+
+        /* 3. Settings > Personalize > 歌词 (top + scrolled bottom) */
+        shelf_settings_preview_page("lyrics");
+        advance(450);
+        save(dir, "r14_lyrics_settings.raw");
+        shelf_settings_preview_scroll(320);
+        advance(200);
+        save(dir, "r14_lyrics_settings_bot.raw");
+
+        /* 4. Built-in WPS Fullscreen Lyrics with Top & Bottom FadeEdge */
+        shelf_wps_xml_select("");
+        shelf_preview_open_app("music");
+        advance(800);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        shelf_music_ui_preview_wps_lyrics();
+        advance(650);
+        save(dir, "r14_builtin_lyrics_fade.raw");
+
+        /* 5. Built-in WPS BT DAC Default Cover (GRAY_MINIMAL crisp high-res emblem) */
+        shelf_ui_set_cover_placeholder(SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL);
+        shelf_bt_state_t bs;
+        memset(&bs, 0, sizeof(bs));
+        bs.enabled = true;
+        bs.adapter_present = true;
+        bs.dac_mode = true;
+        bs.dac_receiving = true;
+        bs.connected = true;
+        bs.dac_phone_control = true;
+        snprintf(bs.conn_name, sizeof(bs.conn_name), "OPPO A5");
+        snprintf(bs.dac_status, sizeof(bs.dac_status), "playing");
+        snprintf(bs.dac_title, sizeof(bs.dac_title), "アスノヨゾラ哨戒班");
+        snprintf(bs.dac_artist, sizeof(bs.dac_artist), "Orangestar / IA");
+        snprintf(bs.dac_album, sizeof(bs.dac_album), "未完成エイトビーツ");
+        bs.dac_duration_ms = 178000;
+        bs.dac_position_ms = 32000;
+        snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "君と僕もさ、また明日へ 你与我啊，再次走向明天");
+        shelf_bt_preview_set(&bs);
+        advance(400);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        save(dir, "r14_bt_cover_gray.raw");
+
+        /* 6. BT DAC Fullscreen Lyrics incremental streaming (5 lines without jumping) */
+        static const char * const bt_lines[5] = {
+            "気分次第です僕は 随心所欲的我",
+            "敵を選んで戦う少年 选择敌人而战的少年",
+            "叶えたい未来も無くて 也没有想要实现的未来",
+            "夢に描かれるのを待ってた 只是等待着被描绘在梦中",
+            "君と僕もさ、また明日へ 你与我啊，再次走向明天",
+        };
+        shelf_music_ui_preview_wps_lyrics();
+        advance(500);
+        for (int i = 0; i < 5; i++) {
+            snprintf(bs.dac_lyric, sizeof(bs.dac_lyric), "%s", bt_lines[i]);
+            bs.dac_position_ms = (uint32_t) (20000 + i * 5000);
+            shelf_bt_preview_set(&bs);
+            advance(380);
+        }
+        advance(450);
+        save(dir, "r14_bt_lyrics_stream.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round13-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        /* 1. Lyrics parser unit test covering all user-specified cases */
+        const char * sample_lrc =
+            "[00:15 ] I'm  on  a sugar crash   我血糖低了\n"
+            "[00:25 ] I'm  on  a sugar crash，I have got no cash  我血糖低了,我却没有任何钱\n"
+            "[00:35-00:45]I'm  on  a sugar crash   [00:35-00:45]我血糖低了  [00:35-00:45]低血糖になっちゃった\n"
+            "[00:50.00]Line A English\n"
+            "[01:00.00]Line B English\n"
+            "[00:50.00]第一句中文翻译\n"
+            "[01:00.00]第二句中文翻译\n"
+            "[00:50.00]一行目日本語\n"
+            "[01:00.00]二行目日本語\n";
+        shelf_lyrics_t tl;
+        if (shelf_lyrics_parse_string(sample_lrc, &tl)) {
+            fprintf(stderr, "R13 LYRICS PARSED %d LINES:\n", tl.count);
+            for (int i = 0; i < tl.count; i++) {
+                fprintf(stderr, "  [%llu ms] sub=%d:",
+                        (unsigned long long) tl.lines[i].time_ms, tl.lines[i].sub_count);
+                for (int s = 0; s < tl.lines[i].sub_count; s++)
+                    fprintf(stderr, " {%s}", tl.lines[i].sub[s]);
+                fprintf(stderr, "\n");
+            }
+            shelf_lyrics_free(&tl);
+        } else {
+            fprintf(stderr, "R13 LYRICS PARSE FAILED!\n");
+        }
+
+        /* 2. Settings WPS Gallery (Built-in + Compas previews) */
+        shelf_wps_xml_select("");
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        shelf_settings_preview_page("wps");
+        advance(450);
+        save(dir, "r13_wps_gallery.raw");
+
+        /* 3. New Built-in WPS Cover View + Fullscreen Lyrics View */
+        shelf_preview_open_app("music");
+        advance(800);
+        shelf_music_ui_preview_wps();
+        advance(450);
+        save(dir, "r13_builtin_cover.raw");
+        shelf_music_ui_preview_wps_lyrics();
+        advance(650);
+        save(dir, "r13_builtin_lyrics.raw");
+
+        /* 4. Compas XML OrbitPlayer Lyrics View (with new shelf_lyrics_view) */
+        for (int i = 0; i < shelf_wps_xml_count(); i++) {
+            if (strstr(shelf_wps_xml_layout_title(i), "Orbit")) {
+                shelf_wps_xml_select(shelf_wps_xml_layout_path(i));
+                break;
+            }
+        }
+        shelf_music_ui_preview_wps();
+        advance(500);
+        shelf_music_ui_preview_wps_lyrics();
+        advance(750);
+        save(dir, "r13_compas_lyrics.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round12-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        shelf_preview_show_page(0);
+        advance(250);
+        shelf_preview_edit_mode(true);
+        advance(250);
+        save(dir, "r12_home_edit.raw");
+        shelf_preview_edit_mode(false);
+        advance(200);
+
+        shelf_preview_open_app("settings");
+        advance(500);
+        if (shelf_wps_xml_count() > 0)
+            shelf_wps_xml_select(shelf_wps_xml_layout_path(0));
+        shelf_settings_preview_page("personalize");
+        advance(400);
+        save(dir, "r12_personalize.raw");
+        shelf_settings_preview_page("wps");
+        advance(500);
+        save(dir, "r12_wps_gallery.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "round11-verify") == 0) {
+        shelf_preview_show_page(0);
+        advance(250);
+        shelf_preview_open_app("settings");
+        advance(600);
+        lv_obj_t * ta = find_textarea(lv_screen_active());
+        if (ta) {
+            shelf_ime_show(ta);
+            advance(300);
+            /* Test EN 1# -> abc does NOT clobber EN map into ZH */
+            shelf_ime_preview_press_key("1#");
+            advance(100);
+            shelf_ime_preview_press_key("abc");
+            advance(100);
+            save(dir, "r11_ime_en.raw");
+
+            /* Switch via real EN/中 key, type ni, backspace, retype i, commit via Space, type hao */
+            shelf_ime_preview_press_key("EN/中");
+            advance(150);
+            shelf_ime_preview_type("ni");
+            advance(150);
+            shelf_ime_preview_press_key("←");
+            advance(100);
+            shelf_ime_preview_type("i");
+            advance(150);
+            shelf_ime_preview_press_key("中文拼音");
+            advance(150);
+            shelf_ime_preview_type("hao");
+            advance(200);
+            fprintf(stderr, "R11 IME TA TEXT: [%s]\n", lv_textarea_get_text(ta));
+            save(dir, "r11_ime_cn.raw");
+            shelf_ime_hide();
+            advance(200);
+        }
         return 0;
     }
 

@@ -316,6 +316,8 @@ static void create_bell(void)
     lv_obj_set_style_radius(g_badge, 10, 0);
     lv_obj_clear_flag(g_badge, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(g_badge, LV_OBJ_FLAG_HIDDEN);
+    /* Notification bell removed from status bar per clean status bar redesign. */
+    lv_obj_add_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
     g_badge_label = lv_label_create(g_badge);
     lv_label_set_text(g_badge_label, "");
     set_font(g_badge_label, g_font_12);
@@ -331,8 +333,8 @@ static void create_bell(void)
 void shelf_notify_ui_set_chrome_visible(bool visible)
 {
     if (g_bell) {
-        if (visible) lv_obj_remove_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
+        /* Always keep notification bell hidden. */
+        lv_obj_add_flag(g_bell, LV_OBJ_FLAG_HIDDEN);
     }
     if (g_hotzone) {
         if (visible) lv_obj_remove_flag(g_hotzone, LV_OBJ_FLAG_HIDDEN);

@@ -78,7 +78,7 @@ static void set_defaults(shelf_keys_config_t * c)
 static void set_timing(void)
 {
     memset(g_states, 0, sizeof(g_states));
-    g_states[SHELF_KEY_POWER].hold_ms = 2000;
+    g_states[SHELF_KEY_POWER].hold_ms = 1500;
     g_states[SHELF_KEY_POWER].repeat_ms = 0;
     g_states[SHELF_KEY_PLAY].hold_ms = 900;
     g_states[SHELF_KEY_PLAY].repeat_ms = 0;

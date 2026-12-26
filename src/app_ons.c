@@ -6,6 +6,7 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,23 @@ static lv_obj_t * g_play_btn;
 static int g_view = ONS_VIEW_GAMES;
 static ons_item_t g_items[ONS_MAX_ITEMS];
 static int g_count;
+static ons_item_t g_cached_items[ONS_MAX_ITEMS];
+static int g_cached_count;
+static bool g_cached_valid;
+
+typedef struct {
+    ons_item_t items[ONS_MAX_ITEMS];
+    int count;
+    char root_env[512];
+    int cancel;
+    int done;
+    int abandoned;
+} ons_scan_job_t;
+
+static pthread_mutex_t g_scan_mu = PTHREAD_MUTEX_INITIALIZER;
+static ons_scan_job_t * g_scan_job;
+static lv_timer_t * g_scan_timer;
+static bool g_scanning;
 
 static lv_obj_t * v_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -114,28 +132,29 @@ static void clean_name(const char * dir, char * out, size_t cap)
         out[n - 4] = '\0';
 }
 
-static bool try_add_game(const char * dir)
+static bool job_try_add_game(ons_scan_job_t * job, const char * dir)
 {
-    if (!dir || !dir[0] || g_count >= ONS_MAX_ITEMS) return false;
+    if (!dir || !dir[0] || job->count >= ONS_MAX_ITEMS) return false;
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return false;
     if (!shelf_ons_is_game_dir(dir)) return false;
     char canon[PATH_MAX];
     const char * use = dir;
     if (realpath(dir, canon)) use = canon;
     struct stat st;
     if (stat(use, &st) != 0) return false;
-    for (int i = 0; i < g_count; i++) {
-        if (g_items[i].dev == st.st_dev && g_items[i].ino == st.st_ino)
+    for (int i = 0; i < job->count; i++) {
+        if (job->items[i].dev == st.st_dev && job->items[i].ino == st.st_ino)
             return true;
-        if (strcasecmp(g_items[i].path, use) == 0) return true;
+        if (strcasecmp(job->items[i].path, use) == 0) return true;
     }
-    ons_item_t * it = &g_items[g_count];
+    ons_item_t * it = &job->items[job->count];
     memset(it, 0, sizeof(*it));
     clean_name(use, it->name, sizeof(it->name));
     if (!it->name[0]) snprintf(it->name, sizeof(it->name), "ONS 游戏");
     snprintf(it->path, sizeof(it->path), "%s", use);
     it->dev = st.st_dev;
     it->ino = st.st_ino;
-    g_count++;
+    job->count++;
     return true;
 }
 
@@ -151,49 +170,54 @@ static bool skip_scan_dir(const char * name)
     return false;
 }
 
-static void scan_dir(const char * dir, int depth)
+static void job_scan_dir(ons_scan_job_t * job, const char * dir, int depth)
 {
-    if (g_count >= ONS_MAX_ITEMS || depth > 2) return;
+    if (job->count >= ONS_MAX_ITEMS || depth > 2) return;
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
     DIR * d = opendir(dir);
     if (!d) return;
     struct dirent * ent;
-    while ((ent = readdir(d)) != NULL && g_count < ONS_MAX_ITEMS) {
+    while ((ent = readdir(d)) != NULL && job->count < ONS_MAX_ITEMS &&
+           !__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) {
         if (ent->d_name[0] == '.') continue;
         char full[ONS_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name) >= (int) sizeof(full))
             continue;
         struct stat st;
         if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        if (try_add_game(full)) continue;
+        if (job_try_add_game(job, full)) continue;
         if (depth < 2 && !skip_scan_dir(ent->d_name))
-            scan_dir(full, depth + 1);
+            job_scan_dir(job, full, depth + 1);
     }
     closedir(d);
 }
 
-static void scan_base(const char * base)
+static void job_scan_base(ons_scan_job_t * job, const char * base)
 {
     static const char * const dirs[] = {
         "Games", "games", "Game", "ONS", "ons", "ONScripter", "onscripter",
         "PyMO", "pymo", "Galgame", "galgame"
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
         char full[ONS_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", base, dirs[i]) >= (int) sizeof(full))
             continue;
-        scan_dir(full, 0);
+        job_scan_dir(job, full, 0);
     }
+    if (__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) return;
     DIR * d = opendir(base);
     if (!d) return;
     struct dirent * ent;
-    while ((ent = readdir(d)) != NULL && g_count < ONS_MAX_ITEMS) {
+    while ((ent = readdir(d)) != NULL && job->count < ONS_MAX_ITEMS &&
+           !__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE)) {
         if (ent->d_name[0] == '.') continue;
         char full[ONS_PATH_MAX];
         if (snprintf(full, sizeof(full), "%s/%s", base, ent->d_name) >= (int) sizeof(full))
             continue;
         struct stat st;
         if (stat(full, &st) == 0 && S_ISDIR(st.st_mode))
-            try_add_game(full);
+            job_try_add_game(job, full);
     }
     closedir(d);
 }
@@ -203,6 +227,102 @@ static int item_cmp(const void * a, const void * b)
     const ons_item_t * x = (const ons_item_t *) a;
     const ons_item_t * y = (const ons_item_t *) b;
     return strcasecmp(x->name, y->name);
+}
+
+static void * ons_scan_thread(void * arg)
+{
+    ons_scan_job_t * job = (ons_scan_job_t *) arg;
+    job->count = 0;
+    if (access("/card", F_OK) == 0) job_scan_base(job, "/card");
+    if (job->root_env[0]) job_scan_base(job, job->root_env);
+    else if (access("/opt/shelf", F_OK) == 0) job_scan_base(job, "/opt/shelf");
+    if (!__atomic_load_n(&job->cancel, __ATOMIC_ACQUIRE) && job->count > 1)
+        qsort(job->items, (size_t) job->count, sizeof(job->items[0]), item_cmp);
+    pthread_mutex_lock(&g_scan_mu);
+    job->done = 1;
+    bool abandon = job->abandoned != 0;
+    pthread_mutex_unlock(&g_scan_mu);
+    if (abandon) free(job);
+    return NULL;
+}
+
+static void ons_scan_stop(void)
+{
+    ons_scan_job_t * to_free = NULL;
+    pthread_mutex_lock(&g_scan_mu);
+    if (g_scan_job) {
+        __atomic_store_n(&g_scan_job->cancel, 1, __ATOMIC_RELEASE);
+        g_scan_job->abandoned = 1;
+        if (g_scan_job->done) to_free = g_scan_job;
+        g_scan_job = NULL;
+    }
+    pthread_mutex_unlock(&g_scan_mu);
+    free(to_free);
+    g_scanning = false;
+}
+
+static void populate_rows(void);
+
+static void ons_scan_timer_cb(lv_timer_t * t)
+{
+    (void) t;
+    if (shelf_ui_is_closing()) return;
+    ons_scan_job_t * ready = NULL;
+    pthread_mutex_lock(&g_scan_mu);
+    if (g_scan_job && g_scan_job->done) {
+        ready = g_scan_job;
+        g_scan_job = NULL;
+    }
+    pthread_mutex_unlock(&g_scan_mu);
+    if (!ready) return;
+    memcpy(g_items, ready->items, sizeof(g_items));
+    g_count = ready->count;
+    memcpy(g_cached_items, ready->items, sizeof(g_cached_items));
+    g_cached_count = ready->count;
+    g_cached_valid = true;
+    free(ready);
+    g_scanning = false;
+    if (g_view == ONS_VIEW_GAMES && g_rows) populate_rows();
+    if (g_scan_timer) {
+        lv_timer_delete(g_scan_timer);
+        g_scan_timer = NULL;
+    }
+}
+
+static void ons_scan_start(void)
+{
+    ons_scan_stop();
+    ons_scan_job_t * job = (ons_scan_job_t *) calloc(1, sizeof(*job));
+    if (!job) return;
+    const char * env = getenv("SHELF_ROOT");
+    if (env && env[0]) snprintf(job->root_env, sizeof(job->root_env), "%s", env);
+    g_scanning = true;
+    pthread_mutex_lock(&g_scan_mu);
+    g_scan_job = job;
+    pthread_mutex_unlock(&g_scan_mu);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t tid;
+    if (pthread_create(&tid, &attr, ons_scan_thread, job) != 0) {
+        pthread_attr_destroy(&attr);
+        ons_scan_thread(job);
+        memcpy(g_items, job->items, sizeof(g_items));
+        g_count = job->count;
+        memcpy(g_cached_items, job->items, sizeof(g_cached_items));
+        g_cached_count = job->count;
+        g_cached_valid = true;
+        pthread_mutex_lock(&g_scan_mu);
+        if (g_scan_job == job) g_scan_job = NULL;
+        pthread_mutex_unlock(&g_scan_mu);
+        free(job);
+        g_scanning = false;
+        if (g_view == ONS_VIEW_GAMES && g_rows) populate_rows();
+        return;
+    }
+    pthread_attr_destroy(&attr);
+    if (!g_scan_timer)
+        g_scan_timer = lv_timer_create(ons_scan_timer_cb, 50, NULL);
 }
 
 static void row_clicked_cb(lv_event_t * e)
@@ -222,20 +342,9 @@ static void row_clicked_cb(lv_event_t * e)
     ons_update_play_btn();
 }
 
-static void rebuild_list(void)
+static void populate_rows(void)
 {
     if (!g_list || !g_rows) return;
-    g_count = 0;
-    if (access("/card", F_OK) == 0) scan_base("/card");
-    const char * env = getenv("SHELF_ROOT");
-    if (env && env[0]) {
-        scan_base(env);
-    } else if (access("/opt/shelf", F_OK) == 0) {
-        scan_base("/opt/shelf");
-    }
-    if (g_count > 1)
-        qsort(g_items, (size_t) g_count, sizeof(g_items[0]), item_cmp);
-
     lv_obj_clean(g_rows);
     for (int i = 0; i < g_count; i++) {
         ons_item_t * it = &g_items[i];
@@ -275,8 +384,9 @@ static void rebuild_list(void)
         lv_obj_set_pos(sub, 68, 38);
     }
     if (g_count == 0 && g_empty) {
-        lv_label_set_text(g_empty,
-                          "还没有 ONS 游戏\n把包含 nscript.dat 的游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
+        lv_label_set_text(g_empty, g_scanning
+            ? "正在扫描游戏…"
+            : "还没有 ONS 游戏\n把包含 nscript.dat 的游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
         lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_empty);
     } else if (g_empty) {
@@ -384,6 +494,7 @@ static void ons_rescan_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     g_view = ONS_VIEW_GAMES;
+    ons_scan_start();
     ons_render();
 }
 
@@ -464,7 +575,7 @@ static void ons_render(void)
         lv_obj_set_pos(g_empty, 0, 360);
         lv_obj_set_size(g_empty, 436, 140);
         lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
-        rebuild_list();
+        populate_rows();
     }
     ons_bar_refresh();
     ons_update_play_btn();
@@ -483,11 +594,18 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_play_btn = NULL;
     g_view = ONS_VIEW_GAMES;
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
+    if (g_cached_valid) {
+        memcpy(g_items, g_cached_items, sizeof(g_items));
+        g_count = g_cached_count;
+    } else {
+        g_count = 0;
+    }
 
     light_page(parent);
     g_content = v_obj(parent, 0, 0, SHELF_W, SHELF_H);
     lv_obj_clear_flag(g_content, LV_OBJ_FLAG_CLICKABLE);
     ons_play_build(parent);
+    ons_scan_start();
     ons_render();
     ons_bar_build(parent);
     ons_bar_refresh();
@@ -500,6 +618,11 @@ static void app_tick(void)
 
 static void app_destroy(void)
 {
+    if (g_scan_timer) {
+        lv_timer_delete(g_scan_timer);
+        g_scan_timer = NULL;
+    }
+    ons_scan_stop();
     shelf_ime_hide();
     g_parent = NULL;
     g_content = NULL;

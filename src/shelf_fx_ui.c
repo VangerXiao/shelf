@@ -381,6 +381,8 @@ static void fx_angle_cb(lv_event_t * e)
         lv_obj_set_style_bg_color(g_fx_angle_pills[i],
                                   lv_color_hex(sel ? LIGHT_SELECTED : LIGHT_SURFACE), 0);
         lv_obj_set_style_bg_opa(g_fx_angle_pills[i], LV_OPA_COVER, 0);
+        lv_obj_t * lbl = lv_obj_get_child(g_fx_angle_pills[i], 0);
+        if (lbl) lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
     }
 }
 
@@ -500,18 +502,18 @@ static void fx_effect_detail_build(lv_obj_t * card, int id,
     g_fx_value[id] = add_label(detail, 360, 34, 72, 22, "", g_font_14, LIGHT_INK);
     lv_obj_set_style_text_align(g_fx_value[id], LV_TEXT_ALIGN_RIGHT, 0);
     if (id == FX_CF) {
-        add_label(detail, 20, 82, 90, 22, "延迟角度", g_font_12, LIGHT_MUTED);
+        add_label(detail, 20, 74, 140, 26, "延迟角度", g_font_18 ? g_font_18 : g_font_14, LIGHT_INK);
         for (int i = 0; i < 5; i++) {
             char buf[12];
             if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "无延迟");
             else snprintf(buf, sizeof(buf), "%d°", cf_angles[i]);
-            lv_obj_t * p = ui_obj(detail, 108 + i * 64, 78, 58, 32);
+            lv_obj_t * p = ui_obj(detail, 18 + i * 82, 108, 76, 40);
             lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
             bool sel = g_cfg.crossfeed_angle == cf_angles[i];
             lv_obj_set_style_bg_color(p, lv_color_hex(sel ? LIGHT_SELECTED : LIGHT_SURFACE), 0);
             lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(p, 16, 0);
+            lv_obj_set_style_radius(p, 20, 0);
             lv_obj_add_event_cb(p, fx_angle_cb, LV_EVENT_SHORT_CLICKED,
                                 (void *) (intptr_t) cf_angles[i]);
             lv_obj_t * l = lv_label_create(p);
@@ -545,7 +547,7 @@ void shelf_fx_ui_build_effect(lv_obj_t * parent, int id)
     };
     static const int mins[FX_COUNT] = {0, 0, 0, 0, 0, 0};
     static const int maxs[FX_COUNT] = {2000, 100, 200, 100, 100, 100};
-    static const int heights[FX_COUNT] = {112, 200, 112, 112, 112, 112};
+    static const int heights[FX_COUNT] = {112, 164, 112, 112, 112, 112};
     shelf_fx_ui_reset();
     load_cfg();
     int card_h = fx_enabled(id) ? 77 + heights[id] : 77;
@@ -868,7 +870,7 @@ void shelf_fx_ui_build_peq(lv_obj_t * parent)
     lv_obj_t * card = new_card(lower, 226, 280);
     g_peq_band_title = add_label(card, 16, 12, 250, 24, "频段 1 · 低架",
                                  g_font_18 ? g_font_18 : g_font_14, LIGHT_INK);
-    lv_obj_t * type = ui_obj(card, 330, 8, 102, 34);
+    lv_obj_t * type = ui_obj(card, 322, 8, 98, 34);
     lv_obj_add_flag(type, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(type, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(type, lv_color_hex(LIGHT_SURFACE), 0);

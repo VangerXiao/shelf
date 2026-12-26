@@ -10,6 +10,8 @@ typedef struct {
     char title[128];
     char artist[96];
     char album[96];
+    char lyric[192];
+    uint32_t track_number;
     uint32_t duration_ms;
     uint32_t position_ms;
     char art_path[160];

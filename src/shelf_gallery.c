@@ -7,23 +7,52 @@
 
 #include "misc/cache/instance/lv_image_cache.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define VIEW_MAX_IMAGES 240
 #define VIEW_PATH_MAX 768
+#define VIEW_CACHE_SLOTS 4
+#define VIEW_PREFETCH_WANT 5
+
+typedef struct {
+    int index;
+    uint16_t * pixels;
+    int w;
+    int h;
+    bool valid;
+    bool failed;
+} view_cache_slot_t;
+
+static pthread_mutex_t g_prefetch_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_decode_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_prefetch_cv = PTHREAD_COND_INITIALIZER;
+static pthread_t g_prefetch_thread;
+static bool g_prefetch_started;
+static bool g_prefetch_stop;
+static int g_prefetch_inflight_idx = -1;
+static int g_prefetch_want[VIEW_PREFETCH_WANT] = { -1, -1, -1, -1, -1 };
+static char g_prefetch_paths[VIEW_PREFETCH_WANT][VIEW_PATH_MAX];
+static uint32_t g_prefetch_gen;
+static view_cache_slot_t g_prefetch_slots[VIEW_CACHE_SLOTS];
 
 static lv_obj_t * g_view_root;
 static lv_obj_t * g_view_top;
 static lv_obj_t * g_view_bottom;
 static lv_obj_t * g_view_img;
 static lv_obj_t * g_view_img_alt;
+static lv_obj_t * g_view_ph;
+static lv_obj_t * g_view_alt_ph;
+static lv_timer_t * g_view_poll_timer;
 static uint16_t * g_view_pixels_alt;
 static lv_image_dsc_t g_view_dsc_alt;
 static int g_view_w_alt;
 static int g_view_h_alt;
 static bool g_view_ok_alt;
+static bool g_view_alt_is_thumb;
+static bool g_view_alt_failed;
 static lv_obj_t * g_view_title;
 static lv_obj_t * g_view_msg;
 static lv_obj_t * g_view_counter;
@@ -33,6 +62,8 @@ static uint16_t * g_view_pixels;
 static lv_image_dsc_t g_view_dsc;
 static int g_view_w;
 static int g_view_h;
+static bool g_view_is_thumb;
+static bool g_view_primary_failed;
 static char g_view_paths[VIEW_MAX_IMAGES][VIEW_PATH_MAX];
 static int g_view_count;
 static int g_view_index;
@@ -41,14 +72,21 @@ static bool g_view_ok;
 static bool g_view_return_valid;
 static bool g_view_closing;
 static bool g_view_switching;
+static bool g_view_drag_tracking;
 static bool g_view_drag_active;
 static bool g_view_drag_moved;
 static int g_view_drag_start_x;
 static int g_view_drag_start_y;
 static uint32_t g_view_drag_start_ms;
+static uint32_t g_view_drag_decode_ms;
+static int g_view_drag_prev_x;
+static uint32_t g_view_drag_prev_ms;
+static int g_view_drag_last_x;
+static uint32_t g_view_drag_last_ms;
 static int g_view_drag_dx;
 static int g_view_drag_dir;
-static int g_view_drag_target;
+static int g_view_last_dir = 1;
+static int g_view_drag_target = -1;
 static int g_view_drag_primary_base;
 static int g_view_drag_alt_base;
 static int g_view_drag_px0;
@@ -62,6 +100,8 @@ static int g_view_return_w;
 static int g_view_return_h;
 static shelf_gallery_return_rect_cb_t g_view_return_cb;
 static void * g_view_return_cb_user;
+static shelf_gallery_thumb_cb_t g_view_thumb_cb;
+static void * g_view_thumb_cb_user;
 static int g_view_zoom_x0;
 static int g_view_zoom_y0;
 static int g_view_zoom_w0;
@@ -96,16 +136,70 @@ static void format_size(uint64_t size, char * out, size_t cap)
         snprintf(out, cap, "%llu B", (unsigned long long) size);
 }
 
+static bool view_decode_fit_locked(const char * path, uint16_t ** px, int * w, int * h)
+{
+    pthread_mutex_lock(&g_decode_mu);
+    bool ok = shelf_image_decode_fit(path, SHELF_W, SHELF_H, px, w, h);
+    pthread_mutex_unlock(&g_decode_mu);
+    return ok;
+}
+
+static void view_fit_box(int sw, int sh, int * out_w, int * out_h)
+{
+    if (sw <= 0 || sh <= 0) {
+        *out_w = SHELF_W;
+        *out_h = SHELF_H;
+        return;
+    }
+    int fw, fh;
+    if ((int64_t) sw * SHELF_H >= (int64_t) sh * SHELF_W) {
+        fw = SHELF_W;
+        fh = (int) ((int64_t) sh * SHELF_W / sw);
+    } else {
+        fh = SHELF_H;
+        fw = (int) ((int64_t) sw * SHELF_H / sh);
+    }
+    if (fw < 1) fw = 1;
+    if (fh < 1) fh = 1;
+    *out_w = fw;
+    *out_h = fh;
+}
+
+static bool view_copy_thumb(int target, uint16_t ** out_px, int * out_w, int * out_h)
+{
+    if (!g_view_thumb_cb) return false;
+    const uint16_t * src = NULL;
+    int tw = 0, th = 0;
+    if (!g_view_thumb_cb(target, &src, &tw, &th, g_view_thumb_cb_user) ||
+        !src || tw <= 0 || th <= 0)
+        return false;
+    size_t bytes = (size_t) tw * (size_t) th * sizeof(uint16_t);
+    uint16_t * copy = (uint16_t *) malloc(bytes);
+    if (!copy) return false;
+    memcpy(copy, src, bytes);
+    *out_px = copy;
+    *out_w = tw;
+    *out_h = th;
+    return true;
+}
+
 static void view_free_image(void)
 {
-    if (g_view_img) lv_image_set_src(g_view_img, NULL);
+    if (g_view_img) {
+        lv_image_set_src(g_view_img, NULL);
+        lv_obj_add_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+    lv_image_cache_drop(&g_view_dsc);
     if (g_view_pixels) {
-        lv_image_cache_drop(&g_view_dsc);
         free(g_view_pixels);
         g_view_pixels = NULL;
     }
     memset(&g_view_dsc, 0, sizeof(g_view_dsc));
     g_view_w = g_view_h = 0;
+    g_view_ok = false;
+    g_view_is_thumb = false;
+    g_view_primary_failed = false;
 }
 
 static void view_free_alt_image(void)
@@ -114,14 +208,278 @@ static void view_free_alt_image(void)
         lv_image_set_src(g_view_img_alt, NULL);
         lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
     }
+    if (g_view_alt_ph) lv_obj_add_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+    lv_image_cache_drop(&g_view_dsc_alt);
     if (g_view_pixels_alt) {
-        lv_image_cache_drop(&g_view_dsc_alt);
         free(g_view_pixels_alt);
         g_view_pixels_alt = NULL;
     }
     memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
     g_view_w_alt = g_view_h_alt = 0;
     g_view_ok_alt = false;
+    g_view_alt_is_thumb = false;
+    g_view_alt_failed = false;
+}
+
+static bool prefetch_in_want_locked(int idx, int max_n)
+{
+    for (int i = 0; i < max_n; i++) {
+        if (g_prefetch_want[i] == idx) return true;
+    }
+    return false;
+}
+
+static void * view_prefetch_worker(void * arg)
+{
+    (void) arg;
+    for (;;) {
+        int want_idx = -1;
+        char path[VIEW_PATH_MAX];
+        pthread_mutex_lock(&g_prefetch_mu);
+        while (!g_prefetch_stop) {
+            for (int i = 0; i < VIEW_PREFETCH_WANT; i++) {
+                int idx = g_prefetch_want[i];
+                if (idx < 0) continue;
+                bool have = false;
+                for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+                    if (g_prefetch_slots[s].valid && g_prefetch_slots[s].index == idx) {
+                        have = true;
+                        break;
+                    }
+                }
+                if (!have && g_prefetch_paths[i][0]) {
+                    want_idx = idx;
+                    g_prefetch_inflight_idx = idx;
+                    snprintf(path, sizeof(path), "%s", g_prefetch_paths[i]);
+                    break;
+                }
+            }
+            if (want_idx >= 0) break;
+            pthread_cond_wait(&g_prefetch_cv, &g_prefetch_mu);
+        }
+        bool stop = g_prefetch_stop;
+        pthread_mutex_unlock(&g_prefetch_mu);
+        if (stop) break;
+
+        uint16_t * px = NULL;
+        int w = 0, h = 0;
+        bool ok = view_decode_fit_locked(path, &px, &w, &h);
+
+        pthread_mutex_lock(&g_prefetch_mu);
+        g_prefetch_inflight_idx = -1;
+        if (g_prefetch_stop || !prefetch_in_want_locked(want_idx, VIEW_PREFETCH_WANT)) {
+            free(px);
+        } else {
+            int dst = -1;
+            for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+                if (g_prefetch_slots[s].valid && g_prefetch_slots[s].index == want_idx) {
+                    dst = s;
+                    break;
+                }
+            }
+            if (dst < 0) {
+                for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+                    if (!g_prefetch_slots[s].valid) { dst = s; break; }
+                }
+            }
+            if (dst < 0) {
+                for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+                    int si = g_prefetch_slots[s].index;
+                    if (!prefetch_in_want_locked(si, VIEW_PREFETCH_WANT)) {
+                        dst = s;
+                        break;
+                    }
+                }
+            }
+            if (dst < 0) {
+                for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+                    int si = g_prefetch_slots[s].index;
+                    if (!prefetch_in_want_locked(si, 2)) {
+                        dst = s;
+                        break;
+                    }
+                }
+            }
+            if (dst < 0) dst = VIEW_CACHE_SLOTS - 1;
+            free(g_prefetch_slots[dst].pixels);
+            g_prefetch_slots[dst].index = want_idx;
+            if (ok && px && w > 0 && h > 0) {
+                g_prefetch_slots[dst].pixels = px;
+                g_prefetch_slots[dst].w = w;
+                g_prefetch_slots[dst].h = h;
+                g_prefetch_slots[dst].failed = false;
+            } else {
+                free(px);
+                g_prefetch_slots[dst].pixels = NULL;
+                g_prefetch_slots[dst].w = 0;
+                g_prefetch_slots[dst].h = 0;
+                g_prefetch_slots[dst].failed = true;
+            }
+            g_prefetch_slots[dst].valid = true;
+        }
+        pthread_mutex_unlock(&g_prefetch_mu);
+    }
+    return NULL;
+}
+
+static void view_prefetch_clear(void)
+{
+    pthread_mutex_lock(&g_prefetch_mu);
+    g_prefetch_gen++;
+    g_prefetch_inflight_idx = -1;
+    for (int i = 0; i < VIEW_PREFETCH_WANT; i++) {
+        g_prefetch_want[i] = -1;
+        g_prefetch_paths[i][0] = '\0';
+    }
+    for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+        free(g_prefetch_slots[s].pixels);
+        g_prefetch_slots[s].pixels = NULL;
+        g_prefetch_slots[s].index = -1;
+        g_prefetch_slots[s].w = g_prefetch_slots[s].h = 0;
+        g_prefetch_slots[s].valid = false;
+        g_prefetch_slots[s].failed = false;
+    }
+    pthread_mutex_unlock(&g_prefetch_mu);
+}
+
+static void prefetch_add_unique(int * want, int * n, int idx)
+{
+    if (*n >= VIEW_PREFETCH_WANT || idx < 0 || idx >= g_view_count) return;
+    for (int i = 0; i < *n; i++) {
+        if (want[i] == idx) return;
+    }
+    want[(*n)++] = idx;
+}
+
+static void view_prefetch_schedule(int center)
+{
+    if (g_view_count <= 0) return;
+    int want[VIEW_PREFETCH_WANT];
+    int wn = 0;
+    if ((!g_view_ok || g_view_is_thumb) && !g_view_primary_failed)
+        prefetch_add_unique(want, &wn, g_view_index);
+    if ((g_view_drag_active || g_view_switching) &&
+        g_view_drag_target >= 0 && g_view_drag_target < g_view_count &&
+        (!g_view_ok_alt || g_view_alt_is_thumb) && !g_view_alt_failed)
+        prefetch_add_unique(want, &wn, g_view_drag_target);
+    if (g_view_count > 1) {
+        int dir = g_view_last_dir < 0 ? -1 : 1;
+        prefetch_add_unique(want, &wn, (center + dir + g_view_count) % g_view_count);
+        if (g_view_count > 2)
+            prefetch_add_unique(want, &wn, (center + 2 * dir + g_view_count) % g_view_count);
+        prefetch_add_unique(want, &wn, (center - dir + g_view_count) % g_view_count);
+    }
+
+    pthread_mutex_lock(&g_prefetch_mu);
+    if (!g_prefetch_started) {
+        g_prefetch_stop = false;
+        if (pthread_create(&g_prefetch_thread, NULL, view_prefetch_worker, NULL) == 0)
+            g_prefetch_started = true;
+    }
+    g_prefetch_gen++;
+    for (int i = 0; i < VIEW_PREFETCH_WANT; i++) {
+        if (i < wn) {
+            g_prefetch_want[i] = want[i];
+            snprintf(g_prefetch_paths[i], sizeof(g_prefetch_paths[i]), "%s", g_view_paths[want[i]]);
+        } else {
+            g_prefetch_want[i] = -1;
+            g_prefetch_paths[i][0] = '\0';
+        }
+    }
+    for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+        if (!g_prefetch_slots[s].valid) continue;
+        int si = g_prefetch_slots[s].index;
+        if (!prefetch_in_want_locked(si, VIEW_PREFETCH_WANT)) {
+            free(g_prefetch_slots[s].pixels);
+            g_prefetch_slots[s].pixels = NULL;
+            g_prefetch_slots[s].index = -1;
+            g_prefetch_slots[s].w = g_prefetch_slots[s].h = 0;
+            g_prefetch_slots[s].valid = false;
+            g_prefetch_slots[s].failed = false;
+        }
+    }
+    pthread_cond_signal(&g_prefetch_cv);
+    pthread_mutex_unlock(&g_prefetch_mu);
+}
+
+static bool view_prefetch_take(int target, uint16_t ** px, int * w, int * h,
+                               bool * out_failed)
+{
+    bool found = false;
+    if (out_failed) *out_failed = false;
+    pthread_mutex_lock(&g_prefetch_mu);
+    for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+        if (g_prefetch_slots[s].valid && g_prefetch_slots[s].index == target) {
+            if (g_prefetch_slots[s].failed || !g_prefetch_slots[s].pixels) {
+                if (out_failed) *out_failed = true;
+            } else {
+                *px = g_prefetch_slots[s].pixels;
+                *w = g_prefetch_slots[s].w;
+                *h = g_prefetch_slots[s].h;
+                g_prefetch_slots[s].pixels = NULL;
+                g_prefetch_slots[s].index = -1;
+                g_prefetch_slots[s].w = g_prefetch_slots[s].h = 0;
+                g_prefetch_slots[s].valid = false;
+                g_prefetch_slots[s].failed = false;
+                found = true;
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_prefetch_mu);
+    return found;
+}
+
+static void view_prefetch_stash(int index, uint16_t * px, int w, int h)
+{
+    if (!px || w <= 0 || h <= 0 || index < 0) {
+        free(px);
+        return;
+    }
+    pthread_mutex_lock(&g_prefetch_mu);
+    int dst = -1;
+    for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+        if (g_prefetch_slots[s].valid && g_prefetch_slots[s].index == index) {
+            dst = s;
+            break;
+        }
+    }
+    if (dst < 0) {
+        for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+            if (!g_prefetch_slots[s].valid) { dst = s; break; }
+        }
+    }
+    if (dst < 0) {
+        for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+            int si = g_prefetch_slots[s].index;
+            if (!prefetch_in_want_locked(si, VIEW_PREFETCH_WANT)) {
+                dst = s;
+                break;
+            }
+        }
+    }
+    if (dst < 0) {
+        for (int s = 0; s < VIEW_CACHE_SLOTS; s++) {
+            int si = g_prefetch_slots[s].index;
+            if (!prefetch_in_want_locked(si, 2)) {
+                dst = s;
+                break;
+            }
+        }
+    }
+    if (dst < 0) {
+        pthread_mutex_unlock(&g_prefetch_mu);
+        free(px);
+        return;
+    }
+    free(g_prefetch_slots[dst].pixels);
+    g_prefetch_slots[dst].index = index;
+    g_prefetch_slots[dst].pixels = px;
+    g_prefetch_slots[dst].w = w;
+    g_prefetch_slots[dst].h = h;
+    g_prefetch_slots[dst].valid = true;
+    g_prefetch_slots[dst].failed = false;
+    pthread_mutex_unlock(&g_prefetch_mu);
 }
 
 static void close_info_modal(void)
@@ -362,9 +720,46 @@ static void view_set_labels(void)
     if (g_view_counter) lv_label_set_text(g_view_counter, counter);
 }
 
+static void view_drag_anim_exec(void * var, int32_t v);
+
+static void view_bind_image(lv_obj_t * img, lv_image_dsc_t * dsc,
+                            uint16_t * px, int w, int h, bool is_thumb,
+                            int * out_bx, int * out_by, int * out_fw, int * out_fh)
+{
+    int fw = w, fh = h;
+    if (is_thumb) view_fit_box(w, h, &fw, &fh);
+    int bx = (SHELF_W - fw) / 2;
+    int by = (SHELF_H - fh) / 2;
+    if (bx < 0) bx = 0;
+    if (by < 0) by = 0;
+    memset(dsc, 0, sizeof(*dsc));
+    dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
+    dsc->header.cf = LV_COLOR_FORMAT_RGB565;
+    dsc->header.w = (uint32_t) w;
+    dsc->header.h = (uint32_t) h;
+    dsc->header.stride = (uint32_t) w * 2;
+    dsc->data_size = (uint32_t) w * (uint32_t) h * 2;
+    dsc->data = (const uint8_t *) px;
+    if (img) {
+        lv_image_set_src(img, dsc);
+        lv_image_set_inner_align(img, is_thumb ? LV_IMAGE_ALIGN_STRETCH
+                                               : LV_IMAGE_ALIGN_DEFAULT);
+        lv_obj_set_size(img, fw, fh);
+    }
+    if (out_bx) *out_bx = bx;
+    if (out_by) *out_by = by;
+    if (out_fw) *out_fw = fw;
+    if (out_fh) *out_fh = fh;
+}
+
 static void view_load_index(int index)
 {
     if (!g_view_root || g_view_count <= 0) return;
+    if (g_view_img) lv_anim_delete(g_view_img, view_drag_anim_exec);
+    g_view_switching = false;
+    g_view_drag_active = false;
+    g_view_drag_tracking = false;
+    g_view_drag_commit = false;
     if (index < 0) index = g_view_count - 1;
     if (index >= g_view_count) index = 0;
     g_view_index = index;
@@ -378,31 +773,23 @@ static void view_load_index(int index)
     bool probed = shelf_image_probe(path, &info);
     uint16_t * px = NULL;
     int w = 0, h = 0;
-    bool ok = shelf_image_decode_fit(path, SHELF_W, SHELF_H, &px, &w, &h);
+    bool ok = view_decode_fit_locked(path, &px, &w, &h);
     g_view_ok = ok && px != NULL;
+    g_view_is_thumb = false;
+    g_view_primary_failed = !g_view_ok;
     if (ok && px) {
         g_view_pixels = px;
         g_view_w = w;
         g_view_h = h;
-        int x = (SHELF_W - w) / 2;
-        int y = (SHELF_H - h) / 2;
-        if (x < 0) x = 0;
-        if (y < 0) y = 0;
-        memset(&g_view_dsc, 0, sizeof(g_view_dsc));
-        g_view_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-        g_view_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-        g_view_dsc.header.w = (uint32_t) w;
-        g_view_dsc.header.h = (uint32_t) h;
-        g_view_dsc.header.stride = (uint32_t) w * 2;
-        g_view_dsc.data_size = (uint32_t) w * (uint32_t) h * 2;
-        g_view_dsc.data = (const uint8_t *) px;
-        lv_image_set_src(g_view_img, &g_view_dsc);
+        int x = 0, y = 0;
+        view_bind_image(g_view_img, &g_view_dsc, px, w, h, false, &x, &y, NULL, NULL);
         lv_obj_set_pos(g_view_img, x, y);
-        lv_obj_set_size(g_view_img, w, h);
         lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+        if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
         if (g_view_msg) lv_obj_add_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+        if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
         if (g_view_msg) {
             char msg[192];
             snprintf(msg, sizeof(msg), "无法显示此图片%s%s",
@@ -415,11 +802,11 @@ static void view_load_index(int index)
     }
 
     view_set_labels();
+    view_prefetch_schedule(g_view_index);
     shelf_log("gallery: view %s %s", path, ok ? "ok" : "failed");
 }
 
 static void view_close(void);
-static void view_drag_anim_exec(void * var, int32_t v);
 
 static void view_return_zoom_exec(void * var, int32_t v)
 {
@@ -441,12 +828,19 @@ static void view_return_zoom_done(lv_anim_t * a)
 
 static void view_close(void)
 {
+    if (g_view_poll_timer) {
+        lv_timer_delete(g_view_poll_timer);
+        g_view_poll_timer = NULL;
+    }
     if (g_view_img) lv_anim_delete(g_view_img, view_return_zoom_exec);
     if (g_view_img) lv_anim_delete(g_view_img, view_drag_anim_exec);
+    view_prefetch_clear();
     view_free_alt_image();
     g_view_return_valid = false;
     g_view_closing = false;
     g_view_switching = false;
+    g_view_drag_tracking = false;
+    g_view_drag_target = -1;
     close_view_menu();
     if (g_view_info) {
         lv_obj_delete(g_view_info);
@@ -459,10 +853,16 @@ static void view_close(void)
     }
     g_view_top = g_view_bottom = g_view_img = g_view_title = g_view_msg = NULL;
     g_view_img_alt = NULL;
+    g_view_ph = NULL;
+    g_view_alt_ph = NULL;
     g_view_counter = NULL;
     g_view_count = 0;
     g_view_index = 0;
     g_view_ok = false;
+    g_view_is_thumb = false;
+    g_view_primary_failed = false;
+    g_view_alt_is_thumb = false;
+    g_view_alt_failed = false;
     g_view_drag_active = false;
     g_view_drag_moved = false;
 }
@@ -526,49 +926,155 @@ static void view_back_cb(lv_event_t * e)
 static void view_drag_anim_exec(void * var, int32_t v)
 {
     (void) var;
-    if (g_view_img)
-        lv_obj_set_x(g_view_img, g_view_drag_px0 +
-                                (g_view_drag_px1 - g_view_drag_px0) * v / 1000);
-    if (g_view_img_alt)
-        lv_obj_set_x(g_view_img_alt, g_view_drag_ax0 +
-                                     (g_view_drag_ax1 - g_view_drag_ax0) * v / 1000);
+    int px = g_view_drag_px0 + (g_view_drag_px1 - g_view_drag_px0) * v / 1000;
+    int ax = g_view_drag_ax0 + (g_view_drag_ax1 - g_view_drag_ax0) * v / 1000;
+    if (g_view_ok && g_view_img)
+        lv_obj_set_x(g_view_img, px);
+    else if (g_view_ph && !lv_obj_has_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_x(g_view_ph, px);
+    if (g_view_ok_alt && g_view_img_alt)
+        lv_obj_set_x(g_view_img_alt, ax);
+    else if (g_view_alt_ph && !lv_obj_has_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_x(g_view_alt_ph, ax);
+}
+
+static void view_drag_stash_alt(void)
+{
+    if (g_view_img_alt) {
+        lv_image_set_src(g_view_img_alt, NULL);
+        lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_view_alt_ph) lv_obj_add_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+    lv_image_cache_drop(&g_view_dsc_alt);
+    uint16_t * stash_px = g_view_pixels_alt;
+    int sw = g_view_w_alt;
+    int sh = g_view_h_alt;
+    bool ok = g_view_ok_alt;
+    bool is_thumb = g_view_alt_is_thumb;
+    g_view_pixels_alt = NULL;
+    memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
+    g_view_w_alt = g_view_h_alt = 0;
+    g_view_ok_alt = false;
+    g_view_alt_is_thumb = false;
+    g_view_alt_failed = false;
+    if (stash_px) {
+        if (ok && !is_thumb && sw > 0 && sh > 0 &&
+            g_view_drag_target >= 0 && g_view_drag_target < g_view_count &&
+            g_view_drag_target != g_view_index) {
+            view_prefetch_stash(g_view_drag_target, stash_px, sw, sh);
+        } else {
+            free(stash_px);
+        }
+    }
 }
 
 static void view_drag_swap_to_alt(void)
 {
-    lv_obj_t * old_img = g_view_img;
+    if (g_view_drag_target < 0 || g_view_drag_target >= g_view_count) {
+        view_drag_stash_alt();
+        if (g_view_img && g_view_ok) {
+            int fw = g_view_w, fh = g_view_h;
+            if (g_view_is_thumb) view_fit_box(g_view_w, g_view_h, &fw, &fh);
+            int px = (SHELF_W - fw) / 2;
+            int py = (SHELF_H - fh) / 2;
+            if (px < 0) px = 0;
+            if (py < 0) py = 0;
+            lv_obj_set_pos(g_view_img, px, py);
+        } else if (g_view_ph && !lv_obj_has_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_set_pos(g_view_ph, 0, 0);
+        }
+        return;
+    }
+
+    int old_index = g_view_index;
     uint16_t * old_pixels = g_view_pixels;
-    lv_image_dsc_t old_dsc = g_view_dsc;
     int old_w = g_view_w;
     int old_h = g_view_h;
     bool old_ok = g_view_ok;
+    bool old_is_thumb = g_view_is_thumb;
 
-    g_view_img = g_view_img_alt;
-    g_view_pixels = g_view_pixels_alt;
-    g_view_dsc = g_view_dsc_alt;
-    g_view_w = g_view_w_alt;
-    g_view_h = g_view_h_alt;
-    g_view_ok = g_view_ok_alt;
+    bool alt_ok = g_view_ok_alt && g_view_pixels_alt != NULL;
+    uint16_t * alt_pixels = g_view_pixels_alt;
+    int alt_w = g_view_w_alt;
+    int alt_h = g_view_h_alt;
+    bool alt_is_thumb = g_view_alt_is_thumb;
+    bool alt_failed = g_view_alt_failed;
 
-    g_view_img_alt = old_img;
-    g_view_pixels_alt = old_pixels;
-    g_view_dsc_alt = old_dsc;
-    g_view_w_alt = old_w;
-    g_view_h_alt = old_h;
-    g_view_ok_alt = old_ok;
-
-    if (g_view_img) {
-        int x = (SHELF_W - g_view_w) / 2;
-        int y = (SHELF_H - g_view_h) / 2;
-        if (x < 0) x = 0;
-        if (y < 0) y = 0;
-        lv_image_set_src(g_view_img, &g_view_dsc);
-        lv_obj_set_pos(g_view_img, x, y);
-        lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+    /* Detach both image widgets and drop BOTH static descriptor cache entries
+     * BEFORE mutating g_view_dsc / g_view_dsc_alt or freeing/stashing pixels.
+     * Never swap g_view_img <-> g_view_img_alt pointers. */
+    if (g_view_img) lv_image_set_src(g_view_img, NULL);
+    if (g_view_img_alt) {
+        lv_image_set_src(g_view_img_alt, NULL);
+        lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
     }
-    view_free_alt_image();
+    if (g_view_alt_ph) lv_obj_add_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+    lv_image_cache_drop(&g_view_dsc);
+    lv_image_cache_drop(&g_view_dsc_alt);
+
+    g_view_pixels_alt = NULL;
+    memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
+    g_view_w_alt = 0;
+    g_view_h_alt = 0;
+    g_view_ok_alt = false;
+    g_view_alt_is_thumb = false;
+    g_view_alt_failed = false;
+
+    if (old_pixels) {
+        if (old_ok && !old_is_thumb && old_w > 0 && old_h > 0 &&
+            old_index != g_view_drag_target)
+            view_prefetch_stash(old_index, old_pixels, old_w, old_h);
+        else
+            free(old_pixels);
+    }
+
+    if (alt_ok) {
+        g_view_pixels = alt_pixels;
+        g_view_w = alt_w;
+        g_view_h = alt_h;
+        g_view_ok = true;
+        g_view_is_thumb = alt_is_thumb;
+        g_view_primary_failed = false;
+        int x = 0, y = 0;
+        view_bind_image(g_view_img, &g_view_dsc, g_view_pixels,
+                        g_view_w, g_view_h, g_view_is_thumb,
+                        &x, &y, NULL, NULL);
+        if (g_view_img) {
+            lv_obj_set_pos(g_view_img, x, y);
+            lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+        if (g_view_msg) lv_obj_add_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        free(alt_pixels);
+        g_view_pixels = NULL;
+        memset(&g_view_dsc, 0, sizeof(g_view_dsc));
+        g_view_w = 0;
+        g_view_h = 0;
+        g_view_ok = false;
+        g_view_is_thumb = false;
+        g_view_primary_failed = alt_failed;
+        if (g_view_img) lv_obj_add_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+        if (alt_failed) {
+            if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+            if (g_view_msg) {
+                lv_label_set_text(g_view_msg, "无法显示此图片");
+                lv_obj_remove_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_move_foreground(g_view_msg);
+            }
+        } else {
+            if (g_view_msg) lv_obj_add_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
+            if (g_view_ph) {
+                lv_obj_set_pos(g_view_ph, 0, 0);
+                lv_obj_remove_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
+
     g_view_index = g_view_drag_target;
+    g_view_last_dir = g_view_drag_dir ? g_view_drag_dir : 1;
     view_set_labels();
+    view_prefetch_schedule(g_view_index);
 }
 
 static void view_drag_anim_done(lv_anim_t * a)
@@ -577,17 +1083,35 @@ static void view_drag_anim_done(lv_anim_t * a)
     if (!g_view_root) {
         g_view_switching = false;
         g_view_drag_active = false;
+        g_view_drag_commit = false;
+        g_view_drag_target = -1;
         return;
     }
     if (g_view_drag_commit) {
         view_drag_swap_to_alt();
     } else {
-        if (g_view_img) lv_obj_set_x(g_view_img, g_view_drag_primary_base);
-        view_free_alt_image();
+        if (g_view_ok && g_view_img) {
+            int fw = g_view_w, fh = g_view_h;
+            if (g_view_is_thumb) view_fit_box(g_view_w, g_view_h, &fw, &fh);
+            int py = (SHELF_H - fh) / 2;
+            if (py < 0) py = 0;
+            lv_obj_set_pos(g_view_img, g_view_drag_primary_base, py);
+        } else if (g_view_ph && !lv_obj_has_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_set_pos(g_view_ph, 0, 0);
+        }
+        view_drag_stash_alt();
     }
     g_view_switching = false;
     g_view_drag_active = false;
     g_view_drag_commit = false;
+    g_view_drag_target = -1;
+}
+
+static void view_drag_finish_inflight(void)
+{
+    if (!g_view_switching) return;
+    if (g_view_img) lv_anim_delete(g_view_img, view_drag_anim_exec);
+    view_drag_anim_done(NULL);
 }
 
 static void view_drag_end(bool commit)
@@ -596,8 +1120,18 @@ static void view_drag_end(bool commit)
     g_view_drag_active = false;
     g_view_switching = true;
     g_view_drag_commit = commit;
-    g_view_drag_px0 = (int) lv_obj_get_x(g_view_img);
-    g_view_drag_ax0 = g_view_img_alt ? (int) lv_obj_get_x(g_view_img_alt) : 0;
+    if (g_view_ok && g_view_img)
+        g_view_drag_px0 = (int) lv_obj_get_x(g_view_img);
+    else if (g_view_ph)
+        g_view_drag_px0 = (int) lv_obj_get_x(g_view_ph);
+    else
+        g_view_drag_px0 = g_view_drag_primary_base;
+    if (g_view_ok_alt && g_view_img_alt)
+        g_view_drag_ax0 = (int) lv_obj_get_x(g_view_img_alt);
+    else if (g_view_alt_ph)
+        g_view_drag_ax0 = (int) lv_obj_get_x(g_view_alt_ph);
+    else
+        g_view_drag_ax0 = g_view_drag_alt_base + g_view_drag_dir * SHELF_W;
     if (commit) {
         g_view_drag_px1 = g_view_drag_primary_base - g_view_drag_dir * SHELF_W;
         g_view_drag_ax1 = g_view_drag_alt_base;
@@ -605,11 +1139,15 @@ static void view_drag_end(bool commit)
         g_view_drag_px1 = g_view_drag_primary_base;
         g_view_drag_ax1 = g_view_drag_alt_base + g_view_drag_dir * SHELF_W;
     }
+    int rem = abs(g_view_drag_px1 - g_view_drag_px0);
+    int dur = 200 + rem * 120 / SHELF_W;
+    if (dur < 200) dur = 200;
+    if (dur > 300) dur = 300;
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_view_img);
     lv_anim_set_values(&a, 0, 1000);
-    lv_anim_set_time(&a, 200);
+    lv_anim_set_time(&a, (uint32_t) dur);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_set_exec_cb(&a, view_drag_anim_exec);
     lv_anim_set_completed_cb(&a, view_drag_anim_done);
@@ -618,13 +1156,20 @@ static void view_drag_end(bool commit)
 
 static void view_drag_apply(int dx)
 {
-    if (!g_view_drag_active || !g_view_img || !g_view_img_alt) return;
+    if (!g_view_drag_active) return;
     if (dx < -SHELF_W) dx = -SHELF_W;
     if (dx > SHELF_W) dx = SHELF_W;
     g_view_drag_dx = dx;
-    lv_obj_set_x(g_view_img, g_view_drag_primary_base + dx);
-    lv_obj_set_x(g_view_img_alt,
-                 g_view_drag_alt_base + g_view_drag_dir * SHELF_W + dx);
+    int px = g_view_drag_primary_base + dx;
+    int ax = g_view_drag_alt_base + g_view_drag_dir * SHELF_W + dx;
+    if (g_view_ok && g_view_img)
+        lv_obj_set_x(g_view_img, px);
+    else if (g_view_ph && !lv_obj_has_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_x(g_view_ph, px);
+    if (g_view_ok_alt && g_view_img_alt)
+        lv_obj_set_x(g_view_img_alt, ax);
+    else if (g_view_alt_ph && !lv_obj_has_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_set_x(g_view_alt_ph, ax);
 }
 
 static bool view_drag_begin(int dir)
@@ -637,100 +1182,296 @@ static bool view_drag_begin(int dir)
     if (target >= g_view_count) target = 0;
     if (target == g_view_index) return false;
     view_free_alt_image();
+
+    /* 100% non-blocking: never call view_decode_fit_locked() on the UI thread. */
     uint16_t * px = NULL;
     int w = 0, h = 0;
-    bool ok = shelf_image_decode_fit(g_view_paths[target], SHELF_W, SHELF_H,
-                                     &px, &w, &h);
-    if (!ok || !px) {
-        free(px);
-        return false;
+    bool failed = false;
+    bool hit = view_prefetch_take(target, &px, &w, &h, &failed);
+    bool is_thumb = false;
+    if (!hit && !failed) {
+        if (view_copy_thumb(target, &px, &w, &h))
+            is_thumb = true;
     }
-    g_view_pixels_alt = px;
-    g_view_w_alt = w;
-    g_view_h_alt = h;
-    g_view_ok_alt = true;
-    memset(&g_view_dsc_alt, 0, sizeof(g_view_dsc_alt));
-    g_view_dsc_alt.header.magic = LV_IMAGE_HEADER_MAGIC;
-    g_view_dsc_alt.header.cf = LV_COLOR_FORMAT_RGB565;
-    g_view_dsc_alt.header.w = (uint32_t) w;
-    g_view_dsc_alt.header.h = (uint32_t) h;
-    g_view_dsc_alt.header.stride = (uint32_t) w * 2;
-    g_view_dsc_alt.data_size = (uint32_t) w * (uint32_t) h * 2;
-    g_view_dsc_alt.data = (const uint8_t *) px;
-    lv_image_set_src(g_view_img_alt, &g_view_dsc_alt);
-    lv_obj_set_size(g_view_img_alt, w, h);
+
+    int p_fw = g_view_w, p_fh = g_view_h;
+    if (g_view_ok && g_view_is_thumb) view_fit_box(g_view_w, g_view_h, &p_fw, &p_fh);
+    if (g_view_ok && g_view_img) {
+        g_view_drag_primary_base = (SHELF_W - p_fw) / 2;
+        if (g_view_drag_primary_base < 0) g_view_drag_primary_base = 0;
+        int py = (SHELF_H - p_fh) / 2;
+        if (py < 0) py = 0;
+        lv_obj_set_pos(g_view_img, g_view_drag_primary_base, py);
+    } else {
+        g_view_drag_primary_base = 0;
+        if (g_view_ph) lv_obj_set_pos(g_view_ph, 0, 0);
+    }
+
     g_view_drag_target = target;
     g_view_drag_dir = dir;
-    g_view_drag_primary_base = (SHELF_W - g_view_w) / 2;
-    if (g_view_drag_primary_base < 0) g_view_drag_primary_base = 0;
-    g_view_drag_alt_base = (SHELF_W - w) / 2;
-    if (g_view_drag_alt_base < 0) g_view_drag_alt_base = 0;
-    int py = (SHELF_H - g_view_h) / 2;
-    int ay = (SHELF_H - h) / 2;
-    if (py < 0) py = 0;
-    if (ay < 0) ay = 0;
-    lv_obj_set_pos(g_view_img, g_view_drag_primary_base, py);
-    lv_obj_set_pos(g_view_img_alt,
-                   g_view_drag_alt_base + dir * SHELF_W, ay);
-    lv_obj_remove_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+    g_view_last_dir = dir ? dir : 1;
+    g_view_alt_failed = failed;
+
+    if ((hit || is_thumb) && px) {
+        g_view_pixels_alt = px;
+        g_view_w_alt = w;
+        g_view_h_alt = h;
+        g_view_ok_alt = true;
+        g_view_alt_is_thumb = is_thumb;
+        int bx = 0, by = 0;
+        view_bind_image(g_view_img_alt, &g_view_dsc_alt, px, w, h, is_thumb,
+                        &bx, &by, NULL, NULL);
+        g_view_drag_alt_base = bx;
+        lv_obj_set_pos(g_view_img_alt, bx + dir * SHELF_W, by);
+        lv_obj_remove_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+        if (g_view_alt_ph) lv_obj_add_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        free(px);
+        g_view_ok_alt = false;
+        g_view_alt_is_thumb = false;
+        g_view_drag_alt_base = 0;
+        if (g_view_img_alt) lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+        if (g_view_alt_ph) {
+            lv_obj_set_pos(g_view_alt_ph, dir * SHELF_W, 0);
+            lv_obj_remove_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
     g_view_drag_active = true;
     g_view_drag_moved = true;
     g_view_drag_dx = 0;
+    if (!g_view_ok_alt || g_view_alt_is_thumb)
+        view_prefetch_schedule(g_view_index);
+    shelf_log("gallery: drag begin dir=%d target=%d hit=%d thumb=%d failed=%d",
+              dir, target, hit ? 1 : 0, is_thumb ? 1 : 0, failed ? 1 : 0);
     return true;
+}
+
+static void view_poll_timer_cb(lv_timer_t * t)
+{
+    (void) t;
+    if (g_view_closing || !g_view_root) return;
+
+    if ((!g_view_ok || g_view_is_thumb) && !g_view_primary_failed) {
+        uint16_t * px = NULL;
+        int w = 0, h = 0;
+        bool failed = false;
+        if (view_prefetch_take(g_view_index, &px, &w, &h, &failed)) {
+            int old_base = g_view_drag_primary_base;
+            int cur_x = 0;
+            if (g_view_ok && g_view_img)
+                cur_x = (int) lv_obj_get_x(g_view_img);
+            else if (g_view_ph)
+                cur_x = (int) lv_obj_get_x(g_view_ph);
+
+            if (g_view_img) lv_image_set_src(g_view_img, NULL);
+            lv_image_cache_drop(&g_view_dsc);
+            free(g_view_pixels);
+            g_view_pixels = px;
+            g_view_w = w;
+            g_view_h = h;
+            g_view_ok = true;
+            g_view_is_thumb = false;
+            g_view_primary_failed = false;
+
+            int bx = 0, by = 0;
+            view_bind_image(g_view_img, &g_view_dsc, px, w, h, false,
+                            &bx, &by, NULL, NULL);
+            if (g_view_drag_active || g_view_switching) {
+                int delta = bx - old_base;
+                g_view_drag_primary_base = bx;
+                g_view_drag_px0 += delta;
+                g_view_drag_px1 += delta;
+                if (g_view_img) lv_obj_set_pos(g_view_img, cur_x + delta, by);
+            } else {
+                g_view_drag_primary_base = bx;
+                if (g_view_img) lv_obj_set_pos(g_view_img, bx, by);
+            }
+            if (g_view_img) lv_obj_remove_flag(g_view_img, LV_OBJ_FLAG_HIDDEN);
+            if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+            if (g_view_msg) lv_obj_add_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
+        } else if (failed) {
+            g_view_primary_failed = true;
+            if (!g_view_ok) {
+                if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
+                if (g_view_msg) {
+                    lv_label_set_text(g_view_msg, "无法显示此图片");
+                    lv_obj_remove_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_move_foreground(g_view_msg);
+                }
+            }
+        }
+    }
+
+    if ((g_view_drag_active || g_view_switching) &&
+        g_view_drag_target >= 0 && g_view_drag_target < g_view_count &&
+        (!g_view_ok_alt || g_view_alt_is_thumb) && !g_view_alt_failed) {
+        uint16_t * px = NULL;
+        int w = 0, h = 0;
+        bool failed = false;
+        if (view_prefetch_take(g_view_drag_target, &px, &w, &h, &failed)) {
+            int old_base = g_view_drag_alt_base;
+            int cur_x = 0;
+            if (g_view_ok_alt && g_view_img_alt)
+                cur_x = (int) lv_obj_get_x(g_view_img_alt);
+            else if (g_view_alt_ph)
+                cur_x = (int) lv_obj_get_x(g_view_alt_ph);
+
+            if (g_view_img_alt) lv_image_set_src(g_view_img_alt, NULL);
+            lv_image_cache_drop(&g_view_dsc_alt);
+            free(g_view_pixels_alt);
+            g_view_pixels_alt = px;
+            g_view_w_alt = w;
+            g_view_h_alt = h;
+            g_view_ok_alt = true;
+            g_view_alt_is_thumb = false;
+            g_view_alt_failed = false;
+
+            int bx = 0, by = 0;
+            view_bind_image(g_view_img_alt, &g_view_dsc_alt, px, w, h, false,
+                            &bx, &by, NULL, NULL);
+            int delta = bx - old_base;
+            g_view_drag_alt_base = bx;
+            g_view_drag_ax0 += delta;
+            g_view_drag_ax1 += delta;
+            if (g_view_img_alt) {
+                lv_obj_set_pos(g_view_img_alt, cur_x + delta, by);
+                lv_obj_remove_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+            }
+            if (g_view_alt_ph) lv_obj_add_flag(g_view_alt_ph, LV_OBJ_FLAG_HIDDEN);
+        } else if (failed) {
+            g_view_alt_failed = true;
+        }
+    }
 }
 
 static void view_press_cb(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    if (g_view_closing || g_view_switching || g_view_info || g_view_menu)
+    if (g_view_closing || g_view_info || g_view_menu)
         return;
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
     lv_point_t p;
     lv_indev_get_point(indev, &p);
     if (code == LV_EVENT_PRESSED) {
+        /* Rapid consecutive swipes: finish any in-flight settle animation so
+         * the new touch starts cleanly on the newly committed photo. */
+        view_drag_finish_inflight();
+        uint32_t now = lv_tick_get();
+        g_view_drag_tracking = true;
         g_view_drag_start_x = p.x;
         g_view_drag_start_y = p.y;
-        g_view_drag_start_ms = lv_tick_get();
+        g_view_drag_start_ms = now;
+        g_view_drag_decode_ms = 0;
+        g_view_drag_prev_x = p.x;
+        g_view_drag_prev_ms = now;
+        g_view_drag_last_x = p.x;
+        g_view_drag_last_ms = now;
         g_view_drag_active = false;
         g_view_drag_moved = false;
         g_view_drag_dx = 0;
     } else if (code == LV_EVENT_PRESSING) {
+        if (!g_view_drag_tracking || g_view_switching) return;
+        uint32_t now = lv_tick_get();
         int dx = p.x - g_view_drag_start_x;
         int dy = p.y - g_view_drag_start_y;
+        if (p.x != g_view_drag_last_x) {
+            g_view_drag_prev_x = g_view_drag_last_x;
+            g_view_drag_prev_ms = g_view_drag_last_ms;
+            g_view_drag_last_x = p.x;
+            g_view_drag_last_ms = now;
+        }
         if (g_view_drag_active) {
-            view_drag_apply(dx);
+            /* Mid-drag direction reversal: if finger crosses past start into
+             * the opposite direction, swap alt to the opposite neighbor. */
+            if (dx * g_view_drag_dir > 12) {
+                int new_dir = dx < 0 ? 1 : -1;
+                view_drag_stash_alt();
+                g_view_drag_active = false;
+                if (view_drag_begin(new_dir)) {
+                    int vis_dx = dx;
+                    if (vis_dx > 72) vis_dx = 72;
+                    if (vis_dx < -72) vis_dx = -72;
+                    view_drag_apply(vis_dx);
+                } else if (g_view_img) {
+                    lv_obj_set_x(g_view_img, g_view_drag_primary_base);
+                }
+            } else {
+                int step = dx - g_view_drag_dx;
+                int vis_dx = dx;
+                if (step > 96) vis_dx = g_view_drag_dx + 96;
+                else if (step < -96) vis_dx = g_view_drag_dx - 96;
+                view_drag_apply(vis_dx);
+            }
         } else if (abs(dx) > 10 && abs(dx) > abs(dy)) {
             int dir = dx < 0 ? 1 : -1;
-            if (view_drag_begin(dir)) view_drag_apply(dx);
+            if (view_drag_begin(dir)) {
+                int vis_dx = dx;
+                if (vis_dx > 72) vis_dx = 72;
+                if (vis_dx < -72) vis_dx = -72;
+                view_drag_apply(vis_dx);
+            }
         } else {
             return;
         }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!g_view_drag_tracking) return;
+        g_view_drag_tracking = false;
+        if (g_view_switching) return;
+        uint32_t now = lv_tick_get();
         int dx = p.x - g_view_drag_start_x;
         int dy = p.y - g_view_drag_start_y;
-        /* A fast flick can go from PRESSED straight to RELEASED with no
-         * PRESSING event, or release before the next PRESSING poll. Catch
-         * both cases here instead of dropping the swipe. */
-        if (!g_view_drag_active && code == LV_EVENT_RELEASED &&
-            abs(dx) > 10 && abs(dx) > abs(dy)) {
+        if (g_view_drag_active && dx * g_view_drag_dir > 12) {
+            int new_dir = dx < 0 ? 1 : -1;
+            view_drag_stash_alt();
+            g_view_drag_active = false;
+            if (view_drag_begin(new_dir)) view_drag_apply(dx);
+            else if (g_view_img) lv_obj_set_x(g_view_img, g_view_drag_primary_base);
+        }
+        /* A fast flick can jump straight from PRESSED to RELEASED/PRESS_LOST
+         * with no intermediate PRESSING poll. Start the visual slide near 0
+         * instead of teleporting 80% across the screen so the slide animation
+         * is always smooth and visible. */
+        bool started_on_release = false;
+        if (!g_view_drag_active && abs(dx) > 10 && abs(dx) > abs(dy)) {
             int dir = dx < 0 ? 1 : -1;
-            if (view_drag_begin(dir)) view_drag_apply(dx);
+            if (view_drag_begin(dir)) {
+                started_on_release = true;
+                int vis_dx = dx;
+                if (vis_dx > 64) vis_dx = 64;
+                if (vis_dx < -64) vis_dx = -64;
+                view_drag_apply(vis_dx);
+            }
         }
         if (!g_view_drag_active) return;
-        if (code != LV_EVENT_RELEASED) {
-            view_drag_end(false);
-            return;
+        if (!started_on_release) {
+            /* Keep the last rendered drag position if release jumped far ahead
+             * in a single fast flick so the settle animation glides smoothly. */
+            int jump = abs(dx - g_view_drag_dx);
+            if (jump <= 64) view_drag_apply(dx);
         }
-        /* Use the release position, not the last PRESSING sample: a fast
-         * swipe moves several hundred pixels between input polls. */
-        view_drag_apply(dx);
-        uint32_t now = lv_tick_get();
-        uint32_t elapsed = now - g_view_drag_start_ms;
-        if (elapsed < 1) elapsed = 1;
-        int speed = abs(g_view_drag_dx) * 1000 / (int) elapsed; /* px/s */
-        bool flick = abs(g_view_drag_dx) >= 32 && speed >= 650;
-        bool commit = g_view_drag_dx * g_view_drag_dir <= -(SHELF_W / 2) || flick;
+        /* Compute velocity using actual touch displacement (dx), excluding any
+         * synchronous fallback decode stall. */
+        uint32_t total_dt = now - g_view_drag_start_ms;
+        if (total_dt > g_view_drag_decode_ms) total_dt -= g_view_drag_decode_ms;
+        else total_dt = 1;
+        if (total_dt < 1) total_dt = 1;
+        int signed_dx = -dx * g_view_drag_dir; /* >0 toward target */
+        int avg_speed = signed_dx > 0 ? signed_dx * 1000 / (int) total_dt : 0;
+        int recent_dx = -(p.x - g_view_drag_prev_x) * g_view_drag_dir;
+        uint32_t recent_dt = now - g_view_drag_prev_ms;
+        if (recent_dt > g_view_drag_decode_ms) recent_dt -= g_view_drag_decode_ms;
+        else recent_dt = 1;
+        if (recent_dt < 1) recent_dt = 1;
+        int recent_speed = recent_dx > 0 ? recent_dx * 1000 / (int) recent_dt : 0;
+        int speed = avg_speed > recent_speed ? avg_speed : recent_speed;
+        bool flick = signed_dx >= 32 && speed >= 450;
+        bool commit = signed_dx >= (SHELF_W / 3) || flick;
+        shelf_log("gallery: drag end code=%d dx=%d vis=%d dir=%d dt=%u dec=%u speed=%d commit=%d",
+                  (int) code, dx, g_view_drag_dx, g_view_drag_dir,
+                  (unsigned) total_dt, (unsigned) g_view_drag_decode_ms,
+                  speed, commit ? 1 : 0);
         view_drag_end(commit);
     }
 }
@@ -751,6 +1492,23 @@ static void view_tap_cb(lv_event_t * e)
         if (g_view_top) lv_obj_add_flag(g_view_top, LV_OBJ_FLAG_HIDDEN);
         if (g_view_bottom) lv_obj_add_flag(g_view_bottom, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+static lv_obj_t * view_create_placeholder(lv_obj_t * parent)
+{
+    lv_obj_t * ph = v_obj(parent, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_set_style_bg_color(ph, lv_color_hex(0x05070C), 0);
+    lv_obj_set_style_bg_opa(ph, LV_OPA_COVER, 0);
+    lv_obj_t * card = v_obj(ph, (SHELF_W - 120) / 2, (SHELF_H - 120) / 2, 120, 120);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x141A26), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 24, 0);
+    lv_obj_t * ic = shelf_icon_create(card, "image", 40, 40, 40);
+    lv_obj_set_style_image_recolor(ic, lv_color_hex(0x7C8BA6), 0);
+    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(ic, 160, 0);
+    lv_obj_add_flag(ph, LV_OBJ_FLAG_HIDDEN);
+    return ph;
 }
 
 static void gallery_open_viewer_common(const char * const * paths, int count,
@@ -794,6 +1552,9 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
     g_view_img_alt = lv_image_create(g_view_root);
     lv_obj_clear_flag(g_view_img_alt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(g_view_img_alt, LV_OBJ_FLAG_HIDDEN);
+
+    g_view_ph = view_create_placeholder(g_view_root);
+    g_view_alt_ph = view_create_placeholder(g_view_root);
 
     g_view_msg = lv_label_create(g_view_root);
     lv_label_set_text(g_view_msg, "");
@@ -852,6 +1613,7 @@ static void gallery_open_viewer_common(const char * const * paths, int count,
     g_view_chrome = true;
     lv_obj_move_foreground(g_view_root);
     view_load_index(g_view_index);
+    g_view_poll_timer = lv_timer_create(view_poll_timer_cb, 16, NULL);
     if (zoom && rw > 0 && rh > 0) {
         g_view_return_valid = true;
         g_view_return_x = rx;
@@ -865,6 +1627,8 @@ void shelf_gallery_open_viewer(const char * const * paths, int count, int index)
 {
     g_view_return_cb = NULL;
     g_view_return_cb_user = NULL;
+    g_view_thumb_cb = NULL;
+    g_view_thumb_cb_user = NULL;
     gallery_open_viewer_common(paths, count, index, false, 0, 0, 0, 0);
 }
 
@@ -883,4 +1647,10 @@ void shelf_gallery_set_return_rect_cb(shelf_gallery_return_rect_cb_t cb, void * 
 {
     g_view_return_cb = cb;
     g_view_return_cb_user = user;
+}
+
+void shelf_gallery_set_thumb_cb(shelf_gallery_thumb_cb_t cb, void * user)
+{
+    g_view_thumb_cb = cb;
+    g_view_thumb_cb_user = user;
 }

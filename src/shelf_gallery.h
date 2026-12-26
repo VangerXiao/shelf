@@ -16,4 +16,8 @@ typedef bool (*shelf_gallery_return_rect_cb_t)(int index, int * x, int * y,
                                                void * user);
 void shelf_gallery_set_return_rect_cb(shelf_gallery_return_rect_cb_t cb, void * user);
 
+typedef bool (*shelf_gallery_thumb_cb_t)(int index, const uint16_t ** pixels,
+                                         int * w, int * h, void * user);
+void shelf_gallery_set_thumb_cb(shelf_gallery_thumb_cb_t cb, void * user);
+
 #endif

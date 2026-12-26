@@ -1742,6 +1742,7 @@ static void parse_player_props(DBusMessage * reply, shelf_bt_remote_t * out,
                             if (ttype == DBUS_TYPE_UINT32 || ttype == DBUS_TYPE_INT32) {
                                 dbus_uint32_t v = 0;
                                 dbus_message_iter_get_basic(&tv, &v);
+                                out->track_number = v;
                             }
                         } else if (tkey && strcmp(tkey, "ImgHandle") == 0) {
                             if (ttype == DBUS_TYPE_STRING) {
@@ -1865,6 +1866,192 @@ static void clear_remote_file(char * art_file, size_t cap)
     (void) cap;
 }
 
+typedef struct {
+    bool valid;
+    bool title_tentative;
+    char title[128];
+    char artist[96];
+    char album[96];
+    uint32_t duration_ms;
+    uint32_t track_number;
+    bool has_handle;
+    uint8_t handle[7];
+    uint32_t last_pos_ms;
+    char lyric[192];
+    bool lyrics_active;
+} bt_track_latch_t;
+
+static bt_track_latch_t g_track_latch;
+
+static bool bt_starts_with_ci(const char * s, const char * prefix)
+{
+    size_t n = strlen(prefix);
+    return strncasecmp(s, prefix, n) == 0;
+}
+
+static bool bt_is_credit_line(const char * s)
+{
+    if (!s) return false;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    if (!*s) return false;
+    /* Strip leading bracketed tag if any, e.g. "[作词：xxx]" */
+    if (*s == '[' || *s == '(') s++;
+    while (*s == ' ' || *s == '\t') s++;
+
+    static const char * const zh_credits[] = {
+        "作词", "作詞", "作曲", "编曲", "編曲", "词曲", "詞曲",
+        "制作人", "製作人", "混音", "母带", "母帶", "录音", "錄音",
+        "出品", "发行", "發行", "监制", "監製", "统筹", "統籌",
+        "策划", "策劃", "企划", "企劃", "和声", "和聲", "演唱",
+        "原唱", "翻唱", "吉他", "贝斯", "貝斯", "弦乐", "弦樂",
+        "音乐总监", "音樂總監", "词：", "词:", "詞：", "詞:",
+        "曲：", "曲:", "OP：", "OP:", "SP：", "SP:",
+        NULL
+    };
+    for (int i = 0; zh_credits[i]; i++) {
+        size_t len = strlen(zh_credits[i]);
+        if (strncmp(s, zh_credits[i], len) == 0) {
+            const char * rest = s + len;
+            /* Already ended with colon, or followed by colon / space / slash / dash */
+            if (zh_credits[i][len - 1] == ':' ||
+                (len >= 3 && memcmp(zh_credits[i] + len - 3, "：", 3) == 0))
+                return true;
+            while (*rest == ' ' || *rest == '\t') rest++;
+            if (*rest == ':' || *rest == '/' || *rest == '-' || *rest == '\0' ||
+                (strncmp(rest, "：", 3) == 0) || (strncmp(rest, "—", 3) == 0))
+                return true;
+            /* Also catch "作词 赵辰龙" with a space immediately after the keyword */
+            if (s[len] == ' ' || s[len] == '\t') return true;
+        }
+    }
+
+    static const char * const en_credits[] = {
+        "lyricist:", "composer:", "arranger:", "producer:",
+        "written by", "music by", "lyrics by", "vocal:", "mix:",
+        "arranged by", "produced by", NULL
+    };
+    for (int i = 0; en_credits[i]; i++) {
+        if (bt_starts_with_ci(s, en_credits[i])) return true;
+    }
+    return false;
+}
+
+static bool bt_try_split_artist_title(const char * raw_artist,
+                                      char * out_title, size_t tcap,
+                                      char * out_artist, size_t acap)
+{
+    if (!raw_artist || !raw_artist[0]) return false;
+    const char * sep = strstr(raw_artist, " - ");
+    if (!sep || sep == raw_artist) return false;
+    const char * right = sep + 3;
+    while (*right == ' ') right++;
+    if (!*right) return false;
+
+    size_t llen = (size_t) (sep - raw_artist);
+    while (llen > 0 && raw_artist[llen - 1] == ' ') llen--;
+    if (llen == 0) return false;
+    if (llen >= tcap) llen = tcap - 1;
+    memcpy(out_title, raw_artist, llen);
+    out_title[llen] = '\0';
+    if (bt_is_credit_line(out_title)) return false;
+
+    copy_str(out_artist, acap, right);
+    return true;
+}
+
+static void bt_latch_apply(shelf_bt_remote_t * next, bool has_handle, const uint8_t handle[7])
+{
+    if (!next || !next->available || !next->title[0]) return;
+
+    bool same_track = false;
+    if (g_track_latch.valid) {
+        bool same_artist = strcmp(next->artist, g_track_latch.artist) == 0 ||
+                           (g_track_latch.artist[0] && strstr(next->artist, g_track_latch.artist) != NULL) ||
+                           (next->artist[0] && strstr(g_track_latch.artist, next->artist) != NULL);
+        bool same_album = strcmp(next->album, g_track_latch.album) == 0;
+        bool same_dur = next->duration_ms > 0 && next->duration_ms == g_track_latch.duration_ms;
+        bool same_tno = next->track_number == 0 || g_track_latch.track_number == 0 ||
+                        next->track_number == g_track_latch.track_number;
+        bool same_img = !has_handle || !g_track_latch.has_handle ||
+                        memcmp(handle, g_track_latch.handle, 7) == 0;
+        bool restarted = g_track_latch.last_pos_ms >= 5000 && next->position_ms <= 3000;
+        if (same_artist && same_album && same_dur && same_tno && same_img && !restarted)
+            same_track = true;
+    }
+
+    bool title_is_credit = bt_is_credit_line(next->title);
+
+    if (same_track) {
+        g_track_latch.last_pos_ms = next->position_ms;
+        /* If we started with a tentative title (because first packet was a credit
+         * line or mid-song lyric), promote a clean title as soon as we see one. */
+        if (g_track_latch.title_tentative) {
+            char sp_t[128], sp_a[96];
+            if (bt_try_split_artist_title(next->artist, sp_t, sizeof(sp_t), sp_a, sizeof(sp_a))) {
+                copy_str(g_track_latch.title, sizeof(g_track_latch.title), sp_t);
+                copy_str(g_track_latch.artist, sizeof(g_track_latch.artist), sp_a);
+                g_track_latch.title_tentative = false;
+            } else if (!title_is_credit && next->position_ms < 2500 &&
+                       strcmp(next->title, g_track_latch.title) != 0) {
+                copy_str(g_track_latch.title, sizeof(g_track_latch.title), next->title);
+                g_track_latch.title_tentative = false;
+            }
+        }
+        if (strcmp(next->title, g_track_latch.title) != 0) {
+            /* Phone pushed a Bluetooth lyric line via AVRCP Track.Title:
+             * keep the real song title latched and expose non-credit lines as lyric. */
+            if (!title_is_credit) {
+                g_track_latch.lyrics_active = true;
+                copy_str(g_track_latch.lyric, sizeof(g_track_latch.lyric), next->title);
+            }
+            copy_str(next->title, sizeof(next->title), g_track_latch.title);
+        }
+        if (g_track_latch.lyrics_active && g_track_latch.lyric[0])
+            copy_str(next->lyric, sizeof(next->lyric), g_track_latch.lyric);
+        /* Keep latched clean artist if phone appended "Title - Artist" during lyric push */
+        if (g_track_latch.artist[0] && strlen(next->artist) > strlen(g_track_latch.artist) &&
+            strstr(next->artist, g_track_latch.artist) != NULL)
+            copy_str(next->artist, sizeof(next->artist), g_track_latch.artist);
+    } else {
+        memset(&g_track_latch, 0, sizeof(g_track_latch));
+        g_track_latch.valid = true;
+        copy_str(g_track_latch.artist, sizeof(g_track_latch.artist), next->artist);
+        copy_str(g_track_latch.album, sizeof(g_track_latch.album), next->album);
+        g_track_latch.duration_ms = next->duration_ms;
+        g_track_latch.track_number = next->track_number;
+        g_track_latch.has_handle = has_handle;
+        if (has_handle) memcpy(g_track_latch.handle, handle, 7);
+        g_track_latch.last_pos_ms = next->position_ms;
+
+        bool mid_song = next->position_ms >= 3500;
+        if (title_is_credit || mid_song) {
+            char sp_t[128], sp_a[96];
+            if (bt_try_split_artist_title(next->artist, sp_t, sizeof(sp_t), sp_a, sizeof(sp_a))) {
+                copy_str(g_track_latch.title, sizeof(g_track_latch.title), sp_t);
+                copy_str(g_track_latch.artist, sizeof(g_track_latch.artist), sp_a);
+                copy_str(next->artist, sizeof(next->artist), sp_a);
+                g_track_latch.title_tentative = false;
+            } else if (next->album[0] && !bt_is_credit_line(next->album)) {
+                copy_str(g_track_latch.title, sizeof(g_track_latch.title), next->album);
+                g_track_latch.title_tentative = true;
+            } else {
+                copy_str(g_track_latch.title, sizeof(g_track_latch.title), "蓝牙音频");
+                g_track_latch.title_tentative = true;
+            }
+            /* Only expose non-credit mid-song text as lyric; never push "作词：..." */
+            if (!title_is_credit && strcmp(next->title, g_track_latch.title) != 0) {
+                g_track_latch.lyrics_active = true;
+                copy_str(g_track_latch.lyric, sizeof(g_track_latch.lyric), next->title);
+                copy_str(next->lyric, sizeof(next->lyric), g_track_latch.lyric);
+            }
+            copy_str(next->title, sizeof(next->title), g_track_latch.title);
+        } else {
+            copy_str(g_track_latch.title, sizeof(g_track_latch.title), next->title);
+            g_track_latch.title_tentative = false;
+        }
+    }
+}
+
 static void poll_remote(DBusConnection * c, uint64_t now, char * th_target,
                         char * th_path, uint64_t * last_poll, uint16_t * th_psm,
                         uint8_t th_handle[7], bool * th_attempted,
@@ -1877,6 +2064,7 @@ static void poll_remote(DBusConnection * c, uint64_t now, char * th_target,
             th_target[0] = '\0';
             th_path[0] = '\0';
             *th_attempted = false;
+            memset(&g_track_latch, 0, sizeof(g_track_latch));
             clear_remote_file(th_art_file, 256);
             shelf_bt_remote_t empty;
             memset(&empty, 0, sizeof(empty));
@@ -1888,6 +2076,7 @@ static void poll_remote(DBusConnection * c, uint64_t now, char * th_target,
         copy_str(th_target, 18, target);
         th_path[0] = '\0';
         *th_attempted = false;
+        memset(&g_track_latch, 0, sizeof(g_track_latch));
         clear_remote_file(th_art_file, 256);
         shelf_bt_remote_t empty;
         memset(&empty, 0, sizeof(empty));
@@ -1948,9 +2137,12 @@ static void poll_remote(DBusConnection * c, uint64_t now, char * th_target,
             *th_attempted = false;
             clear_remote_file(th_art_file, 256);
         }
+        memset(&g_track_latch, 0, sizeof(g_track_latch));
         set_remote_state(&next);
         return;
     }
+
+    bt_latch_apply(&next, has_handle, handle);
 
     *th_psm = obex_port;
     {
@@ -2024,7 +2216,7 @@ static int g_cmd_head, g_cmd_count;
 void shelf_bt_avrcp_control_phone(int direction)
 {
     if (direction < -1) direction = -1;
-    if (direction > 1) direction = 1;
+    if (direction > 3) direction = 3;
     pthread_mutex_lock(&g_cmd_mu);
     if (g_cmd_count < 8) {
         g_cmd_q[(g_cmd_head + g_cmd_count) % 8] = direction;
@@ -2068,7 +2260,9 @@ static void process_phone_command(DBusConnection * c, const char * target, int d
     shelf_bt_remote_t rem;
     shelf_bt_avrcp_get_remote(&rem);
     const char * method;
-    if (dir > 0) method = "Next";
+    if (dir == 2) method = "Pause";
+    else if (dir == 3) method = "Play";
+    else if (dir > 0) method = "Next";
     else if (dir < 0) method = "Previous";
     else method = strcmp(rem.status, "playing") == 0 ? "Pause" : "Play";
     DBusMessage * call = dbus_message_new_method_call("org.bluez", th_path,
