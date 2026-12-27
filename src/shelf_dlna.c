@@ -1,11 +1,15 @@
+#define _GNU_SOURCE
 #include "shelf_dlna.h"
 #include "shelf.h"
 #include "shelf_audio.h"
+#include "shelf_audioc.h"
 #include "shelf_airplay.h"
+#include "shelf_bt.h"
 #include "shelf_http.h"
 #include "shelf_wifi.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -80,6 +84,7 @@ static int64_t dlna_now_ms(void)
 
 bool shelf_dlna_network_ready(void)
 {
+#ifndef HOST_PREVIEW
     /* Prefer the real interface address over Shelf's cached Wi-Fi UI state:
      * the kernel address is what dmrd/UpnpInit actually uses. */
     struct ifaddrs * ifas = NULL;
@@ -97,6 +102,7 @@ bool shelf_dlna_network_ready(void)
         freeifaddrs(ifas);
         if (any) return true;
     }
+#endif
     shelf_wifi_state_t w;
     memset(&w, 0, sizeof(w));
     shelf_wifi_get_state(&w);
@@ -288,6 +294,22 @@ typedef struct {
     char album[256];
 } dlna_job_t;
 
+static void dlna_cleanup_dir(const char * keep_path)
+{
+    const char * dir = dlna_dir();
+    DIR * d = opendir(dir);
+    if (!d) return;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strncmp(ent->d_name, "dlna_", 5) != 0) continue;
+        char full[640];
+        snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
+        if (keep_path && keep_path[0] && strcmp(full, keep_path) == 0) continue;
+        unlink(full);
+    }
+    closedir(d);
+}
+
 static void * dlna_download_thread(void * arg)
 {
     dlna_job_t * job = (dlna_job_t *) arg;
@@ -312,21 +334,27 @@ static void * dlna_download_thread(void * arg)
         free(job);
         return NULL;
     }
+    char prev_path[512] = "";
     pthread_mutex_lock(&g_lock);
     bool stale = (g_generation != job->generation) || !atomic_load(&g_active);
-    if (!stale) snprintf(g_current_path, sizeof(g_current_path), "%s", final);
+    if (!stale) {
+        snprintf(prev_path, sizeof(prev_path), "%s", g_current_path);
+        snprintf(g_current_path, sizeof(g_current_path), "%s", final);
+    }
     pthread_mutex_unlock(&g_lock);
     if (stale) {
         unlink(final);
         free(job);
         return NULL;
     }
+    shelf_bt_dac_suspend_audio();
     if (shelf_audio_command("play_path %s", final) != 0) {
         shelf_log("dlna: play_path command failed for %s", final);
     } else {
         atomic_store(&g_playing, true);
         shelf_log("dlna: playing %s (title=%s)", final, job->title);
     }
+    if (prev_path[0] && strcmp(prev_path, final) != 0) unlink(prev_path);
     free(job);
     return NULL;
 }
@@ -350,6 +378,7 @@ static void dlna_handle_play(void)
         return;
     }
     atomic_store(&g_playing, true);
+    shelf_bt_dac_suspend_audio();
     shelf_audio_command("stop");
     pthread_t t;
     pthread_attr_t attr;
@@ -370,9 +399,28 @@ static void dlna_handle_connection(int cfd)
     buf[n] = '\0';
     shelf_log("dlna: recv '%.120s'", buf);
     if (n >= 10 && memcmp(buf, "get_volume", 10) == 0) {
-        reply_text(cfd, "100");
+        shelf_audioc_state_t as;
+        memset(&as, 0, sizeof(as));
+        char vbuf[16];
+        int vol = shelf_audioc_read_state(&as) ? as.volume : 100;
+        if (vol < 0) vol = 0;
+        if (vol > 100) vol = 100;
+        snprintf(vbuf, sizeof(vbuf), "%d", vol);
+        reply_text(cfd, vbuf);
+    } else if (n > 11 && memcmp(buf, "set_volume@", 11) == 0) {
+        int vol = atoi(buf + 11);
+        if (vol < 0) vol = 0;
+        if (vol > 100) vol = 100;
+        shelf_audioc_command("set_volume %d", vol);
+    } else if (n > 5 && memcmp(buf, "seek@", 5) == 0) {
+        long sec = strtol(buf + 5, NULL, 10);
+        if (sec < 0) sec = 0;
+        shelf_audio_command("seek %llu", (unsigned long long) sec * 1000ull);
     } else if (n >= 8 && memcmp(buf, "get_mute", 8) == 0) {
-        reply_text(cfd, "0");
+        shelf_audioc_state_t as;
+        memset(&as, 0, sizeof(as));
+        bool muted = shelf_audioc_read_state(&as) && as.muted;
+        reply_text(cfd, muted ? "1" : "0");
     } else if (n >= 6 && memcmp(buf, "state@", 6) == 0) {
         shelf_audio_state_t st;
         memset(&st, 0, sizeof(st));
@@ -480,6 +528,7 @@ bool shelf_dlna_start(void)
     g_pending_uri[0] = g_pending_title[0] = '\0';
     g_current_path[0] = '\0';
     g_cancel_download = false;
+    dlna_cleanup_dir(NULL);
     atomic_store(&g_playing, false);
     atomic_store(&g_running, true);
     if (pthread_create(&g_listener, NULL, dlna_listener_thread, NULL) != 0) {
@@ -519,6 +568,8 @@ void shelf_dlna_stop(void)
     if (atomic_load(&g_playing)) shelf_audio_command("stop");
     atomic_store(&g_playing, false);
     dlna_kill_dmrd();
+    dlna_cleanup_dir(NULL);
+    g_current_path[0] = '\0';
     shelf_log("dlna: stopped");
 }
 
@@ -526,3 +577,22 @@ bool shelf_dlna_is_active(void)
 {
     return atomic_load(&g_active);
 }
+
+bool shelf_dlna_is_ready(void)
+{
+    return atomic_load(&g_active) && g_dmrd_pid > 0 && shelf_dlna_network_ready();
+}
+
+bool shelf_dlna_is_playing(void)
+{
+    return atomic_load(&g_playing);
+}
+
+#ifdef HOST_PREVIEW
+void shelf_dlna_preview_set(bool active, bool ready, bool playing)
+{
+    atomic_store(&g_active, active);
+    g_dmrd_pid = ready ? 1 : -1;
+    atomic_store(&g_playing, playing);
+}
+#endif

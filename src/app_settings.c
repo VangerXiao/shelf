@@ -61,7 +61,7 @@ enum {
     PAGE_BT_SETTINGS,
     PAGE_BT_CODEC,
     PAGE_OTG,
-    PAGE_RECEIVERS,
+    PAGE_MORE_CONN,
     PAGE_LOCK,
     PAGE_PERSONALIZE,
     PAGE_LYRICS,
@@ -245,7 +245,7 @@ static void build_bt_dac_page(void);
 static void build_bt_settings_page(void);
 static void build_bt_codec_page(void);
 static void build_otg_page(void);
-static void build_receivers_page(void);
+static void build_more_conn_page(void);
 static void build_lock_page(void);
 static void build_personalize_page(void);
 static void build_lyrics_page(void);
@@ -258,6 +258,20 @@ static lv_obj_t * g_persist_sw_track;
 static lv_obj_t * g_persist_sw_knob;
 static lv_obj_t * g_persist_limit_panel;
 static lv_obj_t * g_persist_limit_slider;
+static lv_obj_t * g_mc_net_icon;
+static lv_obj_t * g_mc_net_title;
+static lv_obj_t * g_mc_net_sub;
+static lv_obj_t * g_airplay_sw_track;
+static lv_obj_t * g_airplay_sw_knob;
+static lv_obj_t * g_airplay_sub_lbl;
+static lv_obj_t * g_airplay_icon_bg;
+static lv_obj_t * g_airplay_icon;
+static lv_obj_t * g_dlna_sw_track;
+static lv_obj_t * g_dlna_sw_knob;
+static lv_obj_t * g_dlna_sub_lbl;
+static lv_obj_t * g_dlna_icon_bg;
+static lv_obj_t * g_dlna_icon;
+static lv_obj_t * g_mc_otg_sub_lbl;
 static lv_obj_t * g_persist_limit_val;
 static lv_obj_t * g_persist_stats_lbl;
 static lv_obj_t * g_lyr_size_slider;
@@ -874,6 +888,20 @@ static void switch_page_async(void * user_data)
     memset(g_lock_music_cards, 0, sizeof(g_lock_music_cards));
     g_wifi_auto_track = NULL;
     g_wifi_auto_knob = NULL;
+    g_mc_net_icon = NULL;
+    g_mc_net_title = NULL;
+    g_mc_net_sub = NULL;
+    g_airplay_sw_track = NULL;
+    g_airplay_sw_knob = NULL;
+    g_airplay_sub_lbl = NULL;
+    g_airplay_icon_bg = NULL;
+    g_airplay_icon = NULL;
+    g_dlna_sw_track = NULL;
+    g_dlna_sw_knob = NULL;
+    g_dlna_sub_lbl = NULL;
+    g_dlna_icon_bg = NULL;
+    g_dlna_icon = NULL;
+    g_mc_otg_sub_lbl = NULL;
     g_wifi_sig = 0;
     g_bt_sig = 0;
     g_otg_sig = 0;
@@ -908,7 +936,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_BT_SETTINGS) build_bt_settings_page();
     else if (g_page == PAGE_BT_CODEC) build_bt_codec_page();
     else if (g_page == PAGE_OTG) build_otg_page();
-    else if (g_page == PAGE_RECEIVERS) build_receivers_page();
+    else if (g_page == PAGE_MORE_CONN) build_more_conn_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
     else if (g_page == PAGE_PERSONALIZE) build_personalize_page();
     else if (g_page == PAGE_LYRICS) build_lyrics_page();
@@ -1216,7 +1244,9 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟"},
     {SETTINGS_COLOR_SYSTEM, "tune", "资源占用调试", "帧率与内存", PAGE_DEV_PERF, "帧率 fps 内存 资源占用 调试"},
     {SETTINGS_COLOR_MUSIC, "palette", "图标包", "桌面图标风格", PAGE_ICON_PACKS, "图标 icon pack 桌面 风格 导入"},
-    {SETTINGS_COLOR_CONNECT, "cast", "接收服务", "AirPlay / DLNA", PAGE_RECEIVERS, "airplay dlna 接收 投送 投放 无线 音乐 推送"},
+    {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
+    {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
+    {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -1510,16 +1540,14 @@ static void build_root_page(void)
     lv_obj_clear_flag(g_root_groups, LV_OBJ_FLAG_CLICKABLE);
 
     int y = 0;
-    lv_obj_t * b1 = build_main_block(g_root_groups, y, 4);
+    lv_obj_t * b1 = build_main_block(g_root_groups, y, 3);
     build_main_row(b1, 0, "WLAN", "无线网络", "wifi", SETTINGS_COLOR_DB,
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "USB OTG", "外接存储", "usb", SETTINGS_COLOR_DB,
-                   PAGE_OTG, false);
-    build_main_row(b1, 252, "接收服务", "AirPlay / DLNA", "devices", SETTINGS_COLOR_DB,
-                   PAGE_RECEIVERS, true);
-    y += 336 + 16;
+    build_main_row(b1, 168, "更多连接", "AirPlay / DLNA / USB OTG", "devices", SETTINGS_COLOR_DB,
+                   PAGE_MORE_CONN, true);
+    y += 252 + 16;
 
     lv_obj_t * b2 = build_main_block(g_root_groups, y, 3);
     build_main_row(b2, 0, "声音", "音频输出 / 回放增益", "speaker",
@@ -5782,22 +5810,139 @@ static void otg_refresh_ui(bool force)
     if (g_otg_scroll) lv_obj_update_layout(g_otg_scroll);
 }
 
-static lv_obj_t * g_airplay_sw_track;
-static lv_obj_t * g_airplay_sw_knob;
-static lv_obj_t * g_dlna_sw_track;
-static lv_obj_t * g_dlna_sw_knob;
-
-static void receiver_status_refresh(void)
+static void more_conn_refresh(void)
 {
-    m3_switch_set(g_airplay_sw_track, g_airplay_sw_knob, shelf_airplay_is_active());
-    m3_switch_set(g_dlna_sw_track, g_dlna_sw_knob, shelf_dlna_is_active());
+    shelf_wifi_state_t w;
+    memset(&w, 0, sizeof(w));
+    shelf_wifi_get_state(&w);
+    bool net_ready = shelf_dlna_network_ready();
+    bool ap_on = shelf_airplay_is_active();
+    bool ap_ready = shelf_airplay_is_ready();
+    bool ap_stream = shelf_airplay_is_streaming();
+    bool dl_on = shelf_dlna_is_active();
+    bool dl_ready = shelf_dlna_is_ready();
+    bool dl_play = shelf_dlna_is_playing();
+
+    if (g_mc_net_title && g_mc_net_sub) {
+        char tbuf[96], sbuf[128];
+        if (w.associated && w.ip[0]) {
+            snprintf(tbuf, sizeof(tbuf), "已连接 %s", w.ssid[0] ? w.ssid : "WLAN");
+            snprintf(sbuf, sizeof(sbuf), "IP %s · 无线投送就绪", w.ip);
+        } else if (net_ready) {
+            snprintf(tbuf, sizeof(tbuf), "局域网已就绪");
+            snprintf(sbuf, sizeof(sbuf), "无线投送服务可用");
+        } else if (w.associated) {
+            snprintf(tbuf, sizeof(tbuf), "已连接 %s", w.ssid[0] ? w.ssid : "WLAN");
+            snprintf(sbuf, sizeof(sbuf), "正在获取 IPv4 地址…");
+        } else if (w.enabled) {
+            snprintf(tbuf, sizeof(tbuf), "未连接无线网络");
+            snprintf(sbuf, sizeof(sbuf), "点击前往 WLAN 连接以使用无线投送");
+        } else {
+            snprintf(tbuf, sizeof(tbuf), "WLAN 已关闭");
+            snprintf(sbuf, sizeof(sbuf), "点击前往 WLAN 开启并连接网络");
+        }
+        lv_label_set_text(g_mc_net_title, tbuf);
+        lv_label_set_text(g_mc_net_sub, sbuf);
+        lv_obj_set_style_text_color(g_mc_net_sub,
+            lv_color_hex(net_ready ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+        if (g_mc_net_icon) {
+            lv_obj_set_style_image_recolor(g_mc_net_icon,
+                lv_color_hex(net_ready ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+            lv_obj_set_style_image_recolor_opa(g_mc_net_icon, LV_OPA_COVER, 0);
+        }
+    }
+
+    m3_switch_set(g_airplay_sw_track, g_airplay_sw_knob, ap_on);
+    m3_switch_set(g_dlna_sw_track, g_dlna_sw_knob, dl_on);
+
+    if (g_airplay_sub_lbl) {
+        const char * s = "iPhone / iPad / Mac 隔空投送";
+        uint32_t col = LIGHT_MUTED;
+        if (ap_stream) {
+            s = "正在接收音频 · 设备名 Shelf";
+            col = LIGHT_PRIMARY;
+        } else if (ap_on && (ap_ready || net_ready)) {
+            s = "运行中 · 等待隔空投送 (Shelf)";
+            col = LIGHT_PRIMARY;
+        } else if (ap_on) {
+            s = "已开启 · 等待 Wi-Fi 获取 IP";
+            col = 0x9A6700;
+        }
+        lv_label_set_text(g_airplay_sub_lbl, s);
+        lv_obj_set_style_text_color(g_airplay_sub_lbl, lv_color_hex(col), 0);
+    }
+    if (g_airplay_icon_bg) {
+        lv_obj_set_style_bg_color(g_airplay_icon_bg,
+            lv_color_hex(ap_on ? 0xEAE2F8 : 0xF1ECF9), 0);
+    }
+    if (g_airplay_icon) {
+        lv_obj_set_style_image_recolor(g_airplay_icon,
+            lv_color_hex(ap_on ? LIGHT_PRIMARY : LIGHT_INK), 0);
+        lv_obj_set_style_image_recolor_opa(g_airplay_icon, LV_OPA_COVER, 0);
+    }
+
+    if (g_dlna_sub_lbl) {
+        const char * s = "网易云 / QQ 音乐 / UPnP 投送";
+        uint32_t col = LIGHT_MUTED;
+        if (dl_play) {
+            s = "正在播放投送音频";
+            col = LIGHT_PRIMARY;
+        } else if (dl_on && (dl_ready || net_ready)) {
+            s = "运行中 · 等待投送 (HiByMusic)";
+            col = LIGHT_PRIMARY;
+        } else if (dl_on) {
+            s = "已开启 · 等待 Wi-Fi 获取 IP";
+            col = 0x9A6700;
+        }
+        lv_label_set_text(g_dlna_sub_lbl, s);
+        lv_obj_set_style_text_color(g_dlna_sub_lbl, lv_color_hex(col), 0);
+    }
+    if (g_dlna_icon_bg) {
+        lv_obj_set_style_bg_color(g_dlna_icon_bg,
+            lv_color_hex(dl_on ? 0xEAE2F8 : 0xF1ECF9), 0);
+    }
+    if (g_dlna_icon) {
+        lv_obj_set_style_image_recolor(g_dlna_icon,
+            lv_color_hex(dl_on ? LIGHT_PRIMARY : LIGHT_INK), 0);
+        lv_obj_set_style_image_recolor_opa(g_dlna_icon, LV_OPA_COVER, 0);
+    }
+
+    if (g_mc_otg_sub_lbl) {
+        shelf_otg_state_t ost;
+        memset(&ost, 0, sizeof(ost));
+        shelf_otg_get_state(&ost);
+        char obuf[64];
+        if (ost.count > 0)
+            snprintf(obuf, sizeof(obuf), "已挂载 %d 个外接存储设备", ost.count);
+        else if (ost.enabled)
+            snprintf(obuf, sizeof(obuf), "已开启 · 等待接入 U 盘 / 移动硬盘");
+        else
+            snprintf(obuf, sizeof(obuf), "外接 U 盘 / 移动硬盘");
+        lv_label_set_text(g_mc_otg_sub_lbl, obuf);
+        lv_obj_set_style_text_color(g_mc_otg_sub_lbl,
+            lv_color_hex(ost.count > 0 ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+    }
+}
+
+static void more_conn_wifi_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(PAGE_MORE_CONN);
+    request_page(PAGE_WIFI);
+}
+
+static void more_conn_otg_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(PAGE_MORE_CONN);
+    request_page(PAGE_OTG);
 }
 
 static void receiver_row_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     int which = (int) (intptr_t) lv_event_get_user_data(e);
-    shelf_log("receivers: toggle id=%d airplay=%d dlna=%d", which,
+    shelf_log("more_conn: toggle id=%d airplay=%d dlna=%d", which,
               shelf_airplay_is_active() ? 1 : 0, shelf_dlna_is_active() ? 1 : 0);
     bool ok = true;
     const char * msg = NULL;
@@ -5805,16 +5950,12 @@ static void receiver_row_cb(lv_event_t * e)
         if (shelf_airplay_is_active()) {
             shelf_airplay_stop();
             msg = "AirPlay 已关闭";
-        } else if (!shelf_dlna_network_ready()) {
-            shelf_wifi_state_t w;
-            memset(&w, 0, sizeof(w));
-            shelf_wifi_get_state(&w);
-            ok = false;
-            msg = (w.associated && !w.ip[0]) ? "Wi-Fi 未获取到 IP，请重连热点"
-                                             : "请先连接 Wi-Fi 再开启 AirPlay";
         } else {
             ok = shelf_airplay_start("Shelf");
-            msg = ok ? "AirPlay 已开启，等待手机/电脑投送" : "AirPlay 开启失败";
+            msg = ok ? (shelf_dlna_network_ready()
+                            ? "AirPlay 已开启，等待隔空投送"
+                            : "AirPlay 已开启，等待 Wi-Fi 获取 IP")
+                     : "AirPlay 开启失败";
         }
     } else {
         if (shelf_dlna_is_active()) {
@@ -5828,52 +5969,97 @@ static void receiver_row_cb(lv_event_t * e)
                      : "DLNA 开启失败";
         }
     }
-    receiver_status_refresh();
+    more_conn_refresh();
     shelf_receivers_save();
     if (msg) shelf_ui_toast(msg, ok ? 1800 : 2400);
 }
 
-static void build_receivers_page(void)
+static void build_more_conn_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("接收服务");
-    g_airplay_sw_track = g_airplay_sw_knob = NULL;
-    g_dlna_sw_track = g_dlna_sw_knob = NULL;
+    lv_obj_t * sc = build_db_scroll_page("更多连接");
+
+    /* Top Card: Live LAN / Wi-Fi IP status banner */
+    lv_obj_t * net_card = ui_obj(sc, 22, 227, 436, 80);
+    lv_obj_add_flag(net_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(net_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_surface(net_card, 0xFAF9FC, 24);
+    lv_obj_add_event_cb(net_card, more_conn_wifi_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * nbg = ui_obj(net_card, 18, 18, 44, 44);
+    lv_obj_clear_flag(nbg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(nbg, lv_color_hex(0xF1ECF9), 0);
+    lv_obj_set_style_bg_opa(nbg, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(nbg, 22, 0);
+    g_mc_net_icon = light_icon(nbg, "wifi_fill", 10, 10, 24);
+
+    g_mc_net_title = lv_label_create(net_card);
+    lv_label_set_text(g_mc_net_title, "局域网状态");
+    set_font(g_mc_net_title, g_font_18 ? g_font_18 : g_font_14);
+    lv_label_set_long_mode(g_mc_net_title, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(g_mc_net_title, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_mc_net_title, 76, 16);
+    lv_obj_set_size(g_mc_net_title, 312, 24);
+
+    g_mc_net_sub = lv_label_create(net_card);
+    lv_label_set_text(g_mc_net_sub, "正在检查网络连接…");
+    set_font(g_mc_net_sub, g_font_14);
+    lv_label_set_long_mode(g_mc_net_sub, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(g_mc_net_sub, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_mc_net_sub, 76, 44);
+    lv_obj_set_size(g_mc_net_sub, 312, 20);
+
+    lv_obj_t * nchev = light_icon(net_card, "chevron_right", 398, 28, 24);
+    lv_obj_set_style_opa(nchev, 130, 0);
+
+    /* Section 1: 无线投送 (Unified AirPlay & DLNA) */
+    lv_obj_t * sec1 = lv_label_create(sc);
+    lv_label_set_text(sec1, "无线投送");
+    set_font(sec1, g_font_14);
+    lv_obj_set_style_text_color(sec1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sec1, 30, 325);
 
     const struct {
         const char * title;
         const char * sub;
-        bool active;
+        const char * icon;
         int id;
     } rows[2] = {
-        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送", shelf_airplay_is_active(), 0 },
-        { "DLNA 接收", "手机或电脑通过 DLNA/UPnP 投送", shelf_dlna_is_active(), 1 },
+        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送", "spatial_audio", 0 },
+        { "DLNA 接收", "网易云 / QQ 音乐 / UPnP 投送", "surround_sound", 1 },
     };
 
     for (int i = 0; i < 2; i++) {
-        lv_obj_t * row = ui_obj(sc, 22, 227 + i * 92, 436, 84);
+        lv_obj_t * row = ui_obj(sc, 22, 353 + i * 104, 436, 92);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         light_surface(row, 0xFAF9FC, 24);
         lv_obj_add_event_cb(row, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) rows[i].id);
 
+        lv_obj_t * ibg = ui_obj(row, 18, 24, 44, 44);
+        lv_obj_clear_flag(ibg, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(ibg, lv_color_hex(0xF1ECF9), 0);
+        lv_obj_set_style_bg_opa(ibg, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(ibg, 22, 0);
+        lv_obj_t * ic = light_icon(ibg, rows[i].icon, 10, 10, 24);
+
         lv_obj_t * title = lv_label_create(row);
         lv_label_set_text(title, rows[i].title);
         set_font(title, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(title, 22, 18);
+        lv_obj_set_pos(title, 76, 18);
 
         lv_obj_t * sub = lv_label_create(row);
         lv_label_set_text(sub, rows[i].sub);
-        set_font(sub, g_font_12);
+        set_font(sub, g_font_14);
         lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_size(sub, 300, 18);
+        lv_obj_set_size(sub, 274, 20);
         lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(sub, 22, 52);
+        lv_obj_set_pos(sub, 76, 52);
 
         lv_obj_t * track = NULL;
         lv_obj_t * knob = NULL;
-        m3_switch_create(row, 362, 26, &track, &knob);
+        m3_switch_create(row, 362, 30, &track, &knob);
         lv_obj_add_flag(track, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(knob, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(track, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
@@ -5883,32 +6069,68 @@ static void build_receivers_page(void)
         if (i == 0) {
             g_airplay_sw_track = track;
             g_airplay_sw_knob = knob;
+            g_airplay_sub_lbl = sub;
+            g_airplay_icon_bg = ibg;
+            g_airplay_icon = ic;
         } else {
             g_dlna_sw_track = track;
             g_dlna_sw_knob = knob;
+            g_dlna_sub_lbl = sub;
+            g_dlna_icon_bg = ibg;
+            g_dlna_icon = ic;
         }
     }
-    receiver_status_refresh();
 
     lv_obj_t * desc = lv_label_create(sc);
     lv_label_set_text(desc,
-        "开启后，本机会作为接收端出现在同一 Wi-Fi 局域网中。"
-        "播放时自动接管音频输出；AirPlay 与 DLNA 互斥，开启一个会关闭另一个。");
-    set_font(desc, g_font_14);
+        "开启后本机将作为局域网音频接收端，投送时自动接管播放。"
+        "AirPlay 与 DLNA 互斥，开启其中一个会自动关闭另一个。");
+    set_font(desc, g_font_12);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(desc, 28, 438);
-    lv_obj_set_size(desc, 424, 72);
+    lv_obj_set_style_text_opa(desc, 200, 0);
+    lv_obj_set_pos(desc, 30, 561);
+    lv_obj_set_size(desc, 420, 48);
 
-    lv_obj_t * note = lv_label_create(sc);
-    lv_label_set_text(note,
-        "AirPlay 为 AirPlay 1/RAOP 接收；DLNA 仅接收音频，不做媒体服务器。"
-        "两者都需要先连接 Wi-Fi。");
-    set_font(note, g_font_12);
-    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(note, 28, 520);
-    lv_obj_set_size(note, 424, 56);
+    /* Section 2: 有线连接 (USB OTG) */
+    lv_obj_t * sec2 = lv_label_create(sc);
+    lv_label_set_text(sec2, "有线连接");
+    set_font(sec2, g_font_14);
+    lv_obj_set_style_text_color(sec2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sec2, 30, 624);
+
+    lv_obj_t * otg_card = ui_obj(sc, 22, 652, 436, 86);
+    lv_obj_add_flag(otg_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(otg_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_surface(otg_card, 0xFAF9FC, 24);
+    lv_obj_add_event_cb(otg_card, more_conn_otg_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * obg = ui_obj(otg_card, 18, 21, 44, 44);
+    lv_obj_clear_flag(obg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(obg, lv_color_hex(0xF1ECF9), 0);
+    lv_obj_set_style_bg_opa(obg, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(obg, 22, 0);
+    light_icon(obg, "usb", 10, 10, 24);
+
+    lv_obj_t * ot = lv_label_create(otg_card);
+    lv_label_set_text(ot, "USB OTG");
+    set_font(ot, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(ot, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(ot, 76, 16);
+
+    g_mc_otg_sub_lbl = lv_label_create(otg_card);
+    lv_label_set_text(g_mc_otg_sub_lbl, "外接 U 盘 / 移动硬盘");
+    set_font(g_mc_otg_sub_lbl, g_font_14);
+    lv_label_set_long_mode(g_mc_otg_sub_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(g_mc_otg_sub_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_mc_otg_sub_lbl, 76, 49);
+    lv_obj_set_size(g_mc_otg_sub_lbl, 310, 20);
+
+    lv_obj_t * ochev = light_icon(otg_card, "chevron_right", 398, 31, 24);
+    lv_obj_set_style_opa(ochev, 130, 0);
+
+    ui_obj(sc, 0, 756, 1, 48);
+    more_conn_refresh();
 }
 
 static void build_otg_page(void)
@@ -6322,6 +6544,14 @@ static void app_settings_tick(void)
         otg_refresh_ui(false);
         return;
     }
+    if (g_page == PAGE_MORE_CONN) {
+        uint32_t now = lv_tick_get();
+        if (now - g_last_refresh >= 500) {
+            g_last_refresh = now;
+            more_conn_refresh();
+        }
+        return;
+    }
     if (g_page != PAGE_AUDIO) return;
     uint32_t now = lv_tick_get();
     if (now - g_last_refresh < 500) return;
@@ -6371,6 +6601,7 @@ void shelf_settings_preview_page(const char * name)
     else if (strcmp(name, "persist-app") == 0) { g_persist_app_idx = 0; target = PAGE_PERSIST_APP; }
     else if (strcmp(name, "persist-item") == 0) { g_persist_app_idx = 0; g_persist_item_idx = 0; target = PAGE_PERSIST_ITEM; }
     else if (strcmp(name, "wifi") == 0) target = PAGE_WIFI;
+    else if (strcmp(name, "more-conn") == 0 || strcmp(name, "receivers") == 0) target = PAGE_MORE_CONN;
     else if (strcmp(name, "sound") == 0) target = PAGE_AUDIO_MENU;
     else if (strcmp(name, "eq-menu") == 0) target = PAGE_EQ_MENU;
     g_nav_reverse = false;

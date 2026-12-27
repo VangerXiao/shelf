@@ -9,6 +9,8 @@
 #include "shelf_ime.h"
 #include "shelf_lyrics.h"
 #include "shelf_wps_xml.h"
+#include "shelf_airplay.h"
+#include "shelf_dlna.h"
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
 #include "shelf_otg.h"
@@ -1891,6 +1893,92 @@ int main(int argc, char ** argv)
             shelf_ime_hide();
             advance(200);
         }
+        return 0;
+    }
+
+    if (strcmp(only, "round17-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        shelf_wifi_state_t ws;
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.105");
+        ws.signal = 4;
+        ws.ap_count = 3;
+        snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "Home-5G");
+        ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true;
+        snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "iPhone_Hotspot");
+        ws.aps[1].signal = 3; ws.aps[1].secured = true;
+        snprintf(ws.aps[2].ssid, sizeof(ws.aps[2].ssid), "Cafe_Free");
+        ws.aps[2].signal = 2; ws.aps[2].secured = false;
+        ws.saved_count = 1;
+        snprintf(ws.saved[0].ssid, sizeof(ws.saved[0].ssid), "Home-5G");
+        ws.saved[0].id = 0; ws.saved[0].current = true;
+        shelf_wifi_preview_set(&ws);
+
+        shelf_otg_state_t os;
+        memset(&os, 0, sizeof(os));
+        os.enabled = true;
+        os.count = 1;
+        snprintf(os.drives[0].device, sizeof(os.drives[0].device), "sda1");
+        snprintf(os.drives[0].mount, sizeof(os.drives[0].mount), "/card/USB1");
+        snprintf(os.drives[0].label, sizeof(os.drives[0].label), "SANDISK");
+        snprintf(os.drives[0].fstype, sizeof(os.drives[0].fstype), "exfat");
+        shelf_otg_preview_set(&os);
+
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        save(dir, "r17_settings_root.raw");
+
+        /* More Connections: Wi-Fi IP ready + AirPlay active */
+        shelf_airplay_preview_set(true, true, false);
+        shelf_dlna_preview_set(false, false, false);
+        shelf_settings_preview_page("more-conn");
+        advance(650);
+        save(dir, "r17_more_conn_airplay.raw");
+
+        /* More Connections: DLNA playing */
+        shelf_airplay_preview_set(false, false, false);
+        shelf_dlna_preview_set(true, true, true);
+        advance(650);
+        save(dir, "r17_more_conn_dlna.raw");
+
+        /* More Connections: Wi-Fi offline + DLNA waiting for IP */
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = false;
+        shelf_wifi_preview_set(&ws);
+        shelf_dlna_preview_set(true, false, false);
+        os.count = 0;
+        os.enabled = false;
+        shelf_otg_preview_set(&os);
+        advance(650);
+        save(dir, "r17_more_conn_offline.raw");
+
+        /* Wi-Fi page with IPv4 acquired */
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.105");
+        ws.signal = 4;
+        ws.ap_count = 3;
+        snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "Home-5G");
+        ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true;
+        snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "iPhone_Hotspot");
+        ws.aps[1].signal = 3; ws.aps[1].secured = true;
+        snprintf(ws.aps[2].ssid, sizeof(ws.aps[2].ssid), "Cafe_Free");
+        ws.aps[2].signal = 2; ws.aps[2].secured = false;
+        ws.saved_count = 1;
+        snprintf(ws.saved[0].ssid, sizeof(ws.saved[0].ssid), "Home-5G");
+        ws.saved[0].id = 0; ws.saved[0].current = true;
+        shelf_wifi_preview_set(&ws);
+        shelf_settings_preview_page("wifi");
+        advance(650);
+        save(dir, "r17_wifi_ip.raw");
         return 0;
     }
 

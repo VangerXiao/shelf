@@ -9,6 +9,11 @@
 bool shelf_airplay_start(const char * device_name);
 void shelf_airplay_stop(void);
 bool shelf_airplay_is_active(void);
+bool shelf_airplay_is_ready(void);
 bool shelf_airplay_is_streaming(void);
+void shelf_airplay_poll(void);
+#ifdef HOST_PREVIEW
+void shelf_airplay_preview_set(bool active, bool ready, bool streaming);
+#endif
 
 #endif

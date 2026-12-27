@@ -12,6 +12,7 @@
 #include "shelf_clock.h"
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
+#include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_receivers.h"
 #include "shelf_otg.h"
@@ -1620,6 +1621,7 @@ static void ui_timer_cb(lv_timer_t * t)
     shelf_widgets_tick();
     shelf_power_poll();
     shelf_dlna_poll();
+    shelf_airplay_poll();
     shelf_bt_poll();
     shelf_otg_state_t ost;
     shelf_otg_get_state(&ost);
