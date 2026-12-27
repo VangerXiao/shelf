@@ -22,6 +22,10 @@ void shelf_adb_init(void);
 void shelf_adb_get_state(shelf_adb_state_t * out);
 void shelf_adb_set_enabled(bool enabled);
 
+/* Synchronously stop ADB and release the USB controller so mass storage can
+ * take it. */
+void shelf_adb_stop_for_other_mode(void);
+
 #ifdef HOST_PREVIEW
 void shelf_adb_preview_set(bool enabled, bool active, bool busy, const char * message);
 #endif

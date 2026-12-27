@@ -2,6 +2,7 @@
 #include "shelf.h"
 #include "shelf_net.h"
 #include "shelf_otg.h"
+#include "shelf_mass_storage.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #ifdef HOST_PREVIEW
 #include <stdint.h>
@@ -74,6 +76,8 @@ static void state_set_message(const char * message)
     snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");
     g_state.seq++;
 }
+
+static void adb_start_worker_locked(void);
 
 static bool adb_udc_bound(void)
 {
@@ -313,6 +317,8 @@ static bool adb_stop_internal(void)
 
 static bool adb_enable_internal(void)
 {
+    /* One USB controller: hand the card back before ADB takes the port. */
+    shelf_mass_storage_stop_for_other_mode();
     /* ADB is a USB peripheral gadget; pause OTG host storage first and unmount
      * any mounted USB drives so they do not disappear under live mounts. */
     shelf_otg_set_adb_active(true);
@@ -355,6 +361,42 @@ static bool adb_disable_internal(void)
     bool ok = adb_stop_internal();
     if (ok || !adb_udc_bound()) shelf_otg_set_adb_active(false);
     return ok;
+}
+
+void shelf_adb_stop_for_other_mode(void)
+{
+    if (!g_inited) shelf_adb_init();
+    pthread_mutex_lock(&g_lock);
+    bool need = g_desired || g_state.enabled || g_state.active || g_worker_active;
+    if (need) {
+        g_desired = false;
+        ++g_gen;
+        g_state.enabled = false;
+        g_state.busy = true;
+        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 ADB…");
+        g_state.seq++;
+        adb_start_worker_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!need) return;
+
+    for (int i = 0; i < 100; i++) {
+        shelf_adb_state_t st;
+        shelf_adb_get_state(&st);
+        if (!st.busy && !st.active) return;
+        usleep(100000);
+    }
+    if (adb_is_active()) {
+        (void) adb_disable_internal();
+        pthread_mutex_lock(&g_lock);
+        g_desired = false;
+        g_state.enabled = false;
+        g_state.active = false;
+        g_state.busy = false;
+        snprintf(g_state.message, sizeof(g_state.message), "未开启");
+        g_state.seq++;
+        pthread_mutex_unlock(&g_lock);
+    }
 }
 
 static void * adb_worker(void * arg)
@@ -505,6 +547,11 @@ void shelf_adb_set_enabled(bool enabled)
              enabled ? "已开启，可通过 USB 使用 adb" : "未开启");
     g_state.seq++;
     pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_adb_stop_for_other_mode(void)
+{
+    shelf_adb_set_enabled(false);
 }
 
 void shelf_adb_preview_set(bool enabled, bool active, bool busy, const char * message)

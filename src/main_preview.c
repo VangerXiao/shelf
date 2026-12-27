@@ -12,6 +12,7 @@
 #include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
+#include "shelf_mass_storage.h"
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
 #include "shelf_otg.h"
@@ -532,6 +533,22 @@ int main(int argc, char ** argv)
         } else {
             save(dir, "settings_developer.raw");
         }
+        return 0;
+    }
+
+    if (strcmp(only, "settings-storage") == 0 || strcmp(only, "settings-storage-on") == 0) {
+        bool on = strcmp(only, "settings-storage-on") == 0;
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label("大容量存储");
+        advance(800);
+        shelf_mass_storage_preview_set(on, on, false, on ? "已开启，可在电脑上访问存储卡" : "未开启");
+        advance(100);
+        shelf_settings_preview_page("storage");
+        advance(650);
+        save(dir, on ? "settings_storage_on.raw" : "settings_storage.raw");
         return 0;
     }
 

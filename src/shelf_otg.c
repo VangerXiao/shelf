@@ -579,8 +579,8 @@ static void otg_unbind_gadgets(void)
     struct dirent * ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
-        /* ADB owns the UDC while enabled; never unbind its gadget here. */
-        if (g_adb_active && strcmp(ent->d_name, "adb_demo") == 0) continue;
+        /* A device-mode gadget (ADB / mass storage) owns the UDC while claimed. */
+        if (g_adb_active) continue;
         char udc[320], cur[64] = "";
         snprintf(udc, sizeof(udc), "/sys/kernel/config/usb_gadget/%s/UDC", ent->d_name);
         if (shelf_net_read_text(udc, cur, sizeof(cur)) &&
@@ -671,7 +671,7 @@ static void otg_set_enabled_sync(bool enabled)
         g_st.count = 0;
         snprintf(g_st.message, sizeof(g_st.message), "OTG 外接存储已关闭");
     } else if (g_adb_active) {
-        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
+        snprintf(g_st.message, sizeof(g_st.message), "USB 设备模式占用端口");
     } else {
         snprintf(g_st.message, sizeof(g_st.message), "等待 USB 存储设备");
     }
@@ -692,7 +692,7 @@ static void otg_rescan_sync(void)
     if (!g_inited) shelf_otg_init();
     if (g_adb_active) {
         pthread_mutex_lock(&g_lock);
-        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
+        snprintf(g_st.message, sizeof(g_st.message), "USB 设备模式占用端口");
         g_st.seq++;
         otg_publish_locked();
         pthread_mutex_unlock(&g_lock);
@@ -782,10 +782,10 @@ void shelf_otg_set_enabled(bool enabled)
                      "otg toggle");
 }
 
-/* ADB is a USB device-mode gadget on the same port as OTG host storage.
- * Pause host polling, unmount present drives and leave the UDC to ADB while
- * enabled; releasing the claim restores host/DRP behavior. */
-void shelf_otg_set_adb_active(bool active)
+/* ADB / mass storage are USB device-mode gadgets on the same port as OTG host
+ * storage.  Pause host polling, unmount present drives and leave the UDC to
+ * the device gadget while claimed; releasing restores host/DRP behavior. */
+void shelf_otg_set_usb_claim(bool active, const char * reason)
 {
     if (!g_inited) shelf_otg_init();
     bool was = false;
@@ -795,7 +795,8 @@ void shelf_otg_set_adb_active(bool active)
     if (active) {
         for (int i = 0; i < SHELF_OTG_MAX_DRIVES; i++) unmount_slot(i);
         g_st.count = 0;
-        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
+        snprintf(g_st.message, sizeof(g_st.message), "%s",
+                 reason && reason[0] ? reason : "USB 设备模式占用端口");
         g_st.seq++;
         otg_publish_locked();
     } else if (was) {
@@ -812,13 +813,23 @@ void shelf_otg_set_adb_active(bool active)
     }
 }
 
-bool shelf_otg_adb_active(void)
+void shelf_otg_set_adb_active(bool active)
+{
+    shelf_otg_set_usb_claim(active, "ADB 调试占用 USB 端口");
+}
+
+bool shelf_otg_usb_claimed(void)
 {
     bool active;
     pthread_mutex_lock(&g_lock);
     active = g_adb_active;
     pthread_mutex_unlock(&g_lock);
     return active;
+}
+
+bool shelf_otg_adb_active(void)
+{
+    return shelf_otg_usb_claimed();
 }
 
 void shelf_otg_rescan(void)
