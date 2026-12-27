@@ -27,6 +27,11 @@ void shelf_otg_get_state(shelf_otg_state_t * out);
 void shelf_otg_set_enabled(bool enabled);
 void shelf_otg_rescan(void);
 
+/* USB ADB owns the OTG port while enabled: pause host polling and unmount
+ * attached drives, or restore host/DRP behavior when released. */
+void shelf_otg_set_adb_active(bool active);
+bool shelf_otg_adb_active(void);
+
 #ifdef HOST_PREVIEW
 void shelf_otg_preview_set(const shelf_otg_state_t * st);
 #endif

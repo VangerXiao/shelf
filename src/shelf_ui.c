@@ -12,6 +12,7 @@
 #include "shelf_clock.h"
 #include "shelf_wifi.h"
 #include "shelf_bt.h"
+#include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_receivers.h"
@@ -2378,6 +2379,7 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_bt_init();
     shelf_otg_init();
     shelf_receivers_restore();
+    shelf_adb_init();
 
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);

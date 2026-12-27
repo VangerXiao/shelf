@@ -9,6 +9,7 @@
 #include "shelf_ime.h"
 #include "shelf_lyrics.h"
 #include "shelf_wps_xml.h"
+#include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_wifi.h"
@@ -531,6 +532,22 @@ int main(int argc, char ** argv)
         } else {
             save(dir, "settings_developer.raw");
         }
+        return 0;
+    }
+
+    if (strcmp(only, "settings-adb") == 0 || strcmp(only, "settings-adb-on") == 0) {
+        bool on = strcmp(only, "settings-adb-on") == 0;
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        click_label("开发者选项");
+        advance(800);
+        shelf_adb_preview_set(on, on, false, on ? "已开启，可通过 USB 使用 adb" : "未开启");
+        advance(100);
+        click_label("ADB 调试");
+        advance(800);
+        save(dir, on ? "settings_adb_on.raw" : "settings_adb.raw");
         return 0;
     }
 

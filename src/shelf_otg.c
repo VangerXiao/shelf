@@ -42,6 +42,7 @@ static otg_fail_entry_t g_fails[SHELF_OTG_MAX_DRIVES * 2];
 static char g_settling[SHELF_OTG_MAX_DRIVES][24];
 static int g_settling_count;
 static bool g_inited;
+static bool g_adb_active;
 static uint64_t g_last_poll;
 static bool g_poll_thread_started;
 #ifdef HOST_PREVIEW
@@ -511,11 +512,12 @@ static void rebuild_state_locked(void)
 
 static void otg_poll_once(void)
 {
-    bool enabled;
+    bool enabled, adb_active;
     pthread_mutex_lock(&g_lock);
     enabled = g_st.enabled;
+    adb_active = g_adb_active;
     pthread_mutex_unlock(&g_lock);
-    if (!enabled) return;
+    if (!enabled || adb_active) return;
 
     static int last_scan_count = -1;
     char present[SHELF_OTG_MAX_DRIVES][24];
@@ -577,6 +579,8 @@ static void otg_unbind_gadgets(void)
     struct dirent * ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
+        /* ADB owns the UDC while enabled; never unbind its gadget here. */
+        if (g_adb_active && strcmp(ent->d_name, "adb_demo") == 0) continue;
         char udc[320], cur[64] = "";
         snprintf(udc, sizeof(udc), "/sys/kernel/config/usb_gadget/%s/UDC", ent->d_name);
         if (shelf_net_read_text(udc, cur, sizeof(cur)) &&
@@ -657,7 +661,7 @@ void shelf_otg_init(void)
 static void otg_set_enabled_sync(bool enabled)
 {
     if (!g_inited) shelf_otg_init();
-    if (enabled) otg_configure_role();
+    if (enabled && !g_adb_active) otg_configure_role();
     pthread_mutex_lock(&g_lock);
     g_st.enabled = enabled;
     fail_count_clear_all_locked();
@@ -666,6 +670,8 @@ static void otg_set_enabled_sync(bool enabled)
         for (int i = 0; i < SHELF_OTG_MAX_DRIVES; i++) unmount_slot(i);
         g_st.count = 0;
         snprintf(g_st.message, sizeof(g_st.message), "OTG 外接存储已关闭");
+    } else if (g_adb_active) {
+        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
     } else {
         snprintf(g_st.message, sizeof(g_st.message), "等待 USB 存储设备");
     }
@@ -676,7 +682,7 @@ static void otg_set_enabled_sync(bool enabled)
     char cfg[512];
     shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
     shelf_net_write_file(cfg, enabled ? "enabled=1\n" : "enabled=0\n");
-    if (enabled) {
+    if (enabled && !g_adb_active) {
         otg_poll_tick();
     }
 }
@@ -684,6 +690,14 @@ static void otg_set_enabled_sync(bool enabled)
 static void otg_rescan_sync(void)
 {
     if (!g_inited) shelf_otg_init();
+    if (g_adb_active) {
+        pthread_mutex_lock(&g_lock);
+        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
+        g_st.seq++;
+        otg_publish_locked();
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     otg_configure_role();
     pthread_mutex_lock(&g_lock);
     fail_count_clear_all_locked();
@@ -717,6 +731,7 @@ static void otg_poll_tick(void)
 #ifdef HOST_PREVIEW
     if (g_preview_mode) return;
 #endif
+    if (g_adb_active) return;
     uint64_t now = now_ms();
     pthread_mutex_lock(&g_lock);
     bool due = (now - g_last_poll >= OTG_POLL_MS);
@@ -765,6 +780,45 @@ void shelf_otg_set_enabled(bool enabled)
 {
     otg_spawn_action(otg_set_enabled_thread, enabled ? (void *) 1 : NULL,
                      "otg toggle");
+}
+
+/* ADB is a USB device-mode gadget on the same port as OTG host storage.
+ * Pause host polling, unmount present drives and leave the UDC to ADB while
+ * enabled; releasing the claim restores host/DRP behavior. */
+void shelf_otg_set_adb_active(bool active)
+{
+    if (!g_inited) shelf_otg_init();
+    bool was = false;
+    pthread_mutex_lock(&g_lock);
+    was = g_adb_active;
+    g_adb_active = active;
+    if (active) {
+        for (int i = 0; i < SHELF_OTG_MAX_DRIVES; i++) unmount_slot(i);
+        g_st.count = 0;
+        snprintf(g_st.message, sizeof(g_st.message), "ADB 调试占用 USB 端口");
+        g_st.seq++;
+        otg_publish_locked();
+    } else if (was) {
+        g_last_poll = 0;
+        snprintf(g_st.message, sizeof(g_st.message),
+                 g_st.enabled ? "等待 USB 存储设备" : "OTG 外接存储已关闭");
+        g_st.seq++;
+        otg_publish_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!active && was) {
+        otg_configure_role();
+        otg_poll_tick();
+    }
+}
+
+bool shelf_otg_adb_active(void)
+{
+    bool active;
+    pthread_mutex_lock(&g_lock);
+    active = g_adb_active;
+    pthread_mutex_unlock(&g_lock);
+    return active;
 }
 
 void shelf_otg_rescan(void)

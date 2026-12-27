@@ -3,6 +3,7 @@
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
+#include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_receivers.h"
@@ -75,6 +76,7 @@ enum {
     PAGE_DEVELOPER,
     PAGE_DEV_COVER_LOAD,
     PAGE_DEV_PERF,
+    PAGE_DEV_ADB,
     PAGE_UI_TRANSITION,
     PAGE_ICON_PACKS,
     PAGE_GROUP_AUDIO,
@@ -169,6 +171,10 @@ static lv_obj_t * g_dev_pcnt_pills[3];
 static lv_obj_t * g_dev_pcnt_lbls[3];
 static lv_obj_t * g_dev_perf_sw_track;
 static lv_obj_t * g_dev_perf_sw_knob;
+static lv_obj_t * g_adb_sw_track;
+static lv_obj_t * g_adb_sw_knob;
+static lv_obj_t * g_adb_status_lbl;
+static uint32_t g_adb_sig;
 static lv_obj_t * g_cover_ph_rows[2];
 static lv_obj_t * g_cover_ph_marks[2];
 static lv_obj_t * g_bt_dac_show_np_track;
@@ -294,6 +300,7 @@ static void build_fx_menu_page(void);
 static void build_audio_menu_page(void);
 static void build_database_page(void);
 static void build_developer_page(void);
+static void build_dev_adb_page(void);
 static void build_dev_cover_load_page(void);
 static void build_dev_perf_page(void);
 static void build_ui_transition_page(void);
@@ -302,6 +309,7 @@ static void cover_ph_refresh(void);
 static void cover_ph_cb(lv_event_t * e);
 static void build_group_page(int group_index);
 static void wifi_refresh_ui(bool force);
+static void adb_refresh_ui(bool force);
 static void bt_refresh_ui(bool force);
 
 static lv_obj_t * g_wifi_scroll;
@@ -846,6 +854,10 @@ static void switch_page_async(void * user_data)
     g_dev_prefetch_panel = NULL;
     g_dev_perf_sw_track = NULL;
     g_dev_perf_sw_knob = NULL;
+    g_adb_sw_track = NULL;
+    g_adb_sw_knob = NULL;
+    g_adb_status_lbl = NULL;
+    g_adb_sig = 0;
     g_bt_dac_show_np_track = NULL;
     g_bt_dac_show_np_knob = NULL;
     g_bt_dac_sync_track = NULL;
@@ -950,6 +962,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_DEVELOPER) build_developer_page();
     else if (g_page == PAGE_DEV_COVER_LOAD) build_dev_cover_load_page();
     else if (g_page == PAGE_DEV_PERF) build_dev_perf_page();
+    else if (g_page == PAGE_DEV_ADB) build_dev_adb_page();
     else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (g_page == PAGE_ICON_PACKS) build_icon_packs_page();
     else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
@@ -1243,6 +1256,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
     {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟"},
     {SETTINGS_COLOR_SYSTEM, "tune", "资源占用调试", "帧率与内存", PAGE_DEV_PERF, "帧率 fps 内存 资源占用 调试"},
+    {SETTINGS_COLOR_SYSTEM, "usb", "ADB 调试", "USB 调试", PAGE_DEV_ADB, "adb usb 调试 开发者 android 电脑 命令行"},
     {SETTINGS_COLOR_MUSIC, "palette", "图标包", "桌面图标风格", PAGE_ICON_PACKS, "图标 icon pack 桌面 风格 导入"},
     {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
@@ -2186,6 +2200,30 @@ static void dev_perf_toggle_cb(lv_event_t * e)
     m3_switch_set(g_dev_perf_sw_track, g_dev_perf_sw_knob, next);
 }
 
+static void adb_refresh_ui(bool force)
+{
+    if (!g_adb_sw_track || !g_adb_status_lbl) return;
+    shelf_adb_state_t st;
+    shelf_adb_get_state(&st);
+    if (!force && st.seq == g_adb_sig) return;
+    g_adb_sig = st.seq;
+    m3_switch_set(g_adb_sw_track, g_adb_sw_knob, st.enabled);
+    const char * text = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
+    lv_label_set_text(g_adb_status_lbl, text);
+    bool failed = strstr(text, "失败") != NULL;
+    uint32_t color = failed ? 0xB3261E : (st.active ? LIGHT_PRIMARY : LIGHT_MUTED);
+    lv_obj_set_style_text_color(g_adb_status_lbl, lv_color_hex(color), 0);
+}
+
+static void adb_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_adb_state_t st;
+    shelf_adb_get_state(&st);
+    shelf_adb_set_enabled(!st.enabled);
+    adb_refresh_ui(true);
+}
+
 #define MAX_ICON_PACKS 16
 typedef struct {
     char id[64];
@@ -2433,13 +2471,15 @@ static void build_icon_packs_page(void)
 static void build_developer_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("开发者选项");
-    lv_obj_t * b = build_main_block(sc, 227, 3);
+    lv_obj_t * b = build_main_block(sc, 227, 4);
     build_main_row(b, 0, "界面动画过渡", "页面切换动效", "swap_horiz",
                    SETTINGS_COLOR_DB, PAGE_UI_TRANSITION, false);
     build_main_row(b, 84, "曲库封面加载", "懒加载", "image",
                    SETTINGS_COLOR_DB, PAGE_DEV_COVER_LOAD, false);
     build_main_row(b, 168, "资源占用调试", "帧率与内存占用", "tune",
-                   SETTINGS_COLOR_DB, PAGE_DEV_PERF, true);
+                   SETTINGS_COLOR_DB, PAGE_DEV_PERF, false);
+    build_main_row(b, 252, "ADB 调试", "USB 调试", "usb",
+                   SETTINGS_COLOR_DB, PAGE_DEV_ADB, true);
 }
 
 static void build_dev_cover_load_page(void)
@@ -2640,6 +2680,50 @@ static void build_dev_perf_page(void)
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(note, 28, 320);
     lv_obj_set_size(note, 424, 56);
+}
+
+static void build_dev_adb_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("ADB 调试");
+
+    lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
+    light_surface(card, 0xFAF9FC, 24);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, adb_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl = lv_label_create(card);
+    lv_label_set_text(lbl, "开启 ADB");
+    set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(lbl, 22, 22);
+    m3_switch_create(card, 362, 22, &g_adb_sw_track, &g_adb_sw_knob);
+
+    lv_obj_t * st = ui_obj(sc, 22, 320, 436, 64);
+    light_surface(st, 0xFAF9FC, 24);
+    lv_obj_t * stl = lv_label_create(st);
+    lv_label_set_text(stl, "当前状态");
+    set_font(stl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(stl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(stl, 22, 21);
+    g_adb_status_lbl = lv_label_create(st);
+    lv_label_set_text(g_adb_status_lbl, "未开启");
+    set_font(g_adb_status_lbl, g_font_14);
+    lv_label_set_long_mode(g_adb_status_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(g_adb_status_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(g_adb_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_adb_status_lbl, 140, 21);
+    lv_obj_set_size(g_adb_status_lbl, 274, 24);
+
+    lv_obj_t * hint = lv_label_create(sc);
+    lv_label_set_text(hint, "开启后可通过 USB 连接电脑使用 adb 调试。ADB 开启期间会占用 USB 端口，USB OTG 外接存储暂不可用。");
+    set_font(hint, g_font_14);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(hint, 28, 404);
+    lv_obj_set_size(hint, 424, 72);
+
+    g_adb_sig = 0;
+    adb_refresh_ui(true);
 }
 
 static void personalize_open_cb(lv_event_t * e)
@@ -6552,6 +6636,14 @@ static void app_settings_tick(void)
         }
         return;
     }
+    if (g_page == PAGE_DEV_ADB) {
+        uint32_t now = lv_tick_get();
+        if (now - g_last_refresh >= 250) {
+            g_last_refresh = now;
+            adb_refresh_ui(false);
+        }
+        return;
+    }
     if (g_page != PAGE_AUDIO) return;
     uint32_t now = lv_tick_get();
     if (now - g_last_refresh < 500) return;
@@ -6590,6 +6682,7 @@ void shelf_settings_preview_page(const char * name)
     else if (strcmp(name, "lyrics") == 0) target = PAGE_LYRICS;
     else if (strcmp(name, "dev-cover") == 0) target = PAGE_DEV_COVER_LOAD;
     else if (strcmp(name, "dev-perf") == 0) target = PAGE_DEV_PERF;
+    else if (strcmp(name, "dev-adb") == 0) target = PAGE_DEV_ADB;
     else if (strcmp(name, "fx-cf") == 0) target = PAGE_FX_CF;
     else if (strcmp(name, "bt") == 0) target = PAGE_BT;
     else if (strcmp(name, "bt-dac") == 0) target = PAGE_BT_DAC;
