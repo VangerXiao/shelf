@@ -162,6 +162,35 @@ static void adb_unbind_bound_gadgets(void)
     closedir(d);
 }
 
+/* adbd's local smartsocket listener binds tcp:5037 on loopback.  Shelf only
+ * brings up wlan0, so make sure lo is actually up before starting adbd. */
+static void adb_prepare_loopback(void)
+{
+    char out[240] = "";
+    char * show[] = { (char *) "ifconfig", (char *) "lo", NULL };
+    if (shelf_net_run(show, out, sizeof(out), 2000)) {
+        char * nl = strchr(out, '\n');
+        if (nl) *nl = '\0';
+        shelf_log("adb: lo before: %s", out);
+    } else {
+        shelf_log("adb: lo before: (ifconfig lo failed)");
+    }
+    char * up[] = { (char *) "ifconfig", (char *) "lo", (char *) "127.0.0.1", (char *) "up", NULL };
+    bool ok = shelf_net_run(up, out, sizeof(out), 3000);
+    shelf_log("adb: lo up=%d [%s]", ok ? 1 : 0, out);
+    if (!ok) {
+        char * link[] = { (char *) "ip", (char *) "link", (char *) "set", (char *) "lo", (char *) "up", NULL };
+        bool iok = shelf_net_run(link, out, sizeof(out), 3000);
+        shelf_log("adb: ip lo up=%d [%s]", iok ? 1 : 0, out);
+    }
+    /* Surface a stale listener on 5037 (hex 13A9) if something already owns it. */
+    char * tcp[] = { (char *) "sh", (char *) "-c",
+        (char *) "grep -i ':13A9 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null | head -n 3", NULL };
+    out[0] = '\0';
+    if (shelf_net_run(tcp, out, sizeof(out), 2000) && out[0])
+        shelf_log("adb: tcp 5037 already in use: %s", out);
+}
+
 /* Build the same configfs ADB gadget as the stock S440adb script, but without
  * relying on its "configfs already mounted" guard or on adbserver.sh.  This is
  * the sequence used by the working Sonix player: create the gadget, mount
@@ -293,6 +322,7 @@ static bool adb_enable_internal(void)
     adb_unbind_bound_gadgets();
     if (access(ADB_ROLE_PATH, F_OK) == 0) shelf_net_write_file(ADB_ROLE_PATH, "NormalDRP\n");
 
+    adb_prepare_loopback();
     bool setup = adb_setup_gadget();
     bool spawned = setup && adb_spawn_adbd();
     int adbd = 0;
