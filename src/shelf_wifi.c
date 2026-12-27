@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -41,6 +42,7 @@ static bool g_inited;
 static uint64_t g_last_poll;
 static uint64_t g_last_dhcp_kick;
 static uint64_t g_assoc_noip_since;
+static bool g_dhcp_use_broadcast;
 static bool g_poll_thread_started;
 static void * wifi_poll_thread(void * arg);
 #endif
@@ -288,16 +290,38 @@ static bool wifi_read_iface_ip(char * out, size_t cap)
     if (!out || cap == 0) return false;
     out[0] = '\0';
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-    struct ifreq req;
-    memset(&req, 0, sizeof(req));
-    snprintf(req.ifr_name, sizeof(req.ifr_name), "wlan0");
-    bool ok = ioctl(fd, SIOCGIFADDR, &req) == 0;
-    close(fd);
-    if (!ok) return false;
-    struct sockaddr_in * sin = (struct sockaddr_in *) &req.ifr_addr;
-    if (sin->sin_addr.s_addr == 0) return false;
-    return inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t) cap) != NULL;
+    if (fd >= 0) {
+        struct ifreq req;
+        memset(&req, 0, sizeof(req));
+        snprintf(req.ifr_name, sizeof(req.ifr_name), "wlan0");
+        bool ok = ioctl(fd, SIOCGIFADDR, &req) == 0;
+        close(fd);
+        if (ok) {
+            struct sockaddr_in * sin = (struct sockaddr_in *) &req.ifr_addr;
+            if (sin->sin_addr.s_addr != 0 &&
+                sin->sin_addr.s_addr != htonl(INADDR_LOOPBACK) &&
+                inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t) cap) != NULL)
+                return true;
+        }
+    }
+    struct ifaddrs * ifas = NULL;
+    if (getifaddrs(&ifas) == 0) {
+        bool found = false;
+        for (struct ifaddrs * ifa = ifas; ifa; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+            if (strcmp(ifa->ifa_name, "wlan0") != 0) continue;
+            struct sockaddr_in * sin = (struct sockaddr_in *) ifa->ifa_addr;
+            if (sin->sin_addr.s_addr == 0 ||
+                sin->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) continue;
+            if (inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t) cap) != NULL) {
+                found = true;
+                break;
+            }
+        }
+        freeifaddrs(ifas);
+        if (found) return true;
+    }
+    return false;
 }
 #endif
 
@@ -309,26 +333,28 @@ static void wifi_dhcp_stop(bool clear_addr)
 }
 
 #ifndef HOST_PREVIEW
-static void wifi_dhcp_restart(void)
+static void wifi_dhcp_restart(bool broadcast)
 {
     wifi_dhcp_stop(false);
     const char * bin = access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" :
                        access("/usr/sbin/udhcpc", X_OK) == 0 ? "/usr/sbin/udhcpc" : "udhcpc";
-    /* Match the stock firmware's udhcpc invocation. Extra flags such as -a
-     * (ARP address validation) and -B changed how some phone hotspots respond
-     * and left wlan0 associated without an IPv4 lease. */
+    /* Default to unicast replies (no -B) matching stock wifi_on.vendor.sh,
+     * because many phone hotspots ignore DHCPDISCOVER with the broadcast flag.
+     * Caller alternates broadcast=true on retry for legacy APs that require -B. */
     bool have_script = access("/usr/share/udhcpc/default.script", R_OK) == 0;
-    char * argv[20];
+    char * argv[22];
     int n = 0;
     argv[n++] = (char *) bin;
     argv[n++] = (char *) "-f";
     argv[n++] = (char *) "-i";
     argv[n++] = (char *) "wlan0";
-    argv[n++] = (char *) "-B";
+    if (broadcast) argv[n++] = (char *) "-B";
     argv[n++] = (char *) "-t";
-    argv[n++] = (char *) "10";
+    argv[n++] = (char *) "6";
     argv[n++] = (char *) "-T";
     argv[n++] = (char *) "2";
+    argv[n++] = (char *) "-A";
+    argv[n++] = (char *) "5";
     if (have_script) {
         argv[n++] = (char *) "-s";
         argv[n++] = (char *) "/usr/share/udhcpc/default.script";
@@ -340,7 +366,8 @@ static void wifi_dhcp_restart(void)
     argv[n] = NULL;
     shelf_net_spawn_daemon(argv);
     g_last_dhcp_kick = monotonic_ms();
-    shelf_log("wifi: started udhcpc on wlan0");
+    shelf_log("wifi: started udhcpc on wlan0 (%s, script=%d)",
+              broadcast ? "broadcast" : "unicast", have_script ? 1 : 0);
 }
 #endif
 
@@ -733,31 +760,34 @@ static void wifi_refresh_locked(void)
                 wpa_ok("SAVE_CONFIG");
             }
             /* Start/refresh DHCP on new association or SSID switch, and retry if
-             * no IP has been obtained and udhcpc exited. */
+             * no IPv4 lease arrives. Always start with unicast (no -B) immediately
+             * rather than waiting on a pre-association udhcpc that may be sleeping
+             * in its 60s retry backoff, then alternate broadcast (-B) / unicast
+             * every 6s until a lease is obtained. */
             uint64_t now = monotonic_ms();
             if (!prev_assoc || strcmp(g_dhcp_ssid, g_st.ssid) != 0) {
                 snprintf(g_dhcp_ssid, sizeof(g_dhcp_ssid), "%s", g_st.ssid);
-                /* On the initial association, keep the stock wifi_on.sh
-                 * udhcpc if it is still running; it is known to get a lease
-                 * from phone hotspots. Only take over when none is alive. */
-                if (shelf_proc_count("udhcpc") == 0) wifi_dhcp_restart();
+                g_dhcp_use_broadcast = false;
+                if (!g_st.ip[0]) wifi_dhcp_restart(false);
                 g_last_dhcp_kick = now;
                 g_assoc_noip_since = g_st.ip[0] ? 0 : now;
             } else if (!g_st.ip[0]) {
                 if (g_assoc_noip_since == 0) g_assoc_noip_since = now;
-                /* If no IPv4 arrives, take over from the stock client and
-                 * retry with broadcast replies enabled. */
-                if (now - g_assoc_noip_since >= 8000) {
-                    shelf_log("wifi: no IPv4 after 8s (udhcpc=%d); retrying with broadcast replies",
-                              shelf_proc_count("udhcpc"));
-                    wifi_dhcp_restart();
+                if (now - g_assoc_noip_since >= 6000) {
+                    g_dhcp_use_broadcast = !g_dhcp_use_broadcast;
+                    shelf_log("wifi: no IPv4 after 6s (udhcpc=%d); retrying (%s)",
+                              shelf_proc_count("udhcpc"),
+                              g_dhcp_use_broadcast ? "broadcast" : "unicast");
+                    wifi_dhcp_restart(g_dhcp_use_broadcast);
                     g_assoc_noip_since = now;
                 } else if (shelf_proc_count("udhcpc") == 0 &&
-                           now - g_last_dhcp_kick >= 5000) {
-                    wifi_dhcp_restart();
+                           now - g_last_dhcp_kick >= 3000) {
+                    wifi_dhcp_restart(g_dhcp_use_broadcast);
                     g_assoc_noip_since = now;
                 }
             } else {
+                if (!prev_ip[0] || strcmp(prev_ip, g_st.ip) != 0)
+                    shelf_log("wifi: acquired IPv4 %s on %s", g_st.ip, g_st.ssid);
                 g_assoc_noip_since = 0;
             }
             if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||
@@ -767,6 +797,8 @@ static void wifi_refresh_locked(void)
     } else {
         if (prev_assoc || g_dhcp_ssid[0]) {
             g_dhcp_ssid[0] = '\0';
+            g_dhcp_use_broadcast = false;
+            g_assoc_noip_since = 0;
             wifi_dhcp_stop(true);
         }
         g_st.ssid[0] = '\0';

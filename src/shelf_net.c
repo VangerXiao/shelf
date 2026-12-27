@@ -84,6 +84,20 @@ void shelf_net_data_path(const char * rel, char * out, size_t cap)
     snprintf(out, cap, "%s/data/%s", root, rel ? rel : "");
 }
 
+static void ensure_std_path(void)
+{
+    const char * cur = getenv("PATH");
+    if (!cur || !cur[0]) {
+        setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
+        return;
+    }
+    if (!strstr(cur, "/sbin") || !strstr(cur, "/usr/sbin")) {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s:/sbin:/usr/sbin:/bin:/usr/bin", cur);
+        setenv("PATH", buf, 1);
+    }
+}
+
 bool shelf_net_run(char *const argv[], char * out, size_t out_cap, int timeout_ms)
 {
     if (out && out_cap) out[0] = '\0';
@@ -114,7 +128,8 @@ bool shelf_net_run(char *const argv[], char * out, size_t out_cap, int timeout_m
             if (childfd > 2) close(childfd);
         }
         close(logfd);
-        execvp(argv[0], argv);
+        ensure_std_path();
+    execvp(argv[0], argv);
         _exit(127);
     }
     close(logfd);
@@ -185,6 +200,7 @@ bool shelf_net_spawn_daemon(char *const argv[])
         dup2(log, STDERR_FILENO);
         if (log > 2) close(log);
     }
+    ensure_std_path();
     execvp(argv[0], argv);
     _exit(127);
 }
