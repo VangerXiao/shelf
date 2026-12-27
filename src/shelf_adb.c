@@ -3,6 +3,7 @@
 #include "shelf_net.h"
 #include "shelf_otg.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #define ADB_GADGET_DIR "/sys/kernel/config/usb_gadget/adb_demo"
 #define ADB_FFS_DIR "/dev/usb-ffs/adb"
 #define ADB_CFG_PATH "/adb.cfg"
+#define ADB_ROLE_PATH "/sys/devices/platform/tcs1421/tcs1421_cfg"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_adb_state_t g_state;
@@ -108,6 +110,66 @@ static void adb_cleanup_gadget(void)
     }
 }
 
+/* Unbind whatever gadget currently owns the UDC.  Shelf only uses the port
+ * for ADB or OTG, but a stale/different gadget (or a failed previous mode)
+ * makes the kernel reject adb_demo with ENODEV. */
+static void adb_unbind_bound_gadgets(void)
+{
+    DIR * d = opendir("/sys/kernel/config/usb_gadget");
+    if (!d) return;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char path[360], value[64] = "";
+        snprintf(path, sizeof(path), "/sys/kernel/config/usb_gadget/%s/UDC", ent->d_name);
+        if (!shelf_net_read_text(path, value, sizeof(value))) continue;
+        char * p = value;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!p[0] || strcmp(p, "none") == 0) continue;
+        shelf_log("adb: unbinding gadget %s from UDC", ent->d_name);
+        shelf_net_write_file(path, "\n");
+        usleep(100000);
+    }
+    closedir(d);
+}
+
+/* The stock usb_adb_enable.sh takes `ls /sys/class/udc` blindly.  That breaks
+ * when more than one UDC entry exists or the first entry is not bindable.
+ * Try each UDC name and keep the one the kernel actually accepts. */
+static bool adb_bind_udc(void)
+{
+    DIR * d = opendir("/sys/class/udc");
+    if (!d) {
+        shelf_log("adb: /sys/class/udc missing (%s)", strerror(errno));
+        return false;
+    }
+    bool bound = false;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char value[80];
+        snprintf(value, sizeof(value), "%s\n", ent->d_name);
+        bool wrote = shelf_net_write_file(ADB_GADGET_DIR "/UDC", value);
+        for (int i = 0; i < 20 && !adb_udc_bound(); i++) usleep(50000);
+        bool now = adb_udc_bound();
+        shelf_log("adb: UDC '%s' write=%d bound=%d", ent->d_name, wrote ? 1 : 0, now ? 1 : 0);
+        if (now) {
+            bound = true;
+            break;
+        }
+    }
+    closedir(d);
+    return bound;
+}
+
+static void adb_log_dmesg(void)
+{
+    char out[600] = "";
+    char * argv[] = { (char *) "sh", (char *) "-c", (char *) "dmesg | tail -n 12", NULL };
+    if (shelf_net_run(argv, out, sizeof(out), 3000) && out[0])
+        shelf_log("adb: dmesg tail: %s", out);
+}
+
 static void adb_kill_users(void)
 {
     shelf_proc_kill_all("adbd");
@@ -134,27 +196,33 @@ static bool adb_enable_internal(void)
 
     /* Clear any leftover gadget or helper from an interrupted run. */
     (void) adb_stop_internal();
+    adb_unbind_bound_gadgets();
+    /* Device mode needs the Type-C role to stay in the normal dual-role mode
+     * (the same role OTG uses); never leave a previous Sink/Source override. */
+    if (access(ADB_ROLE_PATH, F_OK) == 0) shelf_net_write_file(ADB_ROLE_PATH, "NormalDRP\n");
 
     char * start[] = { (char *) "/etc/init.d/adb/S440adb", (char *) "start", NULL };
-    char out[160] = "";
+    char out[240] = "";
     bool started = shelf_net_run(start, out, sizeof(out), 10000);
+    shelf_log("adb: S440adb start=%d [%s]", started ? 1 : 0, out);
     for (int i = 0; i < 60 && access(ADB_FFS_DIR, F_OK) != 0; i++) usleep(50000);
 
-    /* S440adb only creates and starts the gadget; the stock helper binds UDC
-     * once functionfs is mounted and adbd is waiting on it. */
-    char * bind[] = { (char *) "/sbin/usb_adb_enable.sh", NULL };
-    bool bound = shelf_net_run(bind, out, sizeof(out), 5000);
+    /* S440adb creates and starts the gadget but does not bind a UDC.  The
+     * stock helper binds blindly; do it here so multiple/unbindable UDC
+     * entries are handled and logged. */
+    bool bound = adb_bind_udc();
     for (int i = 0; i < 40; i++) {
         if (adb_is_active()) {
-            shelf_log("adb: enabled");
+            shelf_log("adb: enabled (udc bound=%d)", bound ? 1 : 0);
             return true;
         }
         usleep(50000);
     }
 
-    shelf_log("adb: enable failed (start=%d bind=%d active=%d ffs=%d) [%s]",
+    shelf_log("adb: enable failed (start=%d bound=%d active=%d ffs=%d adbd=%d) [%s]",
               started ? 1 : 0, bound ? 1 : 0, adb_is_active() ? 1 : 0,
-              access(ADB_FFS_DIR, F_OK) == 0 ? 1 : 0, out);
+              access(ADB_FFS_DIR, F_OK) == 0 ? 1 : 0, shelf_proc_count("adbd"), out);
+    adb_log_dmesg();
     (void) adb_stop_internal();
     shelf_otg_set_adb_active(false);
     return false;
