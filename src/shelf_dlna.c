@@ -379,15 +379,7 @@ static void dlna_cleanup_dir(const char * keep_path)
         if (strncmp(ent->d_name, "dlna_", 5) != 0) continue;
         char full[640];
         snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
-        if (keep_path && keep_path[0]) {
-            if (strcmp(full, keep_path) == 0) continue;
-            char lrc[700];
-            snprintf(lrc, sizeof(lrc), "%s", keep_path);
-            char * dot = strrchr(lrc, '.');
-            if (dot) *dot = '\0';
-            strncat(lrc, ".lrc", sizeof(lrc) - strlen(lrc) - 1);
-            if (strcmp(full, lrc) == 0) continue;
-        }
+        if (keep_path && keep_path[0] && strcmp(full, keep_path) == 0) continue;
         unlink(full);
     }
     closedir(d);
@@ -446,15 +438,7 @@ static void * dlna_download_thread(void * arg)
         atomic_store(&g_playing, true);
         shelf_log("dlna: playing %s (title=%s)", final, job->title);
     }
-    if (prev_path[0] && strcmp(prev_path, final) != 0) {
-        unlink(prev_path);
-        char old_lrc[700];
-        snprintf(old_lrc, sizeof(old_lrc), "%s", prev_path);
-        char * dot = strrchr(old_lrc, '.');
-        if (dot) *dot = '\0';
-        strncat(old_lrc, ".lrc", sizeof(old_lrc) - strlen(old_lrc) - 1);
-        unlink(old_lrc);
-    }
+    if (prev_path[0] && strcmp(prev_path, final) != 0) unlink(prev_path);
     free(job);
     return NULL;
 }
