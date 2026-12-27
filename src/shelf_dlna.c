@@ -30,9 +30,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DLNA_SOCKET "/tmp/dmr_streamer"
+#define DLNA_SOCKET "/data/dmr_streamer"
 #define DLNA_DIR    "/opt/shelf/data/dlna_cast"
 #define DLNA_LOG    "/tmp/dmrd.log"
+#define DMR_CONTROL_SOCKET "/data/dmr_control"
+#define DLNA_RESULT_FILE "/data/dlna_result.txt"
 
 static pthread_t g_listener;
 static bool g_listener_started;
@@ -53,6 +55,9 @@ static char g_pending_artist[256];
 static char g_pending_album[256];
 static unsigned int g_generation;
 static char g_current_path[512];
+static bool g_audio_seen_playing;
+static int64_t g_last_pos_report_ms;
+static int g_last_pos_sec;
 
 static const char * dlna_dir(void)
 {
@@ -124,7 +129,38 @@ static bool copy_text(char * dst, size_t cap, const char * src)
 
 static void reply_text(int fd, const char * text)
 {
-    if (fd >= 0 && text) (void) write(fd, text, strlen(text));
+    if (fd >= 0 && text) (void) send(fd, text, strlen(text) + 1, MSG_NOSIGNAL);
+}
+
+/* dmrd owns the transport state and accepts commands on its control socket.
+ * Each message is one NUL-terminated C string on its own connection. */
+static void dmr_control_send(const char * message)
+{
+    if (!message || !message[0]) return;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", DMR_CONTROL_SOCKET);
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 400000 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    errno = 0;
+    int rc = connect(fd, (struct sockaddr *) &addr, sizeof(addr));
+    bool connected = (rc == 0);
+    if (!connected && errno == EINPROGRESS) {
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        connected = poll(&pfd, 1, 400) > 0;
+    }
+    if (connected) {
+        ssize_t ignored = send(fd, message, strlen(message) + 1, MSG_NOSIGNAL);
+        (void) ignored;
+    }
+    if (flags >= 0) fcntl(fd, F_SETFL, flags);
+    close(fd);
 }
 
 static const char * content_ext(const char * ct, const char * url)
@@ -188,7 +224,7 @@ static void dlna_kill_dmrd(void)
 
 static bool dlna_read_result(char * out, size_t cap)
 {
-    FILE * f = fopen("/tmp/dlna_result.txt", "r");
+    FILE * f = fopen(DLNA_RESULT_FILE, "r");
     if (!f) return false;
     if (!fgets(out, (int) cap, f)) { fclose(f); return false; }
     fclose(f);
@@ -207,7 +243,8 @@ static bool dlna_spawn_dmrd(void)
     const char * envlog = getenv("SHELF_DMRD_LOG");
     if (envlog && envlog[0]) snprintf(logpath, sizeof(logpath), "%s", envlog);
     else shelf_path(logpath, sizeof(logpath), "/data/dmrd.log");
-    unlink("/tmp/dlna_result.txt");
+    unlink(DLNA_RESULT_FILE);
+    unlink(DMR_CONTROL_SOCKET);
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -223,7 +260,9 @@ static bool dlna_spawn_dmrd(void)
             dup2(logfd, STDERR_FILENO);
             if (logfd > 2) close(logfd);
         }
-        execl(dmrd_path(), "dmrd", (char *) NULL);
+        /* dmrd resolves data/ icons relative to the upnp resource directory. */
+        chdir("/usr/resource/upnp");
+        execl(dmrd_path(), "dmrd", "-f", "HiBy R1", (char *) NULL);
         _exit(127);
     }
     g_dmrd_pid = pid;
@@ -231,6 +270,38 @@ static bool dlna_spawn_dmrd(void)
     g_net_logged = true;
     shelf_log("dlna: dmrd started (pid=%d, log=%s)", (int) pid, logpath);
     return true;
+}
+
+static void dlna_report_transport(void)
+{
+    if (!atomic_load(&g_playing)) return;
+    shelf_audio_state_t st;
+    memset(&st, 0, sizeof(st));
+    bool have = shelf_audio_read_state(&st);
+    if (have && st.state == SHELF_AUDIO_PLAYING) g_audio_seen_playing = true;
+    if (g_audio_seen_playing && have && st.state == SHELF_AUDIO_STOPPED &&
+        (!g_audio_seen_playing || st.position_ms == 0 || st.position_ms + 1000 >= st.duration_ms)) {
+        /* Only treat a stop as finished once audio actually ran; a stop left
+         * over from before play_path must not end the cast. */
+        shelf_log("dlna: playback finished");
+        dmr_control_send("play_finish");
+        atomic_store(&g_playing, false);
+        g_current_path[0] = '\0';
+        return;
+    }
+    int64_t now = dlna_now_ms();
+    if (have && (st.state == SHELF_AUDIO_PLAYING || st.state == SHELF_AUDIO_PAUSED) &&
+        now - g_last_pos_report_ms >= 1000) {
+        int pos = (int) (st.position_ms / 1000);
+        int dur = (int) (st.duration_ms / 1000);
+        g_last_pos_report_ms = now;
+        if (pos != g_last_pos_sec) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "set_position@%d@%d", pos, dur);
+            dmr_control_send(msg);
+            g_last_pos_sec = pos;
+        }
+    }
 }
 
 void shelf_dlna_poll(void)
@@ -266,6 +337,7 @@ void shelf_dlna_poll(void)
                 g_net_logged = true;
                 shelf_log("dlna: network ready (%s)", res[0] ? res : "starting");
             }
+            dlna_report_transport();
             return;
         }
     }
@@ -323,6 +395,10 @@ static void * dlna_download_thread(void * arg)
                                   ct, sizeof(ct), NULL, NULL, &g_cancel_download);
     if (!ok) {
         shelf_log("dlna: download failed (gen=%u)", job->generation);
+        if (atomic_load(&g_playing)) {
+            dmr_control_send("play_finish");
+            atomic_store(&g_playing, false);
+        }
         free(job);
         return NULL;
     }
@@ -378,8 +454,12 @@ static void dlna_handle_play(void)
         return;
     }
     atomic_store(&g_playing, true);
+    g_audio_seen_playing = false;
+    g_last_pos_report_ms = 0;
+    g_last_pos_sec = -1;
     shelf_bt_dac_suspend_audio();
     shelf_audio_command("stop");
+    dmr_control_send("play");
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -398,7 +478,16 @@ static void dlna_handle_connection(int cfd)
     if (n <= 0) return;
     buf[n] = '\0';
     shelf_log("dlna: recv '%.120s'", buf);
-    if (n >= 10 && memcmp(buf, "get_volume", 10) == 0) {
+    if (n >= 15 && memcmp(buf, "get_position_info", 15) == 0) {
+        shelf_audio_state_t st;
+        memset(&st, 0, sizeof(st));
+        bool have = shelf_audio_read_state(&st);
+        char answer[40];
+        int pos = (have && atomic_load(&g_playing)) ? (int) (st.position_ms / 1000) : 0;
+        int dur = (have && atomic_load(&g_playing)) ? (int) (st.duration_ms / 1000) : 0;
+        snprintf(answer, sizeof(answer), "%d@%d", pos, dur);
+        reply_text(cfd, answer);
+    } else if (n >= 10 && memcmp(buf, "get_volume", 10) == 0) {
         shelf_audioc_state_t as;
         memset(&as, 0, sizeof(as));
         char vbuf[16];
@@ -422,21 +511,24 @@ static void dlna_handle_connection(int cfd)
         bool muted = shelf_audioc_read_state(&as) && as.muted;
         reply_text(cfd, muted ? "1" : "0");
     } else if (n >= 6 && memcmp(buf, "state@", 6) == 0) {
-        shelf_audio_state_t st;
-        memset(&st, 0, sizeof(st));
-        bool have = shelf_audio_read_state(&st);
-        const char * reply = "STOPPED";
-        if (atomic_load(&g_playing) && have && st.state == SHELF_AUDIO_PAUSED)
-            reply = "PAUSED_PLAYBACK";
-        else if (atomic_load(&g_playing) && have && st.state == SHELF_AUDIO_PLAYING)
-            reply = "PLAYING";
-        else if (atomic_load(&g_playing) && !have)
-            reply = "STOPPED";
-        reply_text(cfd, reply);
+        /* dmrd keeps its own transport state; the stock companion does not
+         * answer state@.  A reply here desynchronises its command socket. */
     } else if (n > 8 && memcmp(buf, "set_uri:", 8) == 0) {
+        /* A new cast replaces whatever was playing.  Reset the transport
+         * before the controller's Play arrives, otherwise dmrd answers
+         * "Transition not allowed" and some controllers retry forever. */
         pthread_mutex_lock(&g_lock);
+        g_cancel_download = true;
+        ++g_generation;
+        g_current_path[0] = '\0';
         copy_text(g_pending_uri, sizeof(g_pending_uri), buf + 8);
         pthread_mutex_unlock(&g_lock);
+        shelf_audio_command("stop");
+        atomic_store(&g_playing, false);
+        g_audio_seen_playing = false;
+        g_last_pos_report_ms = 0;
+        g_last_pos_sec = -1;
+        dmr_control_send("stop");
     } else if (n > 15 && memcmp(buf, "set_meta:title:", 15) == 0) {
         pthread_mutex_lock(&g_lock);
         copy_text(g_pending_title, sizeof(g_pending_title), buf + 15);
@@ -444,6 +536,10 @@ static void dlna_handle_connection(int cfd)
     } else if (n > 16 && memcmp(buf, "set_meta:artist:", 16) == 0) {
         pthread_mutex_lock(&g_lock);
         copy_text(g_pending_artist, sizeof(g_pending_artist), buf + 16);
+        pthread_mutex_unlock(&g_lock);
+    } else if (n > 17 && memcmp(buf, "set_meta:creator:", 17) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_artist, sizeof(g_pending_artist), buf + 17);
         pthread_mutex_unlock(&g_lock);
     } else if (n > 15 && memcmp(buf, "set_meta:album:", 15) == 0) {
         pthread_mutex_lock(&g_lock);
@@ -454,14 +550,19 @@ static void dlna_handle_connection(int cfd)
     } else if (n >= 5 && memcmp(buf, "pause", 5) == 0) {
         shelf_audio_command("pause");
         atomic_store(&g_playing, true);
+        dmr_control_send("pause");
     } else if (n >= 4 && memcmp(buf, "stop", 4) == 0) {
         pthread_mutex_lock(&g_lock);
         g_cancel_download = true;
         ++g_generation;
+        g_current_path[0] = '\0';
         pthread_mutex_unlock(&g_lock);
         shelf_audio_command("stop");
         atomic_store(&g_playing, false);
-        g_current_path[0] = '\0';
+        g_audio_seen_playing = false;
+        g_last_pos_report_ms = 0;
+        g_last_pos_sec = -1;
+        dmr_control_send("stop");
     }
 }
 
