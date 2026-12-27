@@ -5,6 +5,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -97,6 +98,7 @@ static void adb_cleanup_gadget(void)
 {
     if (access(ADB_GADGET_DIR, F_OK) == 0) {
         shelf_net_write_file(ADB_GADGET_DIR "/UDC", "\n");
+        usleep(100000);
         unlink(ADB_GADGET_DIR "/configs/c.1/ffs.adb");
         rmdir(ADB_GADGET_DIR "/functions/ffs.adb");
         rmdir(ADB_GADGET_DIR "/configs/c.1/strings/0x409");
@@ -110,9 +112,36 @@ static void adb_cleanup_gadget(void)
     }
 }
 
+static void adb_file_tail(const char * path, const char * tag)
+{
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[300], last[600] = "";
+    while (fgets(line, sizeof(line), f)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        if (line[0]) snprintf(last, sizeof(last), "%s", line);
+    }
+    fclose(f);
+    if (last[0]) shelf_log("adb: %s last: %s", tag, last);
+}
+
+static void adb_log_failure(void)
+{
+    char out[900] = "";
+    char * dmesg[] = { (char *) "sh", (char *) "-c",
+        (char *) "dmesg | grep -E 'adb|gadget|dwc2|ffs|udc' | tail -n 15", NULL };
+    if (shelf_net_run(dmesg, out, sizeof(out), 3000) && out[0])
+        shelf_log("adb: dmesg: %s", out);
+    char path[512];
+    shelf_path(path, sizeof(path), "/data/adb.log");
+    adb_file_tail(path, "adbd log");
+    adb_file_tail("/tmp/adb.log", "tmp adb log");
+}
+
 /* Unbind whatever gadget currently owns the UDC.  Shelf only uses the port
- * for ADB or OTG, but a stale/different gadget (or a failed previous mode)
- * makes the kernel reject adb_demo with ENODEV. */
+ * for ADB or OTG, but a stale/different gadget makes the kernel reject
+ * adb_demo with ENODEV. */
 static void adb_unbind_bound_gadgets(void)
 {
     DIR * d = opendir("/sys/kernel/config/usb_gadget");
@@ -133,56 +162,122 @@ static void adb_unbind_bound_gadgets(void)
     closedir(d);
 }
 
-/* The stock usb_adb_enable.sh takes `ls /sys/class/udc` blindly.  That breaks
- * when more than one UDC entry exists or the first entry is not bindable.
- * Try each UDC name and keep the one the kernel actually accepts. */
-static bool adb_bind_udc(void)
+/* Build the same configfs ADB gadget as the stock S440adb script, but without
+ * relying on its "configfs already mounted" guard or on adbserver.sh.  This is
+ * the sequence used by the working Sonix player: create the gadget, mount
+ * functionfs, start adbd so it publishes its descriptors, then bind the UDC. */
+static bool adb_setup_gadget(void)
 {
-    DIR * d = opendir("/sys/class/udc");
-    if (!d) {
-        shelf_log("adb: /sys/class/udc missing (%s)", strerror(errno));
-        return false;
-    }
-    bool bound = false;
-    struct dirent * ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-        char value[80];
-        snprintf(value, sizeof(value), "%s\n", ent->d_name);
-        bool wrote = shelf_net_write_file(ADB_GADGET_DIR "/UDC", value);
-        for (int i = 0; i < 20 && !adb_udc_bound(); i++) usleep(50000);
-        bool now = adb_udc_bound();
-        shelf_log("adb: UDC '%s' write=%d bound=%d", ent->d_name, wrote ? 1 : 0, now ? 1 : 0);
-        if (now) {
-            bound = true;
-            break;
-        }
-    }
-    closedir(d);
-    return bound;
+    char cmd[2300];
+    snprintf(cmd, sizeof(cmd),
+        "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
+        "if [ ! -d " ADB_GADGET_DIR " ]; then "
+        "mkdir " ADB_GADGET_DIR " && cd " ADB_GADGET_DIR " && "
+        "echo 0x18d1 > idVendor; echo 0xd002 > idProduct; "
+        "echo 0x200 > bcdUSB; echo 0x100 > bcdDevice; "
+        "mkdir strings/0x409; echo ingenic > strings/0x409/manufacturer; "
+        "echo composite-adb > strings/0x409/product; echo dev > strings/0x409/serialnumber; "
+        "mkdir configs/c.1; echo 120 > configs/c.1/MaxPower; "
+        "mkdir configs/c.1/strings/0x409; echo adb > configs/c.1/strings/0x409/configuration; "
+        "fi; "
+        "cd " ADB_GADGET_DIR " && "
+        "[ -d functions/ffs.adb ] || mkdir functions/ffs.adb; "
+        "[ -e configs/c.1/ffs.adb ] || ln -s functions/ffs.adb configs/c.1; "
+        "mkdir -p " ADB_FFS_DIR "; "
+        "grep -q ' " ADB_FFS_DIR " ' /proc/mounts || mount -t functionfs adb " ADB_FFS_DIR);
+    char out[240] = "";
+    bool ok = shelf_net_run((char * const[]){ (char *) "sh", (char *) "-c", cmd, NULL },
+                            out, sizeof(out), 8000);
+    shelf_log("adb: gadget setup=%d [%s]", ok ? 1 : 0, out);
+    return ok && access(ADB_FFS_DIR, F_OK) == 0;
 }
 
-static void adb_log_dmesg(void)
+/* Start adbd directly (double fork so init reaps it, like the Sonix player).
+ * adbd writes the functionfs descriptors and only then can the UDC be bound. */
+static bool adb_spawn_adbd(void)
 {
-    char out[600] = "";
-    char * argv[] = { (char *) "sh", (char *) "-c", (char *) "dmesg | tail -n 12", NULL };
-    if (shelf_net_run(argv, out, sizeof(out), 3000) && out[0])
-        shelf_log("adb: dmesg tail: %s", out);
+    char log_path[512];
+    shelf_path(log_path, sizeof(log_path), "/data/adb.log");
+    int logfd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (logfd >= 0) close(logfd);
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        pid_t grand = fork();
+        if (grand == 0) {
+            int in = open("/dev/null", O_RDONLY);
+            if (in >= 0) { dup2(in, STDIN_FILENO); if (in > 2) close(in); }
+            if (logfd >= 0) {
+                dup2(logfd, STDOUT_FILENO);
+                dup2(logfd, STDERR_FILENO);
+                if (logfd > 2) close(logfd);
+            }
+            execl("/usr/bin/adbd", "adbd", (char *) NULL);
+            execlp("adbd", "adbd", (char *) NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (logfd >= 0) close(logfd);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+    return true;
+}
+
+/* Bind one of the available UDCs.  Retry a few times because adbd may still be
+ * writing functionfs descriptors when the first write arrives. */
+static bool adb_bind_udc(void)
+{
+    for (int attempt = 0; attempt < 15; attempt++) {
+        DIR * d = opendir("/sys/class/udc");
+        if (!d) {
+            shelf_log("adb: /sys/class/udc missing (%s)", strerror(errno));
+            return false;
+        }
+        struct dirent * ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char value[80];
+            snprintf(value, sizeof(value), "%s\n", ent->d_name);
+            bool wrote = shelf_net_write_file(ADB_GADGET_DIR "/UDC", value);
+            for (int i = 0; i < 4 && !adb_udc_bound(); i++) usleep(50000);
+            bool now = adb_udc_bound();
+            if (now) {
+                shelf_log("adb: UDC '%s' write=%d bound=1 (attempt %d)",
+                          ent->d_name, wrote ? 1 : 0, attempt + 1);
+                closedir(d);
+                return true;
+            }
+            if (attempt == 0)
+                shelf_log("adb: UDC '%s' write=%d bound=0", ent->d_name, wrote ? 1 : 0);
+        }
+        closedir(d);
+        usleep(100000);
+    }
+    return false;
 }
 
 static void adb_kill_users(void)
 {
-    shelf_proc_kill_all("adbd");
     char * kill_server[] = { (char *) "killall", (char *) "adbserver.sh", NULL };
+    shelf_net_run(kill_server, NULL, 0, 3000);
+    shelf_proc_kill_all("adbd");
     shelf_net_run(kill_server, NULL, 0, 3000);
     shelf_proc_kill_all("adbd");
 }
 
 static bool adb_stop_internal(void)
 {
-    char * stop[] = { (char *) "/etc/init.d/adb/S440adb", (char *) "stop", NULL };
-    shelf_net_run(stop, NULL, 0, 8000);
+    /* Unbind first so nothing is carried over USB, then stop adbd and only
+     * afterwards take functionfs apart (the reverse order wedges adbd). */
+    if (access(ADB_GADGET_DIR, F_OK) == 0) {
+        shelf_net_write_file(ADB_GADGET_DIR "/UDC", "\n");
+        usleep(100000);
+    }
     adb_kill_users();
+    for (int i = 0; i < 40 && shelf_proc_count("adbd") > 0; i++) usleep(50000);
     adb_cleanup_gadget();
     return !adb_udc_bound() && shelf_proc_count("adbd") == 0;
 }
@@ -194,35 +289,32 @@ static bool adb_enable_internal(void)
     shelf_otg_set_adb_active(true);
     if (adb_is_active()) return true;
 
-    /* Clear any leftover gadget or helper from an interrupted run. */
     (void) adb_stop_internal();
     adb_unbind_bound_gadgets();
-    /* Device mode needs the Type-C role to stay in the normal dual-role mode
-     * (the same role OTG uses); never leave a previous Sink/Source override. */
     if (access(ADB_ROLE_PATH, F_OK) == 0) shelf_net_write_file(ADB_ROLE_PATH, "NormalDRP\n");
 
-    char * start[] = { (char *) "/etc/init.d/adb/S440adb", (char *) "start", NULL };
-    char out[240] = "";
-    bool started = shelf_net_run(start, out, sizeof(out), 10000);
-    shelf_log("adb: S440adb start=%d [%s]", started ? 1 : 0, out);
-    for (int i = 0; i < 60 && access(ADB_FFS_DIR, F_OK) != 0; i++) usleep(50000);
-
-    /* S440adb creates and starts the gadget but does not bind a UDC.  The
-     * stock helper binds blindly; do it here so multiple/unbindable UDC
-     * entries are handled and logged. */
-    bool bound = adb_bind_udc();
+    bool setup = adb_setup_gadget();
+    bool spawned = setup && adb_spawn_adbd();
+    int adbd = 0;
+    for (int i = 0; i < 60; i++) {
+        adbd = shelf_proc_count("adbd");
+        if (adbd > 0) break;
+        usleep(50000);
+    }
+    bool bound = adbd > 0 && adb_bind_udc();
     for (int i = 0; i < 40; i++) {
         if (adb_is_active()) {
-            shelf_log("adb: enabled (udc bound=%d)", bound ? 1 : 0);
+            shelf_log("adb: enabled (setup=%d adbd=%d bound=%d)",
+                      setup ? 1 : 0, adbd, bound ? 1 : 0);
             return true;
         }
         usleep(50000);
     }
 
-    shelf_log("adb: enable failed (start=%d bound=%d active=%d ffs=%d adbd=%d) [%s]",
-              started ? 1 : 0, bound ? 1 : 0, adb_is_active() ? 1 : 0,
-              access(ADB_FFS_DIR, F_OK) == 0 ? 1 : 0, shelf_proc_count("adbd"), out);
-    adb_log_dmesg();
+    shelf_log("adb: enable failed (setup=%d spawned=%d adbd=%d bound=%d active=%d ffs=%d)",
+              setup ? 1 : 0, spawned ? 1 : 0, adbd, bound ? 1 : 0,
+              adb_is_active() ? 1 : 0, access(ADB_FFS_DIR, F_OK) == 0 ? 1 : 0);
+    adb_log_failure();
     (void) adb_stop_internal();
     shelf_otg_set_adb_active(false);
     return false;
