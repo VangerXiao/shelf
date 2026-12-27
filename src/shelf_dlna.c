@@ -7,6 +7,7 @@
 #include "shelf_bt.h"
 #include "shelf_http.h"
 #include "shelf_wifi.h"
+#include "shelf_dlna_media.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -53,6 +54,7 @@ static char g_pending_uri[2048];
 static char g_pending_title[256];
 static char g_pending_artist[256];
 static char g_pending_album[256];
+static char g_pending_art[1024];
 static unsigned int g_generation;
 static char g_current_path[512];
 static bool g_audio_seen_playing;
@@ -364,6 +366,7 @@ typedef struct {
     char title[256];
     char artist[256];
     char album[256];
+    char art[1024];
 } dlna_job_t;
 
 static void dlna_cleanup_dir(const char * keep_path)
@@ -376,7 +379,15 @@ static void dlna_cleanup_dir(const char * keep_path)
         if (strncmp(ent->d_name, "dlna_", 5) != 0) continue;
         char full[640];
         snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
-        if (keep_path && keep_path[0] && strcmp(full, keep_path) == 0) continue;
+        if (keep_path && keep_path[0]) {
+            if (strcmp(full, keep_path) == 0) continue;
+            char lrc[700];
+            snprintf(lrc, sizeof(lrc), "%s", keep_path);
+            char * dot = strrchr(lrc, '.');
+            if (dot) *dot = '\0';
+            strncat(lrc, ".lrc", sizeof(lrc) - strlen(lrc) - 1);
+            if (strcmp(full, lrc) == 0) continue;
+        }
         unlink(full);
     }
     closedir(d);
@@ -423,6 +434,11 @@ static void * dlna_download_thread(void * arg)
         free(job);
         return NULL;
     }
+    {
+        char cover[600];
+        snprintf(cover, sizeof(cover), "%s/cover.jpg", dlna_dir());
+        shelf_dlna_media_prepare(final, job->title, job->artist, job->album, job->art, cover);
+    }
     shelf_bt_dac_suspend_audio();
     if (shelf_audio_command("play_path %s", final) != 0) {
         shelf_log("dlna: play_path command failed for %s", final);
@@ -430,7 +446,15 @@ static void * dlna_download_thread(void * arg)
         atomic_store(&g_playing, true);
         shelf_log("dlna: playing %s (title=%s)", final, job->title);
     }
-    if (prev_path[0] && strcmp(prev_path, final) != 0) unlink(prev_path);
+    if (prev_path[0] && strcmp(prev_path, final) != 0) {
+        unlink(prev_path);
+        char old_lrc[700];
+        snprintf(old_lrc, sizeof(old_lrc), "%s", prev_path);
+        char * dot = strrchr(old_lrc, '.');
+        if (dot) *dot = '\0';
+        strncat(old_lrc, ".lrc", sizeof(old_lrc) - strlen(old_lrc) - 1);
+        unlink(old_lrc);
+    }
     free(job);
     return NULL;
 }
@@ -448,6 +472,8 @@ static void dlna_handle_play(void)
     snprintf(job->title, sizeof(job->title), "%s", g_pending_title);
     snprintf(job->artist, sizeof(job->artist), "%s", g_pending_artist);
     snprintf(job->album, sizeof(job->album), "%s", g_pending_album);
+    snprintf(job->art, sizeof(job->art), "%s", g_pending_art);
+    g_pending_art[0] = '\0';
     pthread_mutex_unlock(&g_lock);
     if (!job->uri[0]) {
         free(job);
@@ -545,6 +571,10 @@ static void dlna_handle_connection(int cfd)
         pthread_mutex_lock(&g_lock);
         copy_text(g_pending_album, sizeof(g_pending_album), buf + 15);
         pthread_mutex_unlock(&g_lock);
+    } else if (n > 21 && memcmp(buf, "set_meta:albumarturi:", 21) == 0) {
+        pthread_mutex_lock(&g_lock);
+        copy_text(g_pending_art, sizeof(g_pending_art), buf + 21);
+        pthread_mutex_unlock(&g_lock);
     } else if (n >= 5 && memcmp(buf, "play@", 5) == 0) {
         dlna_handle_play();
     } else if (n >= 5 && memcmp(buf, "pause", 5) == 0) {
@@ -626,7 +656,7 @@ bool shelf_dlna_start(void)
     g_dmrd_last_try_ms = 0;
     g_wait_logged = false;
     g_net_logged = false;
-    g_pending_uri[0] = g_pending_title[0] = '\0';
+    g_pending_uri[0] = g_pending_title[0] = g_pending_album[0] = g_pending_art[0] = '\0';
     g_current_path[0] = '\0';
     g_cancel_download = false;
     dlna_cleanup_dir(NULL);
