@@ -1,0 +1,515 @@
+#include "shelf_mtp.h"
+#include "shelf.h"
+#include "shelf_net.h"
+#include "shelf_otg.h"
+#include "shelf_adb.h"
+#include "shelf_mass_storage.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+#ifdef HOST_PREVIEW
+#include <stdint.h>
+#else
+#include <sys/mount.h>
+#include <sys/stat.h>
+#endif
+
+#define MTP_GADGET_DIR "/sys/kernel/config/usb_gadget/mtp_demo"
+#define MTP_FFS_DIR "/dev/ffs-mtp"
+#define MTP_ROLE_PATH "/sys/devices/platform/tcs1421/tcs1421_cfg"
+#define MTP_BIN "/usr/bin/umtprd"
+#define MTP_CONF "/etc/umtprd/umtprd.conf"
+
+/* Keep these in sync with third_party/umtprd/conf/umtprd.conf. */
+#define MTP_VID "0x32BB"
+#define MTP_PID "0x0005"
+#define MTP_MANUFACTURER "HiBy"
+#define MTP_PRODUCT "HiBy R1"
+#define MTP_SERIAL "HiByR1MTP"
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static shelf_mtp_state_t g_state;
+static bool g_inited;
+static bool g_desired;
+#ifndef HOST_PREVIEW
+static bool g_worker_active;
+static uint64_t g_gen;
+#endif
+
+#ifndef HOST_PREVIEW
+
+static void state_set_message(const char * message)
+{
+    snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");
+    g_state.seq++;
+}
+
+static void mtp_start_worker_locked(void);
+
+static bool mtp_udc_bound(void)
+{
+    char value[64] = "";
+    if (!shelf_net_read_text(MTP_GADGET_DIR "/UDC", value, sizeof(value))) return false;
+    char * p = value;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    char * end = p + strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n'))
+        end--;
+    *end = '\0';
+    return p[0] != '\0' && strcmp(p, "none") != 0;
+}
+
+static bool mtp_is_active(void)
+{
+    return mtp_udc_bound() && access(MTP_FFS_DIR "/ep0", F_OK) == 0 &&
+           shelf_proc_count("umtprd") > 0;
+}
+
+static void mtp_cleanup_gadget(void)
+{
+    if (access(MTP_GADGET_DIR, F_OK) == 0) {
+        shelf_net_write_file(MTP_GADGET_DIR "/UDC", "\n");
+        usleep(100000);
+        unlink(MTP_GADGET_DIR "/configs/c.1/ffs.mtp");
+        rmdir(MTP_GADGET_DIR "/functions/ffs.mtp");
+        rmdir(MTP_GADGET_DIR "/configs/c.1/strings/0x409");
+        rmdir(MTP_GADGET_DIR "/configs/c.1");
+        rmdir(MTP_GADGET_DIR "/strings/0x409");
+        rmdir(MTP_GADGET_DIR);
+    }
+    if (access(MTP_FFS_DIR, F_OK) == 0) {
+        umount2(MTP_FFS_DIR, MNT_DETACH);
+        rmdir(MTP_FFS_DIR);
+    }
+}
+
+static void mtp_file_tail(const char * path, const char * tag)
+{
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[300], last[600] = "";
+    while (fgets(line, sizeof(line), f)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        if (line[0]) snprintf(last, sizeof(last), "%s", line);
+    }
+    fclose(f);
+    if (last[0]) shelf_log("mtp: %s last: %s", tag, last);
+}
+
+static void mtp_log_failure(void)
+{
+    char out[900] = "";
+    char * dmesg[] = { (char *) "sh", (char *) "-c",
+        (char *) "dmesg | grep -E 'mtp|ffs|gadget|udc|otg|dwc' | tail -n 20", NULL };
+    if (shelf_net_run(dmesg, out, sizeof(out), 3000) && out[0])
+        shelf_log("mtp: dmesg: %s", out);
+    char path[512];
+    shelf_path(path, sizeof(path), "/data/mtp.log");
+    mtp_file_tail(path, "umtprd log");
+}
+
+/* Unbind whatever gadget currently owns the UDC.  MTP is started after ADB and
+ * mass storage have stopped, but a stale gadget left by an earlier crash would
+ * make the kernel reject mtp_demo with ENODEV. */
+static void mtp_unbind_bound_gadgets(void)
+{
+    DIR * d = opendir("/sys/kernel/config/usb_gadget");
+    if (!d) return;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char path[360], value[64] = "";
+        snprintf(path, sizeof(path), "/sys/kernel/config/usb_gadget/%s/UDC", ent->d_name);
+        if (!shelf_net_read_text(path, value, sizeof(value))) continue;
+        char * p = value;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!p[0] || strcmp(p, "none") == 0) continue;
+        shelf_log("mtp: unbinding gadget %s from UDC", ent->d_name);
+        shelf_net_write_file(path, "\n");
+        usleep(100000);
+    }
+    closedir(d);
+}
+
+/* Create the configfs MTP gadget and mount FunctionFS.  uMTP-Responder is a
+ * userspace FunctionFS function: it writes the interface/endpoint descriptors
+ * and only then can the UDC be bound. */
+static bool mtp_setup_gadget(void)
+{
+    char cmd[2400];
+    snprintf(cmd, sizeof(cmd),
+        "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
+        "if [ ! -d " MTP_GADGET_DIR " ]; then "
+        "mkdir " MTP_GADGET_DIR " && cd " MTP_GADGET_DIR " && "
+        "echo " MTP_VID " > idVendor; echo " MTP_PID " > idProduct; "
+        "echo 0x0200 > bcdUSB; echo 0x0100 > bcdDevice; "
+        "mkdir strings/0x409; echo '" MTP_MANUFACTURER "' > strings/0x409/manufacturer; "
+        "echo '" MTP_PRODUCT "' > strings/0x409/product; "
+        "echo '" MTP_SERIAL "' > strings/0x409/serialnumber; "
+        "mkdir configs/c.1; echo 500 > configs/c.1/MaxPower; "
+        "mkdir configs/c.1/strings/0x409; echo MTP > configs/c.1/strings/0x409/configuration; "
+        "fi; "
+        "cd " MTP_GADGET_DIR " && "
+        "[ -d functions/ffs.mtp ] || mkdir functions/ffs.mtp; "
+        "[ -e configs/c.1/ffs.mtp ] || ln -s functions/ffs.mtp configs/c.1; "
+        "mkdir -p " MTP_FFS_DIR "; "
+        "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR);
+    char out[240] = "";
+    bool ok = shelf_net_run((char * const[]){ (char *) "sh", (char *) "-c", cmd, NULL },
+                            out, sizeof(out), 8000);
+    shelf_log("mtp: gadget setup=%d [%s]", ok ? 1 : 0, out);
+    return ok && access(MTP_FFS_DIR "/ep0", F_OK) == 0;
+}
+
+/* Start uMTP-Responder directly (double fork so init reaps it).  Its stdout /
+ * stderr go to the card data directory for diagnosis. */
+static bool mtp_spawn_umtprd(void)
+{
+    char log_path[512];
+    shelf_path(log_path, sizeof(log_path), "/data/mtp.log");
+    int logfd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (logfd >= 0) close(logfd);
+        return false;
+    }
+    if (pid == 0) {
+        setsid();
+        pid_t grand = fork();
+        if (grand == 0) {
+            int in = open("/dev/null", O_RDONLY);
+            if (in >= 0) { dup2(in, STDIN_FILENO); if (in > 2) close(in); }
+            if (logfd >= 0) {
+                dup2(logfd, STDOUT_FILENO);
+                dup2(logfd, STDERR_FILENO);
+                if (logfd > 2) close(logfd);
+            }
+            execl(MTP_BIN, "umtprd", "-conf", MTP_CONF, (char *) NULL);
+            execlp("umtprd", "umtprd", "-conf", MTP_CONF, (char *) NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (logfd >= 0) close(logfd);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+    return true;
+}
+
+/* Wait until uMTP has written its FunctionFS descriptors; the ep1..ep3 files
+ * appear at that point and the UDC can be bound. */
+static bool mtp_wait_descriptors(void)
+{
+    for (int i = 0; i < 80; i++) {
+        if (shelf_proc_count("umtprd") == 0) return false;
+        if (access(MTP_FFS_DIR "/ep1", F_OK) == 0 &&
+            access(MTP_FFS_DIR "/ep2", F_OK) == 0 &&
+            access(MTP_FFS_DIR "/ep3", F_OK) == 0)
+            return true;
+        usleep(50000);
+    }
+    return false;
+}
+
+static bool mtp_bind_udc(void)
+{
+    for (int attempt = 0; attempt < 15; attempt++) {
+        DIR * d = opendir("/sys/class/udc");
+        if (!d) {
+            shelf_log("mtp: /sys/class/udc missing (%s)", strerror(errno));
+            return false;
+        }
+        struct dirent * ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char value[80];
+            snprintf(value, sizeof(value), "%s\n", ent->d_name);
+            bool wrote = shelf_net_write_file(MTP_GADGET_DIR "/UDC", value);
+            for (int i = 0; i < 4 && !mtp_udc_bound(); i++) usleep(50000);
+            bool now = mtp_udc_bound();
+            if (now) {
+                shelf_log("mtp: UDC '%s' write=%d bound=1 (attempt %d)",
+                          ent->d_name, wrote ? 1 : 0, attempt + 1);
+                closedir(d);
+                return true;
+            }
+            if (attempt == 0)
+                shelf_log("mtp: UDC '%s' write=%d bound=0", ent->d_name, wrote ? 1 : 0);
+        }
+        closedir(d);
+        usleep(100000);
+    }
+    return false;
+}
+
+static bool mtp_stop_internal(void)
+{
+    /* Unbind first so nothing is carried over USB, then stop the responder and
+     * only afterwards take FunctionFS and the gadget apart. */
+    if (access(MTP_GADGET_DIR, F_OK) == 0) {
+        shelf_net_write_file(MTP_GADGET_DIR "/UDC", "\n");
+        usleep(100000);
+    }
+    shelf_proc_kill_all("umtprd");
+    for (int i = 0; i < 40 && shelf_proc_count("umtprd") > 0; i++) usleep(50000);
+    if (access(MTP_FFS_DIR, F_OK) == 0) {
+        umount2(MTP_FFS_DIR, MNT_DETACH);
+        usleep(50000);
+    }
+    mtp_cleanup_gadget();
+    return !mtp_udc_bound() && shelf_proc_count("umtprd") == 0;
+}
+
+static bool mtp_enable_internal(void)
+{
+    /* One USB controller: the other device modes must let go first. */
+    shelf_adb_stop_for_other_mode();
+    shelf_mass_storage_stop_for_other_mode();
+    /* MTP is a USB peripheral gadget; pause OTG host storage and release any
+     * mounted USB drives before taking the port.  Playback itself is left
+     * running because the TF card stays mounted at /card. */
+    shelf_otg_set_usb_claim(true, "USB 文件传输占用 USB 端口");
+    if (mtp_is_active()) return true;
+
+    if (access(MTP_BIN, X_OK) != 0 || access(MTP_CONF, R_OK) != 0) {
+        shelf_log("mtp: missing %s or %s", MTP_BIN, MTP_CONF);
+        shelf_otg_set_usb_claim(false, NULL);
+        return false;
+    }
+
+    (void) mtp_stop_internal();
+    mtp_unbind_bound_gadgets();
+    if (access(MTP_ROLE_PATH, F_OK) == 0) shelf_net_write_file(MTP_ROLE_PATH, "NormalDRP\n");
+
+    bool setup = mtp_setup_gadget();
+    bool spawned = setup && mtp_spawn_umtprd();
+    int procs = 0;
+    for (int i = 0; i < 60; i++) {
+        procs = shelf_proc_count("umtprd");
+        if (procs > 0) break;
+        usleep(50000);
+    }
+    bool ready = spawned && procs > 0 && mtp_wait_descriptors();
+    bool bound = ready && mtp_bind_udc();
+    for (int i = 0; i < 40; i++) {
+        if (mtp_is_active()) {
+            shelf_log("mtp: enabled (setup=%d umtprd=%d ready=%d bound=%d)",
+                      setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0);
+            return true;
+        }
+        usleep(50000);
+    }
+
+    shelf_log("mtp: enable failed (setup=%d spawned=%d umtprd=%d ready=%d bound=%d active=%d ffs=%d)",
+              setup ? 1 : 0, spawned ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
+              mtp_is_active() ? 1 : 0, access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
+    mtp_log_failure();
+    (void) mtp_stop_internal();
+    shelf_otg_set_usb_claim(false, NULL);
+    return false;
+}
+
+static bool mtp_disable_internal(void)
+{
+    bool ok = mtp_stop_internal();
+    if (ok || !mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
+    shelf_log("mtp: disabled stopped=%d active=%d", ok ? 1 : 0, mtp_is_active() ? 1 : 0);
+    return ok;
+}
+
+void shelf_mtp_stop_for_other_mode(void)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    bool need = g_desired || g_state.enabled || g_state.active || g_worker_active;
+    if (need) {
+        g_desired = false;
+        ++g_gen;
+        g_state.enabled = false;
+        g_state.busy = true;
+        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 USB 文件传输…");
+        g_state.seq++;
+        mtp_start_worker_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!need) return;
+
+    for (int i = 0; i < 100; i++) {
+        shelf_mtp_state_t st;
+        shelf_mtp_get_state(&st);
+        if (!st.busy && !st.active) return;
+        usleep(100000);
+    }
+    if (mtp_is_active() || mtp_udc_bound()) {
+        (void) mtp_disable_internal();
+        pthread_mutex_lock(&g_lock);
+        g_desired = false;
+        g_state.enabled = false;
+        g_state.active = false;
+        g_state.busy = false;
+        snprintf(g_state.message, sizeof(g_state.message), "未开启");
+        g_state.seq++;
+        pthread_mutex_unlock(&g_lock);
+    }
+}
+
+static void * mtp_worker(void * arg)
+{
+    (void) arg;
+    for (;;) {
+        pthread_mutex_lock(&g_lock);
+        bool want = g_desired;
+        uint64_t gen = g_gen;
+        pthread_mutex_unlock(&g_lock);
+
+        bool ok = want ? mtp_enable_internal() : mtp_disable_internal();
+
+        pthread_mutex_lock(&g_lock);
+        if (gen != g_gen) {
+            /* A newer toggle arrived while the slow transition ran. */
+            pthread_mutex_unlock(&g_lock);
+            continue;
+        }
+        if (want) {
+            if (ok) {
+                g_state.enabled = true;
+                g_state.active = true;
+                g_desired = true;
+                snprintf(g_state.message, sizeof(g_state.message),
+                         "已开启，可在电脑上访问存储卡");
+            } else {
+                g_state.enabled = false;
+                g_state.active = false;
+                g_desired = false;
+                snprintf(g_state.message, sizeof(g_state.message),
+                         "开启失败，请检查 USB 连接后重试");
+            }
+        } else {
+            if (ok) {
+                g_state.enabled = false;
+                g_state.active = false;
+                g_desired = false;
+                snprintf(g_state.message, sizeof(g_state.message), "未开启");
+            } else {
+                g_state.enabled = true;
+                g_state.active = mtp_is_active();
+                g_desired = true;
+                snprintf(g_state.message, sizeof(g_state.message), "关闭失败，请重试");
+            }
+        }
+        g_state.busy = false;
+        g_state.seq++;
+        g_worker_active = false;
+        pthread_mutex_unlock(&g_lock);
+        return NULL;
+    }
+}
+
+static void mtp_start_worker_locked(void)
+{
+    if (g_worker_active) return;
+    g_worker_active = true;
+    pthread_t th;
+    if (pthread_create(&th, NULL, mtp_worker, NULL) == 0) {
+        pthread_detach(th);
+    } else {
+        g_worker_active = false;
+        g_state.busy = false;
+        state_set_message("无法启动 USB 文件传输任务");
+    }
+}
+
+void shelf_mtp_init(void)
+{
+    pthread_mutex_lock(&g_lock);
+    if (g_inited) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    g_inited = true;
+    g_desired = false;
+    memset(&g_state, 0, sizeof(g_state));
+    snprintf(g_state.message, sizeof(g_state.message), "未开启");
+    g_state.seq++;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_enabled(bool enabled)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    g_desired = enabled;
+    ++g_gen;
+    g_state.enabled = enabled;
+    g_state.busy = true;
+    snprintf(g_state.message, sizeof(g_state.message),
+             enabled ? "正在开启 USB 文件传输…" : "正在关闭 USB 文件传输…");
+    g_state.seq++;
+    mtp_start_worker_locked();
+    pthread_mutex_unlock(&g_lock);
+}
+
+#else /* HOST_PREVIEW */
+
+void shelf_mtp_init(void)
+{
+    pthread_mutex_lock(&g_lock);
+    if (g_inited) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    g_inited = true;
+    g_desired = false;
+    memset(&g_state, 0, sizeof(g_state));
+    snprintf(g_state.message, sizeof(g_state.message), "未开启");
+    g_state.seq++;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_enabled(bool enabled)
+{
+    pthread_mutex_lock(&g_lock);
+    g_desired = enabled;
+    g_state.enabled = enabled;
+    g_state.active = enabled;
+    g_state.busy = false;
+    snprintf(g_state.message, sizeof(g_state.message),
+             enabled ? "已开启，可在电脑上访问存储卡" : "未开启");
+    g_state.seq++;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_stop_for_other_mode(void)
+{
+    shelf_mtp_set_enabled(false);
+}
+
+void shelf_mtp_preview_set(bool enabled, bool active, bool busy, const char * message)
+{
+    pthread_mutex_lock(&g_lock);
+    g_inited = true;
+    g_desired = enabled;
+    g_state.enabled = enabled;
+    g_state.active = active;
+    g_state.busy = busy;
+    snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");
+    g_state.seq++;
+    pthread_mutex_unlock(&g_lock);
+}
+
+#endif
+
+void shelf_mtp_get_state(shelf_mtp_state_t * out)
+{
+    if (!out) return;
+    pthread_mutex_lock(&g_lock);
+    *out = g_state;
+    pthread_mutex_unlock(&g_lock);
+}

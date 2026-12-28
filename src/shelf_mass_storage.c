@@ -3,6 +3,7 @@
 #include "shelf_net.h"
 #include "shelf_otg.h"
 #include "shelf_adb.h"
+#include "shelf_mtp.h"
 #include "shelf_audio.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
@@ -267,8 +268,9 @@ static bool storage_stop_gadget(void)
 
 static bool storage_enable_internal(void)
 {
-    /* One USB controller and one card: ADB and OTG host must let go first. */
+    /* One USB controller and one card: ADB, MTP and OTG host must let go first. */
     shelf_adb_stop_for_other_mode();
+    shelf_mtp_stop_for_other_mode();
     shelf_otg_set_usb_claim(true, "大容量存储占用 USB 端口");
     if (shelf_airplay_is_active()) shelf_airplay_stop();
     if (shelf_dlna_is_active()) shelf_dlna_stop();

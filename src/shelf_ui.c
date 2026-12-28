@@ -16,6 +16,7 @@
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_mass_storage.h"
+#include "shelf_mtp.h"
 #include "shelf_receivers.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
@@ -2405,6 +2406,7 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_receivers_restore();
     shelf_adb_init();
     shelf_mass_storage_init();
+    shelf_mtp_init();
 
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);

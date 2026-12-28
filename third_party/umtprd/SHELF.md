@@ -1,0 +1,18 @@
+# uMTP-Responder (vendored for Shelf)
+
+Upstream: https://github.com/viveris/uMTP-Responder  
+Vendored commit: `c79faa212108cce4909ab28dfafe6abca82d2d1c` (v2.0.0, 2026-12-26)  
+License: GNU GPL v3 (see `LICENSE`).
+
+Only `src/`, `inc/`, `LICENSE`, `README.md` and our Shelf-specific
+`conf/umtprd.conf` are kept here.  Tests, examples and packaging scripts are
+left out.
+
+Shelf builds this as a static MIPS binary (`build_target/umtprd`) and copies it
+to `/usr/bin/umtprd` in the card rootfs, with `conf/umtprd.conf` installed as
+`/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` creates the configfs `ffs.mtp` gadget,
+mounts FunctionFS at `/dev/ffs-mtp`, starts `umtprd`, and only then binds the
+UDC.  The storage root is `/card`, so the TF card stays mounted while the PC
+browses and transfers files over MTP.
+
+The upstream README is kept for reference (`README.md`).

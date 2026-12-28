@@ -21,6 +21,9 @@ DBUS_DIR := third_party/dbus
 DBUS_CONFIG_DIR := third_party/dbus_vendor_config
 JPEG_DIR := third_party/jpeg
 JPEG_CONFIG_DIR := third_party/jpeg_vendor_config
+UMTPRD_DIR := third_party/umtprd
+UMTPRD_SRCS := $(sort $(wildcard $(UMTPRD_DIR)/src/*.c) $(wildcard $(UMTPRD_DIR)/src/mtp_operations/*.c))
+UMTPRD_CFLAGS := -O3 -Wall -I$(UMTPRD_DIR)/inc
 CPYMO_DIR := third_party/cpymo
 CPYMO_INC := -I$(CPYMO_DIR)/cpymo -I$(CPYMO_DIR)/cpymo-backends/include \
 	-I$(CPYMO_DIR)/endianness.h -I$(CPYMO_DIR)/stb
@@ -41,6 +44,7 @@ TARGET_STRIP := $(CROSS)strip
 BUILD_HOST := build_host
 BUILD_TARGET := build_target
 BUILD_TARGET_THIRD := $(BUILD_TARGET)/third_party
+UMTPRD_TARGET_OBJS := $(patsubst $(UMTPRD_DIR)/src/%.c,$(BUILD_TARGET)/third_party/umtprd/%.o,$(UMTPRD_SRCS))
 
 # Xiph source manifests keep the fixed-point Opus source lists consistent.
 include $(OPUS_DIR)/opus_sources.mk
@@ -160,7 +164,7 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c src/shelf_wallpaper.c \
 	src/shelf_lockscreen.c \
 	src/shelf_net.c src/shelf_wifi.c src/shelf_bt.c src/shelf_otg.c \
-	src/shelf_http.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_dlna_media.c \
+	src/shelf_http.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_mtp.c src/shelf_dlna_media.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c src/shelf_icon.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
@@ -234,7 +238,7 @@ TARGET_SRC_DEPS := $(patsubst src/%.c,$(BUILD_TARGET)/%.d,$(sort $(TARGET_UI_SRC
 all: host target
 
 host: $(BUILD_HOST)/shelf_host $(BUILD_HOST)/shelf-audiod $(BUILD_HOST)/shelf-musicd $(BUILD_HOST)/shelf-video $(BUILD_HOST)/shelf-pymo $(BUILD_HOST)/shelf-ons
-target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd $(BUILD_TARGET)/shelf-video $(BUILD_TARGET)/shelf-pymo $(BUILD_TARGET)/shelf-ons
+target: $(BUILD_TARGET)/shelf $(BUILD_TARGET)/shelf-audiod $(BUILD_TARGET)/shelf-musicd $(BUILD_TARGET)/shelf-video $(BUILD_TARGET)/shelf-pymo $(BUILD_TARGET)/shelf-ons $(BUILD_TARGET)/umtprd
 test-daemon: $(BUILD_TARGET)/shelf-audiod_test $(BUILD_TARGET)/shelf-musicd_test
 video-test: $(BUILD_HOST)/video_test $(BUILD_TARGET)/video_test
 
@@ -305,6 +309,15 @@ $(BUILD_TARGET)/third_party/dbus/%.o: $(DBUS_DIR)/dbus/%.c
 $(BUILD_TARGET)/third_party/jpeg/%.o: $(JPEG_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(JPEG_CFLAGS) -c $< -o $@
+
+# uMTP-Responder: static userspace MTP responder (GPLv3, see third_party/umtprd).
+$(BUILD_TARGET)/third_party/umtprd/%.o: $(UMTPRD_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(UMTPRD_CFLAGS) -c $< -o $@
+
+$(BUILD_TARGET)/umtprd: $(UMTPRD_TARGET_OBJS)
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) -o $@ $^ -lpthread -lrt -static -s
 
 $(BUILD_HOST)/cjson/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p $(dir $@)

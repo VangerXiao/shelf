@@ -3,6 +3,7 @@
 #include "shelf_net.h"
 #include "shelf_otg.h"
 #include "shelf_mass_storage.h"
+#include "shelf_mtp.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -317,7 +318,9 @@ static bool adb_stop_internal(void)
 
 static bool adb_enable_internal(void)
 {
-    /* One USB controller: hand the card back before ADB takes the port. */
+    /* One USB controller: hand the card and file-transfer mode back before
+     * ADB takes the port. */
+    shelf_mtp_stop_for_other_mode();
     shelf_mass_storage_stop_for_other_mode();
     /* ADB is a USB peripheral gadget; pause OTG host storage first and unmount
      * any mounted USB drives so they do not disappear under live mounts. */

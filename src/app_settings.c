@@ -7,6 +7,7 @@
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_mass_storage.h"
+#include "shelf_mtp.h"
 #include "shelf_receivers.h"
 #include "shelf_artist.h"
 #include "shelf_database.h"
@@ -83,6 +84,7 @@ enum {
     PAGE_DEV_PERF,
     PAGE_DEV_ADB,
     PAGE_STORAGE,
+    PAGE_MTP,
     PAGE_UI_TRANSITION,
     PAGE_ICON_PACKS,
     PAGE_GROUP_AUDIO,
@@ -221,6 +223,10 @@ static lv_obj_t * g_storage_sw_track;
 static lv_obj_t * g_storage_sw_knob;
 static lv_obj_t * g_storage_status_lbl;
 static uint32_t g_storage_sig;
+static lv_obj_t * g_mtp_sw_track;
+static lv_obj_t * g_mtp_sw_knob;
+static lv_obj_t * g_mtp_status_lbl;
+static uint32_t g_mtp_sig;
 static lv_obj_t * g_cover_ph_rows[2];
 static lv_obj_t * g_cover_ph_marks[2];
 static lv_obj_t * g_bt_dac_show_np_track;
@@ -393,6 +399,7 @@ static void build_database_page(void);
 static void build_developer_page(void);
 static void build_dev_adb_page(void);
 static void build_storage_page(void);
+static void build_mtp_page(void);
 static void build_dev_cover_load_page(void);
 static void build_dev_perf_page(void);
 static void build_ui_transition_page(void);
@@ -403,6 +410,7 @@ static void build_group_page(int group_index);
 static void wifi_refresh_ui(bool force);
 static void adb_refresh_ui(bool force);
 static void storage_refresh_ui(bool force);
+static void mtp_refresh_ui(bool force);
 static void bt_refresh_ui(bool force);
 
 static lv_obj_t * g_wifi_scroll;
@@ -955,6 +963,10 @@ static void switch_page_async(void * user_data)
     g_storage_sw_knob = NULL;
     g_storage_status_lbl = NULL;
     g_storage_sig = 0;
+    g_mtp_sw_track = NULL;
+    g_mtp_sw_knob = NULL;
+    g_mtp_status_lbl = NULL;
+    g_mtp_sig = 0;
     g_bt_dac_show_np_track = NULL;
     g_bt_dac_show_np_knob = NULL;
     g_bt_dac_sync_track = NULL;
@@ -1064,6 +1076,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_DEV_PERF) build_dev_perf_page();
     else if (g_page == PAGE_DEV_ADB) build_dev_adb_page();
     else if (g_page == PAGE_STORAGE) build_storage_page();
+    else if (g_page == PAGE_MTP) build_mtp_page();
     else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (g_page == PAGE_ICON_PACKS) build_icon_packs_page();
     else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
@@ -1562,11 +1575,12 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟"},
     {SETTINGS_COLOR_SYSTEM, "tune", "资源占用调试", "帧率与内存", PAGE_DEV_PERF, "帧率 fps 内存 资源占用 调试"},
     {SETTINGS_COLOR_SYSTEM, "usb", "ADB 调试", "USB 调试", PAGE_DEV_ADB, "adb usb 调试 开发者 android 电脑 命令行"},
+    {SETTINGS_COLOR_SYSTEM, "usb", "大容量存储", "U 盘模式（开发者）", PAGE_STORAGE, "大容量存储 u盘 电脑 存储卡 卸载 开发者"},
     {SETTINGS_COLOR_MUSIC, "palette", "图标包", "桌面图标风格", PAGE_ICON_PACKS, "图标 icon pack 桌面 风格 导入"},
     {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
     {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
-    {SETTINGS_COLOR_CONNECT, "usb", "大容量存储", "连接电脑", PAGE_STORAGE, "大容量存储 u盘 电脑 文件传输 usb 存储卡"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB 文件传输", "连接电脑 / MTP", PAGE_MTP, "usb 文件传输 mtp 电脑 存储卡 传文件 数据线"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 熄屏 / 平滑显示", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
@@ -1866,8 +1880,8 @@ static void build_root_page(void)
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "大容量存储", "连接电脑 / 文件传输", "usb", SETTINGS_COLOR_DB,
-                   PAGE_STORAGE, false);
+    build_main_row(b1, 168, "USB 文件传输", "连接电脑 / MTP", "usb", SETTINGS_COLOR_DB,
+                   PAGE_MTP, false);
     build_main_row(b1, 252, "更多连接", "AirPlay / DLNA / USB OTG", "devices", SETTINGS_COLOR_DB,
                    PAGE_MORE_CONN, true);
     y += 336 + 16;
@@ -2809,6 +2823,30 @@ static void storage_toggle_cb(lv_event_t * e)
     storage_refresh_ui(true);
 }
 
+static void mtp_refresh_ui(bool force)
+{
+    if (!g_mtp_sw_track || !g_mtp_status_lbl) return;
+    shelf_mtp_state_t st;
+    shelf_mtp_get_state(&st);
+    if (!force && st.seq == g_mtp_sig) return;
+    g_mtp_sig = st.seq;
+    m3_switch_set(g_mtp_sw_track, g_mtp_sw_knob, st.enabled);
+    const char * text = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
+    lv_label_set_text(g_mtp_status_lbl, text);
+    bool failed = strstr(text, "失败") != NULL;
+    uint32_t color = failed ? 0xB3261E : (st.active ? LIGHT_PRIMARY : LIGHT_MUTED);
+    lv_obj_set_style_text_color(g_mtp_status_lbl, lv_color_hex(color), 0);
+}
+
+static void mtp_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_mtp_state_t st;
+    shelf_mtp_get_state(&st);
+    shelf_mtp_set_enabled(!st.enabled);
+    mtp_refresh_ui(true);
+}
+
 #define MAX_ICON_PACKS 16
 typedef struct {
     char id[64];
@@ -3056,7 +3094,7 @@ static void build_icon_packs_page(void)
 static void build_developer_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("开发者选项");
-    lv_obj_t * b = build_main_block(sc, 227, 4);
+    lv_obj_t * b = build_main_block(sc, 227, 5);
     build_main_row(b, 0, "界面动画过渡", "页面切换动效", "swap_horiz",
                    SETTINGS_COLOR_DB, PAGE_UI_TRANSITION, false);
     build_main_row(b, 84, "曲库封面加载", "懒加载", "image",
@@ -3064,7 +3102,9 @@ static void build_developer_page(void)
     build_main_row(b, 168, "资源占用调试", "帧率与内存占用", "tune",
                    SETTINGS_COLOR_DB, PAGE_DEV_PERF, false);
     build_main_row(b, 252, "ADB 调试", "USB 调试", "usb",
-                   SETTINGS_COLOR_DB, PAGE_DEV_ADB, true);
+                   SETTINGS_COLOR_DB, PAGE_DEV_ADB, false);
+    build_main_row(b, 336, "大容量存储", "U 盘模式 / 卸载存储卡", "usb",
+                   SETTINGS_COLOR_DB, PAGE_STORAGE, true);
 }
 
 static void build_dev_cover_load_page(void)
@@ -3311,6 +3351,50 @@ static void build_dev_adb_page(void)
     adb_refresh_ui(true);
 }
 
+static void build_mtp_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("USB 文件传输");
+
+    lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
+    light_surface(card, 0xFAF9FC, 24);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl = lv_label_create(card);
+    lv_label_set_text(lbl, "开启 USB 文件传输");
+    set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(lbl, 22, 22);
+    m3_switch_create(card, 362, 22, &g_mtp_sw_track, &g_mtp_sw_knob);
+
+    lv_obj_t * st = ui_obj(sc, 22, 320, 436, 64);
+    light_surface(st, 0xFAF9FC, 24);
+    lv_obj_t * stl = lv_label_create(st);
+    lv_label_set_text(stl, "当前状态");
+    set_font(stl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(stl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(stl, 22, 21);
+    g_mtp_status_lbl = lv_label_create(st);
+    lv_label_set_text(g_mtp_status_lbl, "未开启");
+    set_font(g_mtp_status_lbl, g_font_14);
+    lv_label_set_long_mode(g_mtp_status_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(g_mtp_status_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(g_mtp_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_mtp_status_lbl, 140, 21);
+    lv_obj_set_size(g_mtp_status_lbl, 274, 24);
+
+    lv_obj_t * hint = lv_label_create(sc);
+    lv_label_set_text(hint, "开启后，在电脑的“此电脑”中打开 HiBy R1 的“存储卡”，可直接浏览、复制和删除文件，期间仍可播放本机音乐。USB OTG 外接存储、ADB 和大容量存储暂不可用；传输完成后可直接断开 USB。");
+    set_font(hint, g_font_14);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(hint, 28, 404);
+    lv_obj_set_size(hint, 424, 110);
+
+    g_mtp_sig = 0;
+    mtp_refresh_ui(true);
+}
+
 static void build_storage_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("大容量存储");
@@ -3344,7 +3428,7 @@ static void build_storage_page(void)
     lv_obj_set_size(g_storage_status_lbl, 274, 24);
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "开启后 R1 会作为 U 盘连接电脑，期间无法播放本机音乐，OTG 外接存储和 ADB 暂不可用。请先在电脑上安全弹出，再关闭此开关。");
+    lv_label_set_text(hint, "U 盘模式：开启后 R1 会作为 U 盘连接电脑，期间无法播放本机音乐，OTG 外接存储、ADB 和 USB 文件传输暂不可用。请先在电脑上安全弹出，再关闭此开关。");
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
@@ -7266,12 +7350,13 @@ static void app_settings_tick(void)
         }
         return;
     }
-    if (g_page == PAGE_DEV_ADB || g_page == PAGE_STORAGE) {
+    if (g_page == PAGE_DEV_ADB || g_page == PAGE_STORAGE || g_page == PAGE_MTP) {
         uint32_t now = lv_tick_get();
         if (now - g_last_refresh >= 250) {
             g_last_refresh = now;
             if (g_page == PAGE_DEV_ADB) adb_refresh_ui(false);
-            else storage_refresh_ui(false);
+            else if (g_page == PAGE_STORAGE) storage_refresh_ui(false);
+            else mtp_refresh_ui(false);
         }
         return;
     }
@@ -7323,6 +7408,7 @@ void shelf_settings_preview_page(const char * name)
     else if (strcmp(name, "dev-perf") == 0) target = PAGE_DEV_PERF;
     else if (strcmp(name, "dev-adb") == 0) target = PAGE_DEV_ADB;
     else if (strcmp(name, "storage") == 0) target = PAGE_STORAGE;
+    else if (strcmp(name, "mtp") == 0) target = PAGE_MTP;
     else if (strcmp(name, "fx-cf") == 0) target = PAGE_FX_CF;
     else if (strcmp(name, "bt") == 0) target = PAGE_BT;
     else if (strcmp(name, "bt-dac") == 0) target = PAGE_BT_DAC;
