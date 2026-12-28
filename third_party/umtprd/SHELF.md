@@ -10,12 +10,19 @@ left out.
 
 Shelf builds this as a static MIPS binary (`build_target/umtprd`) and copies it
 to `/usr/bin/umtprd` in the card rootfs, with `conf/umtprd.conf` installed as
-`/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` creates a combined configfs gadget
-with Ingenic's `uac_sa.a` (UAC2 sound card) and `ffs.mtp`, mounts FunctionFS at
-`/dev/ffs-mtp`, starts `umtprd`, and only then binds the UDC.  `shelf_usb_dac.c`
-bridges the host audio stream from `/dev/uac_sa` into `shelf-audiod`.  The
-storage root is `/card`, so the TF card stays mounted while the PC both plays
-audio to R1 and transfers files over MTP.  USB IDs are `0x32BB:0x0006`.
+`/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` builds the configfs gadget from the
+user's independent switches:
+
+- USB 声卡 only: `uac_sa.a` (UAC2 sound card).
+- MTP only: `ffs.mtp` (uMTP-Responder over FunctionFS).
+- Both: `uac_sa.a` + `ffs.mtp` in one gadget.
+
+For MTP it mounts FunctionFS at `/dev/ffs-mtp`, starts `umtprd`, and only then
+binds the UDC.  `shelf_usb_dac.c` bridges the host audio stream from
+`/dev/uac_sa` into `shelf-audiod`; MTP-only leaves local playback untouched.
+The storage root is `/card`, so the TF card stays mounted while the PC both
+plays audio to R1 and transfers files over MTP.  Changing a switch while active
+rebuilds the gadget (brief USB re-enumeration).  USB IDs are `0x32BB:0x0006`.
 The gadget's fixed `c_srate` is selected in Shelf from 44.1/48/88.2/96/176.4/
 192/352.8/384 kHz (default 48 kHz); `shelf-audiod` and `shelf_aout` scale the
 internal ALSA period with the rate so 384 kHz stays stable.

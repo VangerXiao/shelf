@@ -4,20 +4,22 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* USB DAC + MTP combo mode.
+/* USB DAC and MTP file transfer modes (optionally combined).
  *
- * One configfs gadget exposes Ingenic's UAC2 function (uac_sa.a) and
- * uMTP-Responder (ffs.mtp) at the same time.  The PC sees R1 as a USB sound
- * card and a portable storage device; the TF card stays mounted at /card for
- * MTP, while shelf_usb_dac bridges the host audio stream from /dev/uac_sa to
- * the system audio service (local playback is stopped).  The gadget owns the
- * USB port while active, so OTG host storage, ADB and mass storage are paused.
- * The mode is intentionally not restored at boot; the user enables it
- * explicitly each session.
+ * One configfs gadget can expose Ingenic's UAC2 function (uac_sa.a) and/or
+ * uMTP-Responder (ffs.mtp).  USB DAC makes the PC see R1 as a sound card and
+ * routes host audio through /dev/uac_sa into the system audio service (local
+ * playback stops).  MTP exposes the TF card at /card without unmounting it.
+ * Both can be enabled independently; changing either while active rebuilds the
+ * gadget (brief USB re-enumeration).  The gadget owns the USB port while any
+ * mode is active, so OTG host storage, ADB and mass storage are paused.  The
+ * modes are intentionally not restored at boot.
  */
 typedef struct {
-    bool enabled;        /* user's requested state */
-    bool active;         /* uac_sa + ffs.mtp gadget bound and umtprd running */
+    bool enabled;        /* any USB mode requested/active */
+    bool dac;            /* user wants the USB sound card */
+    bool mtp;            /* user wants MTP file transfer */
+    bool active;         /* gadget bound (UAC and/or MTP as selected) */
     bool busy;           /* worker is switching */
     char message[128];   /* human-readable status */
     uint32_t seq;
@@ -25,7 +27,9 @@ typedef struct {
 
 void shelf_mtp_init(void);
 void shelf_mtp_get_state(shelf_mtp_state_t * out);
-void shelf_mtp_set_enabled(bool enabled);
+void shelf_mtp_set_enabled(bool enabled);   /* both modes */
+void shelf_mtp_set_dac(bool enabled);
+void shelf_mtp_set_mtp(bool enabled);
 
 /* USB DAC gadget sample rate (44.1/48/88.2/96/176.4/192/352.8/384 kHz).
  * Ingenic's uac_sa function advertises one fixed rate per enumeration

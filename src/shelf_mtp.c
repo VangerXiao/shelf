@@ -42,11 +42,14 @@ const unsigned int shelf_mtp_rates[SHELF_MTP_RATE_COUNT] = {
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_mtp_state_t g_state;
 static bool g_inited;
-static bool g_desired;
+static bool g_want_dac;
+static bool g_want_mtp;
 static unsigned int g_usb_rate = 48000;
 #ifndef HOST_PREVIEW
 static bool g_worker_active;
 static uint64_t g_gen;
+static bool g_active_dac;
+static bool g_active_mtp;
 #endif
 
 static bool mtp_rate_valid(unsigned int rate)
@@ -125,6 +128,11 @@ static bool mtp_is_active(void)
            shelf_proc_count("umtprd") > 0;
 }
 
+static bool mtp_uac_present(void)
+{
+    return access("/sys/class/uac_sa/uac_sa/dev", F_OK) == 0;
+}
+
 static void mtp_cleanup_gadget(void)
 {
     if (access(MTP_GADGET_DIR, F_OK) == 0) {
@@ -195,44 +203,59 @@ static void mtp_unbind_bound_gadgets(void)
     closedir(d);
 }
 
-/* Create the configfs UAC2 + MTP combo gadget and mount FunctionFS.
- * uMTP-Responder is a userspace FunctionFS function: it writes the interface /
- * endpoint descriptors and only then can the UDC be bound.  The UAC function
- * (uac_sa.a) is configured exactly like the stock R1 USB DAC script. */
-static bool mtp_setup_gadget(unsigned int rate)
+/* Create the configfs gadget for the selected functions.  UAC is a kernel
+ * function configured like the stock R1 USB DAC script; MTP is uMTP-Responder
+ * over FunctionFS, which writes its descriptors before the UDC can be bound. */
+static bool mtp_setup_gadget(bool with_dac, bool with_mtp, unsigned int rate)
 {
-    char cmd[3000];
-    char rate_cmd[48];
-    snprintf(rate_cmd, sizeof(rate_cmd), "echo %u > functions/uac_sa.a/c_srate; ", rate);
+    char cmd[3400];
+    char class_cmd[160] = "";
+    char uac_cmd[480] = "";
+    char mtp_cmd[420] = "";
+    char conf_name[32] = "MTP";
+    if (with_dac) {
+        snprintf(class_cmd, sizeof(class_cmd),
+            "echo 0xEF > bDeviceClass; echo 0x02 > bDeviceSubClass; echo 0x01 > bDeviceProtocol; ");
+        snprintf(conf_name, sizeof(conf_name), "%s", with_mtp ? "USB Audio + MTP" : "USB Audio");
+        snprintf(uac_cmd, sizeof(uac_cmd),
+            "[ -d functions/uac_sa.a ] || mkdir functions/uac_sa.a; "
+            "echo 0x03 > functions/uac_sa.a/c_chmask; "
+            "echo 2 > functions/uac_sa.a/c_ssize; "
+            "echo %u > functions/uac_sa.a/c_srate; "
+            "[ -e configs/c.1/uac_sa.a ] || ln -s functions/uac_sa.a configs/c.1; ",
+            rate);
+    }
+    if (with_mtp) {
+        snprintf(mtp_cmd, sizeof(mtp_cmd),
+            "[ -d functions/ffs.mtp ] || mkdir functions/ffs.mtp; "
+            "[ -e configs/c.1/ffs.mtp ] || ln -s functions/ffs.mtp configs/c.1; "
+            "mkdir -p " MTP_FFS_DIR "; "
+            "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR "; ");
+    }
     snprintf(cmd, sizeof(cmd),
         "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
         "if [ ! -d " MTP_GADGET_DIR " ]; then "
         "mkdir " MTP_GADGET_DIR " && cd " MTP_GADGET_DIR " && "
-        "echo 0xEF > bDeviceClass; echo 0x02 > bDeviceSubClass; echo 0x01 > bDeviceProtocol; "
+        "%s"
         "echo " MTP_VID " > idVendor; echo " MTP_PID " > idProduct; "
         "echo 0x0200 > bcdUSB; echo 0x0100 > bcdDevice; "
         "mkdir strings/0x409; echo '" MTP_MANUFACTURER "' > strings/0x409/manufacturer; "
         "echo '" MTP_PRODUCT "' > strings/0x409/product; "
         "echo '" MTP_SERIAL "' > strings/0x409/serialnumber; "
         "mkdir configs/c.1; echo 500 > configs/c.1/MaxPower; echo 0xC0 > configs/c.1/bmAttributes; "
-        "mkdir configs/c.1/strings/0x409; echo 'MTP + USB Audio' > configs/c.1/strings/0x409/configuration; "
+        "mkdir configs/c.1/strings/0x409; echo '%s' > configs/c.1/strings/0x409/configuration; "
         "fi; "
         "cd " MTP_GADGET_DIR " && "
-        "[ -d functions/uac_sa.a ] || mkdir functions/uac_sa.a; "
-        "echo 0x03 > functions/uac_sa.a/c_chmask; "
-        "echo 2 > functions/uac_sa.a/c_ssize; "
         "%s"
-        "[ -d functions/ffs.mtp ] || mkdir functions/ffs.mtp; "
-        "[ -e configs/c.1/uac_sa.a ] || ln -s functions/uac_sa.a configs/c.1; "
-        "[ -e configs/c.1/ffs.mtp ] || ln -s functions/ffs.mtp configs/c.1; "
-        "mkdir -p " MTP_FFS_DIR "; "
-        "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR,
-        rate_cmd);
+        "%s",
+        class_cmd, conf_name, uac_cmd, mtp_cmd);
     char out[240] = "";
     bool ok = shelf_net_run((char * const[]){ (char *) "sh", (char *) "-c", cmd, NULL },
                             out, sizeof(out), 8000);
-    shelf_log("mtp: gadget setup=%d [%s]", ok ? 1 : 0, out);
-    return ok && access(MTP_FFS_DIR "/ep0", F_OK) == 0;
+    shelf_log("mtp: gadget setup=%d dac=%d mtp=%d [%s]", ok ? 1 : 0,
+              with_dac ? 1 : 0, with_mtp ? 1 : 0, out);
+    if (!ok) return false;
+    return with_mtp ? access(MTP_FFS_DIR "/ep0", F_OK) == 0 : true;
 }
 
 /* Start uMTP-Responder directly (double fork so init reaps it).  Its stdout /
@@ -331,28 +354,30 @@ static bool mtp_stop_internal(void)
         usleep(50000);
     }
     mtp_cleanup_gadget();
+    g_active_dac = false;
+    g_active_mtp = false;
     return !mtp_udc_bound() && shelf_proc_count("umtprd") == 0;
 }
 
-static bool mtp_enable_internal(void)
+/* Bring up the selected combination.  Changing the selection while active
+ * tears the old gadget down and builds the new one (brief re-enumeration). */
+static bool mtp_apply_mode(bool with_dac, bool with_mtp)
 {
     /* One USB controller: the other device modes must let go first. */
     shelf_adb_stop_for_other_mode();
     shelf_mass_storage_stop_for_other_mode();
-    /* The combined gadget is a USB peripheral; pause OTG host storage and
-     * release any mounted USB drives before taking the port.  The TF card
-     * stays mounted at /card for MTP, while local playback is stopped by the
-     * USB DAC bridge (PC audio takes over the output). */
-    shelf_otg_set_usb_claim(true, "USB 声卡 + 文件传输占用 USB 端口");
+    const char * reason = with_dac && with_mtp ? "USB 声卡 + 文件传输占用 USB 端口" :
+                          with_dac ? "USB 声卡占用 USB 端口" : "MTP 文件传输占用 USB 端口";
+    shelf_otg_set_usb_claim(true, reason);
     unsigned int rate = shelf_mtp_get_rate();
-    if (mtp_is_active()) {
-        (void) shelf_usb_dac_start(rate);
+    if (mtp_udc_bound() && g_active_dac == with_dac && g_active_mtp == with_mtp) {
+        if (with_dac) (void) shelf_usb_dac_start(rate);
         return true;
     }
 
-    if (access(MTP_BIN, X_OK) != 0 || access(MTP_CONF, R_OK) != 0) {
+    if (with_mtp && (access(MTP_BIN, X_OK) != 0 || access(MTP_CONF, R_OK) != 0)) {
         shelf_log("mtp: missing %s or %s", MTP_BIN, MTP_CONF);
-        shelf_otg_set_usb_claim(false, NULL);
+        if (!mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
         return false;
     }
 
@@ -360,30 +385,41 @@ static bool mtp_enable_internal(void)
     mtp_unbind_bound_gadgets();
     if (access(MTP_ROLE_PATH, F_OK) == 0) shelf_net_write_file(MTP_ROLE_PATH, "NormalDRP\n");
 
-    bool setup = mtp_setup_gadget(rate);
-    bool spawned = setup && mtp_spawn_umtprd();
+    bool setup = mtp_setup_gadget(with_dac, with_mtp, rate);
+    bool spawned = with_mtp ? (setup && mtp_spawn_umtprd()) : setup;
     int procs = 0;
-    for (int i = 0; i < 60; i++) {
-        procs = shelf_proc_count("umtprd");
-        if (procs > 0) break;
-        usleep(50000);
+    if (with_mtp) {
+        for (int i = 0; i < 60; i++) {
+            procs = shelf_proc_count("umtprd");
+            if (procs > 0) break;
+            usleep(50000);
+        }
     }
-    bool ready = spawned && procs > 0 && mtp_wait_descriptors();
+    bool ready = with_mtp ? (spawned && procs > 0 && mtp_wait_descriptors()) : setup;
     bool bound = ready && mtp_bind_udc();
     for (int i = 0; i < 40; i++) {
-        if (mtp_is_active()) {
-            bool bridge = shelf_usb_dac_start(rate);
-            shelf_log("mtp: enabled rate=%u (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
-                      rate, setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
+        bool active_now = bound && mtp_udc_bound();
+        if (with_mtp)
+            active_now = active_now && access(MTP_FFS_DIR "/ep0", F_OK) == 0 &&
+                         shelf_proc_count("umtprd") > 0;
+        if (with_dac) active_now = active_now && mtp_uac_present();
+        if (active_now) {
+            g_active_dac = with_dac;
+            g_active_mtp = with_mtp;
+            bool bridge = with_dac ? shelf_usb_dac_start(rate) : true;
+            shelf_log("mtp: enabled dac=%d mtp=%d rate=%u (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
+                      with_dac ? 1 : 0, with_mtp ? 1 : 0, rate,
+                      setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
                       bridge ? 1 : 0);
             return true;
         }
         usleep(50000);
     }
 
-    shelf_log("mtp: enable failed (setup=%d spawned=%d umtprd=%d ready=%d bound=%d active=%d ffs=%d)",
-              setup ? 1 : 0, spawned ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
-              mtp_is_active() ? 1 : 0, access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
+    shelf_log("mtp: enable failed dac=%d mtp=%d (setup=%d spawned=%d umtprd=%d ready=%d bound=%d uac=%d ffs=%d)",
+              with_dac ? 1 : 0, with_mtp ? 1 : 0, setup ? 1 : 0, spawned ? 1 : 0,
+              procs, ready ? 1 : 0, bound ? 1 : 0,
+              mtp_uac_present() ? 1 : 0, access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
     mtp_log_failure();
     (void) mtp_stop_internal();
     shelf_otg_set_usb_claim(false, NULL);
@@ -394,21 +430,38 @@ static bool mtp_disable_internal(void)
 {
     bool ok = mtp_stop_internal();
     if (ok || !mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
-    shelf_log("mtp: disabled stopped=%d active=%d", ok ? 1 : 0, mtp_is_active() ? 1 : 0);
+    shelf_log("mtp: disabled stopped=%d bound=%d", ok ? 1 : 0, mtp_udc_bound() ? 1 : 0);
     return ok;
+}
+
+static void mtp_set_desired_locked(bool dac, bool mtp, const char * message)
+{
+    g_want_dac = dac;
+    g_want_mtp = mtp;
+    ++g_gen;
+    g_state.enabled = dac || mtp;
+    g_state.dac = dac;
+    g_state.mtp = mtp;
+    g_state.busy = true;
+    snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");
+    g_state.seq++;
+    mtp_start_worker_locked();
 }
 
 void shelf_mtp_stop_for_other_mode(void)
 {
     if (!g_inited) shelf_mtp_init();
     pthread_mutex_lock(&g_lock);
-    bool need = g_desired || g_state.enabled || g_state.active || g_worker_active;
+    bool need = g_want_dac || g_want_mtp || g_state.enabled || g_state.active || g_worker_active;
     if (need) {
-        g_desired = false;
+        g_want_dac = false;
+        g_want_mtp = false;
         ++g_gen;
         g_state.enabled = false;
+        g_state.dac = false;
+        g_state.mtp = false;
         g_state.busy = true;
-        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 USB 声卡 + 文件传输…");
+        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 USB 模式…");
         g_state.seq++;
         mtp_start_worker_locked();
     }
@@ -421,11 +474,14 @@ void shelf_mtp_stop_for_other_mode(void)
         if (!st.busy && !st.active) return;
         usleep(100000);
     }
-    if (mtp_is_active() || mtp_udc_bound()) {
+    if (mtp_udc_bound() || shelf_proc_count("umtprd") > 0) {
         (void) mtp_disable_internal();
         pthread_mutex_lock(&g_lock);
-        g_desired = false;
+        g_want_dac = false;
+        g_want_mtp = false;
         g_state.enabled = false;
+        g_state.dac = false;
+        g_state.mtp = false;
         g_state.active = false;
         g_state.busy = false;
         snprintf(g_state.message, sizeof(g_state.message), "未开启");
@@ -439,11 +495,13 @@ static void * mtp_worker(void * arg)
     (void) arg;
     for (;;) {
         pthread_mutex_lock(&g_lock);
-        bool want = g_desired;
+        bool want_dac = g_want_dac;
+        bool want_mtp = g_want_mtp;
+        bool want = want_dac || want_mtp;
         uint64_t gen = g_gen;
         pthread_mutex_unlock(&g_lock);
 
-        bool ok = want ? mtp_enable_internal() : mtp_disable_internal();
+        bool ok = want ? mtp_apply_mode(want_dac, want_mtp) : mtp_disable_internal();
 
         pthread_mutex_lock(&g_lock);
         if (gen != g_gen) {
@@ -454,27 +512,40 @@ static void * mtp_worker(void * arg)
         if (want) {
             if (ok) {
                 g_state.enabled = true;
+                g_state.dac = want_dac;
+                g_state.mtp = want_mtp;
                 g_state.active = true;
-                g_desired = true;
-                snprintf(g_state.message, sizeof(g_state.message),
-                         "已开启，PC 可播放音频并访问存储卡");
+                g_state.message[0] = '\0';
+                if (want_dac && want_mtp)
+                    snprintf(g_state.message, sizeof(g_state.message),
+                             "已开启：USB 声卡 + 文件传输");
+                else if (want_dac)
+                    snprintf(g_state.message, sizeof(g_state.message), "已开启：仅 USB 声卡");
+                else
+                    snprintf(g_state.message, sizeof(g_state.message),
+                             "已开启：仅 MTP 文件传输");
             } else {
                 g_state.enabled = false;
+                g_state.dac = false;
+                g_state.mtp = false;
                 g_state.active = false;
-                g_desired = false;
+                g_want_dac = false;
+                g_want_mtp = false;
                 snprintf(g_state.message, sizeof(g_state.message),
                          "开启失败，请检查 USB 连接后重试");
             }
         } else {
             if (ok) {
                 g_state.enabled = false;
+                g_state.dac = false;
+                g_state.mtp = false;
                 g_state.active = false;
-                g_desired = false;
                 snprintf(g_state.message, sizeof(g_state.message), "未开启");
             } else {
                 g_state.enabled = true;
-                g_state.active = mtp_is_active();
-                g_desired = true;
+                g_state.dac = g_want_dac;
+                g_state.mtp = g_want_mtp;
+                g_state.active = mtp_udc_bound();
                 snprintf(g_state.message, sizeof(g_state.message), "关闭失败，请重试");
             }
         }
@@ -496,7 +567,7 @@ static void mtp_start_worker_locked(void)
     } else {
         g_worker_active = false;
         g_state.busy = false;
-        state_set_message("无法启动 USB 声卡 + 文件传输任务");
+        state_set_message("无法启动 USB 任务");
     }
 }
 
@@ -508,7 +579,10 @@ void shelf_mtp_init(void)
         return;
     }
     g_inited = true;
-    g_desired = false;
+    g_want_dac = false;
+    g_want_mtp = false;
+    g_active_dac = false;
+    g_active_mtp = false;
     g_usb_rate = mtp_rate_load();
     memset(&g_state, 0, sizeof(g_state));
     snprintf(g_state.message, sizeof(g_state.message), "未开启");
@@ -520,14 +594,42 @@ void shelf_mtp_set_enabled(bool enabled)
 {
     if (!g_inited) shelf_mtp_init();
     pthread_mutex_lock(&g_lock);
-    g_desired = enabled;
-    ++g_gen;
-    g_state.enabled = enabled;
-    g_state.busy = true;
-    snprintf(g_state.message, sizeof(g_state.message),
-             enabled ? "正在开启 USB 声卡 + 文件传输…" : "正在关闭 USB 声卡 + 文件传输…");
-    g_state.seq++;
-    mtp_start_worker_locked();
+    bool switching = g_state.active || g_state.busy;
+    const char * msg = enabled
+        ? (switching ? "正在切换 USB 模式…" : "正在开启 USB 声卡 + 文件传输…")
+        : (switching ? "正在切换 USB 模式…" : "正在关闭 USB 模式…");
+    if (!enabled) msg = "正在关闭 USB 模式…";
+    mtp_set_desired_locked(enabled, enabled, msg);
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_dac(bool enabled)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    bool mtp = g_want_mtp;
+    bool switching = g_state.active || g_state.busy;
+    const char * msg;
+    if (switching) msg = "正在切换 USB 模式…";
+    else if (!enabled && !mtp) msg = "正在关闭 USB 模式…";
+    else if (!enabled) msg = "正在切换 USB 模式…";
+    else msg = mtp ? "正在开启 USB 声卡 + 文件传输…" : "正在开启 USB 声卡…";
+    mtp_set_desired_locked(enabled, mtp, msg);
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_mtp(bool enabled)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    bool dac = g_want_dac;
+    bool switching = g_state.active || g_state.busy;
+    const char * msg;
+    if (switching) msg = "正在切换 USB 模式…";
+    else if (!enabled && !dac) msg = "正在关闭 USB 模式…";
+    else if (!enabled) msg = "正在切换 USB 模式…";
+    else msg = dac ? "正在开启 USB 声卡 + 文件传输…" : "正在开启 MTP 文件传输…";
+    mtp_set_desired_locked(dac, enabled, msg);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -543,6 +645,26 @@ static void mtp_rate_save(unsigned int rate)
     (void) rate;
 }
 
+static void mtp_preview_apply_locked(bool dac, bool mtp)
+{
+    g_want_dac = dac;
+    g_want_mtp = mtp;
+    g_state.enabled = dac || mtp;
+    g_state.dac = dac;
+    g_state.mtp = mtp;
+    g_state.active = dac || mtp;
+    g_state.busy = false;
+    if (dac && mtp)
+        snprintf(g_state.message, sizeof(g_state.message), "已开启：USB 声卡 + 文件传输");
+    else if (dac)
+        snprintf(g_state.message, sizeof(g_state.message), "已开启：仅 USB 声卡");
+    else if (mtp)
+        snprintf(g_state.message, sizeof(g_state.message), "已开启：仅 MTP 文件传输");
+    else
+        snprintf(g_state.message, sizeof(g_state.message), "未开启");
+    g_state.seq++;
+}
+
 void shelf_mtp_init(void)
 {
     pthread_mutex_lock(&g_lock);
@@ -551,7 +673,8 @@ void shelf_mtp_init(void)
         return;
     }
     g_inited = true;
-    g_desired = false;
+    g_want_dac = false;
+    g_want_mtp = false;
     g_usb_rate = mtp_rate_load();
     memset(&g_state, 0, sizeof(g_state));
     snprintf(g_state.message, sizeof(g_state.message), "未开启");
@@ -561,28 +684,45 @@ void shelf_mtp_init(void)
 
 void shelf_mtp_set_enabled(bool enabled)
 {
+    if (!g_inited) shelf_mtp_init();
     pthread_mutex_lock(&g_lock);
-    g_desired = enabled;
-    g_state.enabled = enabled;
-    g_state.active = enabled;
-    g_state.busy = false;
-    snprintf(g_state.message, sizeof(g_state.message),
-             enabled ? "已开启，PC 可播放音频并访问存储卡" : "未开启");
-    g_state.seq++;
+    mtp_preview_apply_locked(enabled, enabled);
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_dac(bool enabled)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    mtp_preview_apply_locked(enabled, g_want_mtp);
+    pthread_mutex_unlock(&g_lock);
+}
+
+void shelf_mtp_set_mtp(bool enabled)
+{
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    mtp_preview_apply_locked(g_want_dac, enabled);
     pthread_mutex_unlock(&g_lock);
 }
 
 void shelf_mtp_stop_for_other_mode(void)
 {
-    shelf_mtp_set_enabled(false);
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    mtp_preview_apply_locked(false, false);
+    pthread_mutex_unlock(&g_lock);
 }
 
 void shelf_mtp_preview_set(bool enabled, bool active, bool busy, const char * message)
 {
     pthread_mutex_lock(&g_lock);
     g_inited = true;
-    g_desired = enabled;
+    g_want_dac = enabled;
+    g_want_mtp = enabled;
     g_state.enabled = enabled;
+    g_state.dac = enabled;
+    g_state.mtp = enabled;
     g_state.active = active;
     g_state.busy = busy;
     snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");

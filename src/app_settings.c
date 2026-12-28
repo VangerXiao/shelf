@@ -223,8 +223,10 @@ static lv_obj_t * g_storage_sw_track;
 static lv_obj_t * g_storage_sw_knob;
 static lv_obj_t * g_storage_status_lbl;
 static uint32_t g_storage_sig;
-static lv_obj_t * g_mtp_sw_track;
-static lv_obj_t * g_mtp_sw_knob;
+static lv_obj_t * g_mtp_dac_sw_track;
+static lv_obj_t * g_mtp_dac_sw_knob;
+static lv_obj_t * g_mtp_mtp_sw_track;
+static lv_obj_t * g_mtp_mtp_sw_knob;
 static lv_obj_t * g_mtp_status_lbl;
 static uint32_t g_mtp_sig;
 static lv_obj_t * g_mtp_rate_pills[SHELF_MTP_RATE_COUNT];
@@ -965,8 +967,10 @@ static void switch_page_async(void * user_data)
     g_storage_sw_knob = NULL;
     g_storage_status_lbl = NULL;
     g_storage_sig = 0;
-    g_mtp_sw_track = NULL;
-    g_mtp_sw_knob = NULL;
+    g_mtp_dac_sw_track = NULL;
+    g_mtp_dac_sw_knob = NULL;
+    g_mtp_mtp_sw_track = NULL;
+    g_mtp_mtp_sw_knob = NULL;
     g_mtp_status_lbl = NULL;
     g_mtp_sig = 0;
     memset(g_mtp_rate_pills, 0, sizeof(g_mtp_rate_pills));
@@ -1584,7 +1588,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
     {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
-    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线 采样率 384"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 / 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线 采样率 384 仅声卡"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 熄屏 / 平滑显示", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
@@ -1884,7 +1888,7 @@ static void build_root_page(void)
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", "usb", SETTINGS_COLOR_DB,
+    build_main_row(b1, 168, "USB 声卡 / 文件传输", "PC 音频 / MTP 存储", "usb", SETTINGS_COLOR_DB,
                    PAGE_MTP, false);
     build_main_row(b1, 252, "更多连接", "AirPlay / DLNA / USB OTG", "devices", SETTINGS_COLOR_DB,
                    PAGE_MORE_CONN, true);
@@ -2829,12 +2833,13 @@ static void storage_toggle_cb(lv_event_t * e)
 
 static void mtp_refresh_ui(bool force)
 {
-    if (!g_mtp_sw_track || !g_mtp_status_lbl) return;
+    if (!g_mtp_dac_sw_track || !g_mtp_mtp_sw_track || !g_mtp_status_lbl) return;
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
     if (!force && st.seq == g_mtp_sig) return;
     g_mtp_sig = st.seq;
-    m3_switch_set(g_mtp_sw_track, g_mtp_sw_knob, st.enabled);
+    m3_switch_set(g_mtp_dac_sw_track, g_mtp_dac_sw_knob, st.dac);
+    m3_switch_set(g_mtp_mtp_sw_track, g_mtp_mtp_sw_knob, st.mtp);
     const char * text = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
     lv_label_set_text(g_mtp_status_lbl, text);
     bool failed = strstr(text, "失败") != NULL;
@@ -2852,12 +2857,21 @@ static void mtp_refresh_ui(bool force)
     }
 }
 
-static void mtp_toggle_cb(lv_event_t * e)
+static void mtp_dac_toggle_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
-    shelf_mtp_set_enabled(!st.enabled);
+    shelf_mtp_set_dac(!st.dac);
+    mtp_refresh_ui(true);
+}
+
+static void mtp_mtp_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_mtp_state_t st;
+    shelf_mtp_get_state(&st);
+    shelf_mtp_set_mtp(!st.mtp);
     mtp_refresh_ui(true);
 }
 
@@ -3376,21 +3390,43 @@ static void build_dev_adb_page(void)
 
 static void build_mtp_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("USB 声卡 + 文件传输");
+    lv_obj_t * sc = build_db_scroll_page("USB 声卡 / 文件传输");
 
     lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
     light_surface(card, 0xFAF9FC, 24);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card, mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(card, mtp_dac_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * lbl = lv_label_create(card);
-    lv_label_set_text(lbl, "开启 USB 声卡 + 文件传输");
+    lv_label_set_text(lbl, "USB 声卡");
     set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(lbl, 22, 22);
-    m3_switch_create(card, 362, 22, &g_mtp_sw_track, &g_mtp_sw_knob);
+    lv_obj_set_pos(lbl, 22, 18);
+    lv_obj_t * sub = lv_label_create(card);
+    lv_label_set_text(sub, "电脑音频从 R1 输出，本地播放停止");
+    set_font(sub, g_font_12);
+    lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sub, 22, 48);
+    m3_switch_create(card, 362, 22, &g_mtp_dac_sw_track, &g_mtp_dac_sw_knob);
 
-    lv_obj_t * st = ui_obj(sc, 22, 320, 436, 64);
+    lv_obj_t * card2 = ui_obj(sc, 22, 312, 436, 77);
+    light_surface(card2, 0xFAF9FC, 24);
+    lv_obj_add_flag(card2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card2, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card2, mtp_mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl2 = lv_label_create(card2);
+    lv_label_set_text(lbl2, "MTP 文件传输");
+    set_font(lbl2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(lbl2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(lbl2, 22, 18);
+    lv_obj_t * sub2 = lv_label_create(card2);
+    lv_label_set_text(sub2, "电脑访问存储卡，不影响本地播放");
+    set_font(sub2, g_font_12);
+    lv_obj_set_style_text_color(sub2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sub2, 22, 48);
+    m3_switch_create(card2, 362, 22, &g_mtp_mtp_sw_track, &g_mtp_mtp_sw_knob);
+
+    lv_obj_t * st = ui_obj(sc, 22, 400, 436, 64);
     light_surface(st, 0xFAF9FC, 24);
     lv_obj_t * stl = lv_label_create(st);
     lv_label_set_text(stl, "当前状态");
@@ -3406,7 +3442,7 @@ static void build_mtp_page(void)
     lv_obj_set_pos(g_mtp_status_lbl, 140, 21);
     lv_obj_set_size(g_mtp_status_lbl, 274, 24);
 
-    lv_obj_t * rc = ui_obj(sc, 22, 400, 436, 140);
+    lv_obj_t * rc = ui_obj(sc, 22, 476, 436, 140);
     light_surface(rc, 0xFAF9FC, 24);
     lv_obj_t * rl = lv_label_create(rc);
     lv_label_set_text(rl, "USB 声卡采样率");
@@ -3414,7 +3450,7 @@ static void build_mtp_page(void)
     lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(rl, 22, 14);
     lv_obj_t * rn = lv_label_create(rc);
-    lv_label_set_text(rn, "关闭后重新开启生效");
+    lv_label_set_text(rn, "重新开启生效");
     set_font(rn, g_font_12);
     lv_obj_set_style_text_color(rn, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(rn, LV_TEXT_ALIGN_RIGHT, 0);
@@ -3441,12 +3477,12 @@ static void build_mtp_page(void)
     }
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "开启后，电脑会出现 HiBy R1 的 USB 声卡和“存储卡”；电脑音频从 R1 输出，本地播放会停止，MTP 文件传输可同时进行。采样率请按音源选择，关闭后重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
+    lv_label_set_text(hint, "两个开关可单独或同时开启。USB 声卡：电脑音频从 R1 输出，本地播放停止；MTP 文件传输：电脑访问存储卡，不影响本地播放。切换模式时 USB 会重新枚举。采样率按音源选择，重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
     set_font(hint, g_font_14);
-    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(hint, 28, 560);
-    lv_obj_set_size(hint, 424, 120);
+    lv_obj_set_pos(hint, 28, 636);
+    lv_obj_set_size(hint, 424, 130);
 
     g_mtp_sig = 0;
     mtp_refresh_ui(true);
