@@ -1,8 +1,10 @@
 /* tinyalsa output for the R1: stereo S16_LE. The internal codec is card 0,
  * device 0; external USB Audio class cards are discovered from
- * /proc/asound/cards. The period size and count mirror the settings the Compas
- * player validated on this hardware (period_count 4 is required; 1024 frames
- * keeps pause/resume responsive). */
+ * /proc/asound/cards. period_count 4 is required on this hardware; the period
+ * size scales with the sample rate so the ~85 ms ring stays the same at
+ * 44.1/48 kHz (1024 frames), 96 kHz (2048), 192 kHz (4096) and 384 kHz (8192).
+ * A fixed 1024-frame period at 384 kHz (10.7 ms total) starves the codec and
+ * stalls the audio service. */
 #include "shelf_aout.h"
 #include "shelf.h"
 
@@ -338,16 +340,21 @@ static void usb_mixer_prepare(int card)
 
 shelf_aout_t * shelf_aout_open(int card, int device, unsigned int rate, unsigned int channels)
 {
-    static const unsigned int internal_periods[] = {AOUT_PERIOD_SIZE};
+    unsigned int internal_period = AOUT_PERIOD_SIZE;
+    if (card == AOUT_INTERNAL_CARD) {
+        if (rate > 192000) internal_period = 8192;
+        else if (rate > 96000) internal_period = 4096;
+        else if (rate > 48000) internal_period = 2048;
+    }
     static const unsigned int external_periods[] = {1024, 2048, 4096, 512};
     static const unsigned int fallback_rates[] = {
         48000, 44100, 96000, 192000, 32000, 88200, 176400, 16000
     };
     const unsigned int * periods = card == AOUT_INTERNAL_CARD ?
-                                   internal_periods : external_periods;
+                                   &internal_period : external_periods;
     size_t nperiods = card == AOUT_INTERNAL_CARD ? 1 :
                       sizeof(external_periods) / sizeof(external_periods[0]);
-    unsigned int used_period = AOUT_PERIOD_SIZE;
+    unsigned int used_period = internal_period;
     unsigned int actual_rate = rate;
 
     struct pcm * pcm = try_open_pcm(card, device, rate, channels,

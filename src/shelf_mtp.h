@@ -27,6 +27,15 @@ void shelf_mtp_init(void);
 void shelf_mtp_get_state(shelf_mtp_state_t * out);
 void shelf_mtp_set_enabled(bool enabled);
 
+/* USB DAC gadget sample rate (44.1/48/88.2/96/176.4/192/352.8/384 kHz).
+ * Ingenic's uac_sa function advertises one fixed rate per enumeration
+ * (c_srate); the host resamples to it.  The selection is persisted in
+ * /usb_dac.cfg and takes effect the next time the combo mode is enabled. */
+#define SHELF_MTP_RATE_COUNT 8
+extern const unsigned int shelf_mtp_rates[SHELF_MTP_RATE_COUNT];
+unsigned int shelf_mtp_get_rate(void);
+bool shelf_mtp_set_rate(unsigned int rate);
+
 /* Synchronously stop the combo mode and release the USB controller before
  * another USB device mode (ADB / mass storage) takes it. */
 void shelf_mtp_stop_for_other_mode(void);

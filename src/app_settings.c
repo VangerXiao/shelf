@@ -227,6 +227,8 @@ static lv_obj_t * g_mtp_sw_track;
 static lv_obj_t * g_mtp_sw_knob;
 static lv_obj_t * g_mtp_status_lbl;
 static uint32_t g_mtp_sig;
+static lv_obj_t * g_mtp_rate_pills[SHELF_MTP_RATE_COUNT];
+static lv_obj_t * g_mtp_rate_lbls[SHELF_MTP_RATE_COUNT];
 static lv_obj_t * g_cover_ph_rows[2];
 static lv_obj_t * g_cover_ph_marks[2];
 static lv_obj_t * g_bt_dac_show_np_track;
@@ -967,6 +969,8 @@ static void switch_page_async(void * user_data)
     g_mtp_sw_knob = NULL;
     g_mtp_status_lbl = NULL;
     g_mtp_sig = 0;
+    memset(g_mtp_rate_pills, 0, sizeof(g_mtp_rate_pills));
+    memset(g_mtp_rate_lbls, 0, sizeof(g_mtp_rate_lbls));
     g_bt_dac_show_np_track = NULL;
     g_bt_dac_show_np_knob = NULL;
     g_bt_dac_sync_track = NULL;
@@ -1580,7 +1584,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
     {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
-    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线 采样率 384"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 熄屏 / 平滑显示", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
@@ -2836,6 +2840,16 @@ static void mtp_refresh_ui(bool force)
     bool failed = strstr(text, "失败") != NULL;
     uint32_t color = failed ? 0xB3261E : (st.active ? LIGHT_PRIMARY : LIGHT_MUTED);
     lv_obj_set_style_text_color(g_mtp_status_lbl, lv_color_hex(color), 0);
+    unsigned int rate = shelf_mtp_get_rate();
+    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
+        bool sel = shelf_mtp_rates[i] == rate;
+        if (g_mtp_rate_pills[i])
+            lv_obj_set_style_bg_color(g_mtp_rate_pills[i],
+                lv_color_hex(sel ? LIGHT_PRIMARY : LIGHT_SURFACE), 0);
+        if (g_mtp_rate_lbls[i])
+            lv_obj_set_style_text_color(g_mtp_rate_lbls[i],
+                lv_color_hex(sel ? 0xFFFFFF : LIGHT_INK), 0);
+    }
 }
 
 static void mtp_toggle_cb(lv_event_t * e)
@@ -2844,6 +2858,15 @@ static void mtp_toggle_cb(lv_event_t * e)
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
     shelf_mtp_set_enabled(!st.enabled);
+    mtp_refresh_ui(true);
+}
+
+static void mtp_rate_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= SHELF_MTP_RATE_COUNT) return;
+    shelf_mtp_set_rate(shelf_mtp_rates[idx]);
     mtp_refresh_ui(true);
 }
 
@@ -3383,13 +3406,47 @@ static void build_mtp_page(void)
     lv_obj_set_pos(g_mtp_status_lbl, 140, 21);
     lv_obj_set_size(g_mtp_status_lbl, 274, 24);
 
+    lv_obj_t * rc = ui_obj(sc, 22, 400, 436, 140);
+    light_surface(rc, 0xFAF9FC, 24);
+    lv_obj_t * rl = lv_label_create(rc);
+    lv_label_set_text(rl, "USB 声卡采样率");
+    set_font(rl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(rl, 22, 14);
+    lv_obj_t * rn = lv_label_create(rc);
+    lv_label_set_text(rn, "关闭后重新开启生效");
+    set_font(rn, g_font_12);
+    lv_obj_set_style_text_color(rn, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_align(rn, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(rn, 220, 16);
+    lv_obj_set_size(rn, 194, 20);
+    static const char * const rate_labels[SHELF_MTP_RATE_COUNT] = {
+        "44.1k", "48k", "88.2k", "96k", "176.4k", "192k", "352.8k", "384k"
+    };
+    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
+        int r = i / 4;
+        int c = i % 4;
+        lv_obj_t * pill = ui_obj(rc, 16 + c * 102, 48 + r * 46, 94, 36);
+        light_surface(pill, LIGHT_SURFACE, 18);
+        lv_obj_add_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(pill, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(pill, mtp_rate_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * pl = lv_label_create(pill);
+        lv_label_set_text(pl, rate_labels[i]);
+        set_font(pl, g_font_14);
+        lv_obj_center(pl);
+        g_mtp_rate_pills[i] = pill;
+        g_mtp_rate_lbls[i] = pl;
+    }
+
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "开启后，电脑会出现 HiBy R1 的 USB 声卡和“存储卡”；电脑音频从 R1 输出，本地播放会停止，MTP 文件传输可同时进行。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
+    lv_label_set_text(hint, "开启后，电脑会出现 HiBy R1 的 USB 声卡和“存储卡”；电脑音频从 R1 输出，本地播放会停止，MTP 文件传输可同时进行。采样率请按音源选择，关闭后重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(hint, 28, 404);
-    lv_obj_set_size(hint, 424, 110);
+    lv_obj_set_pos(hint, 28, 560);
+    lv_obj_set_size(hint, 424, 120);
 
     g_mtp_sig = 0;
     mtp_refresh_ui(true);

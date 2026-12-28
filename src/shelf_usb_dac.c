@@ -31,6 +31,7 @@ static bool g_thread_valid;
 static bool g_stop;
 static shelf_usb_dac_state_t g_state;
 static char g_saved_output[32];
+static uint32_t g_start_rate = UAC_SA_DEFAULT_RATE;
 
 static uint64_t monotonic_ms(void)
 {
@@ -88,7 +89,7 @@ static void query_uac_info(int fd, unsigned int * rate, unsigned int * bits)
 {
     int info[3] = { 0, 0, 0 };
     if (ioctl(fd, UAC_SA_IOC_GET_INFO, info) != 0) return;
-    if (info[1] >= 8000 && info[1] <= 192000) *rate = (unsigned int) info[1];
+    if (info[1] >= 8000 && info[1] <= 384000) *rate = (unsigned int) info[1];
     if (info[2] >= 16 && info[2] <= 32) *bits = (unsigned int) info[2];
 }
 
@@ -111,9 +112,10 @@ static void * bridge_thread(void * arg)
     (void) arg;
     int uac_fd = -1;
     int stream_fd = -1;
-    unsigned int rate = UAC_SA_DEFAULT_RATE;
+    unsigned int rate = (unsigned int) g_start_rate;
     unsigned int bits = UAC_SA_DEFAULT_BITS;
     bool streaming = false;
+    bool saw_data = false;
     uint64_t last_format_ms = 0;
     uint64_t last_data_ms = 0;
 
@@ -124,8 +126,10 @@ static void * bridge_thread(void * arg)
         state_set(false, false, rate, bits, "未检测到 USB 音频设备");
         return NULL;
     }
-    query_uac_info(uac_fd, &rate, &bits);
-    shelf_log("usbdac: opened %s rate=%u bits=%u", UAC_SA_DEVICE_PATH, rate, bits);
+    /* Before the host starts streaming the driver reports its default 44.1 kHz
+     * regardless of c_srate; keep the gadget's configured rate until the host
+     * actually sends audio, then follow the real negotiated rate. */
+    shelf_log("usbdac: opened %s preferred_rate=%u bits=%u", UAC_SA_DEVICE_PATH, rate, bits);
 
     unsigned char raw[16384];
     int16_t pcm[4096 * 2];
@@ -146,7 +150,7 @@ static void * bridge_thread(void * arg)
         }
 
         uint64_t now = monotonic_ms();
-        if (now - last_format_ms >= 500) {
+        if (saw_data && now - last_format_ms >= 500) {
             last_format_ms = now;
             unsigned int new_rate = rate, new_bits = bits;
             query_uac_info(uac_fd, &new_rate, &new_bits);
@@ -221,6 +225,10 @@ static void * bridge_thread(void * arg)
             continue;
         }
         last_data_ms = monotonic_ms();
+        if (!saw_data) {
+            saw_data = true;
+            last_format_ms = last_data_ms;
+        }
         if (!streaming) {
             streaming = true;
             shelf_log("usbdac: host stream started (%uHz)", rate);
@@ -235,13 +243,15 @@ static void * bridge_thread(void * arg)
     return NULL;
 }
 
-bool shelf_usb_dac_start(void)
+bool shelf_usb_dac_start(uint32_t initial_rate)
 {
     pthread_mutex_lock(&g_lock);
     if (g_thread_valid) {
         pthread_mutex_unlock(&g_lock);
         return true;
     }
+    if (initial_rate < 8000 || initial_rate > 384000) initial_rate = UAC_SA_DEFAULT_RATE;
+    g_start_rate = initial_rate;
     g_stop = false;
     g_saved_output[0] = '\0';
     g_state.running = false;

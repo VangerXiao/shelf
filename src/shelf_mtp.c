@@ -35,14 +35,26 @@
 #define MTP_PRODUCT "HiBy R1"
 #define MTP_SERIAL "HiByR1MTP"
 
+const unsigned int shelf_mtp_rates[SHELF_MTP_RATE_COUNT] = {
+    44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000
+};
+
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static shelf_mtp_state_t g_state;
 static bool g_inited;
 static bool g_desired;
+static unsigned int g_usb_rate = 48000;
 #ifndef HOST_PREVIEW
 static bool g_worker_active;
 static uint64_t g_gen;
 #endif
+
+static bool mtp_rate_valid(unsigned int rate)
+{
+    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++)
+        if (shelf_mtp_rates[i] == rate) return true;
+    return false;
+}
 
 #ifndef HOST_PREVIEW
 
@@ -50,6 +62,46 @@ static void state_set_message(const char * message)
 {
     snprintf(g_state.message, sizeof(g_state.message), "%s", message ? message : "");
     g_state.seq++;
+}
+
+static unsigned int mtp_rate_load(void)
+{
+    char path[512], line[64];
+    unsigned int rate = 48000;
+    shelf_path(path, sizeof(path), "/usb_dac.cfg");
+    FILE * f = fopen(path, "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            unsigned int v = 0;
+            if (sscanf(line, "rate=%u", &v) == 1 && mtp_rate_valid(v)) rate = v;
+        }
+        fclose(f);
+    }
+    return rate;
+}
+
+static void mtp_rate_save(unsigned int rate)
+{
+    char path[512], tmp[540];
+    shelf_path(path, sizeof(path), "/usb_dac.cfg");
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) {
+        shelf_log("mtp: cannot write %s: %s", path, strerror(errno));
+        return;
+    }
+    fprintf(f, "# shelf USB DAC sample rate\nrate=%u\n", rate);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    if (fclose(f) != 0) {
+        remove(tmp);
+        return;
+    }
+    if (rename(tmp, path) != 0) {
+        remove(tmp);
+        return;
+    }
 }
 
 static void mtp_start_worker_locked(void);
@@ -147,9 +199,11 @@ static void mtp_unbind_bound_gadgets(void)
  * uMTP-Responder is a userspace FunctionFS function: it writes the interface /
  * endpoint descriptors and only then can the UDC be bound.  The UAC function
  * (uac_sa.a) is configured exactly like the stock R1 USB DAC script. */
-static bool mtp_setup_gadget(void)
+static bool mtp_setup_gadget(unsigned int rate)
 {
     char cmd[3000];
+    char rate_cmd[48];
+    snprintf(rate_cmd, sizeof(rate_cmd), "echo %u > functions/uac_sa.a/c_srate; ", rate);
     snprintf(cmd, sizeof(cmd),
         "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
         "if [ ! -d " MTP_GADGET_DIR " ]; then "
@@ -167,12 +221,13 @@ static bool mtp_setup_gadget(void)
         "[ -d functions/uac_sa.a ] || mkdir functions/uac_sa.a; "
         "echo 0x03 > functions/uac_sa.a/c_chmask; "
         "echo 2 > functions/uac_sa.a/c_ssize; "
-        "echo 48000 > functions/uac_sa.a/c_srate; "
+        "%s"
         "[ -d functions/ffs.mtp ] || mkdir functions/ffs.mtp; "
         "[ -e configs/c.1/uac_sa.a ] || ln -s functions/uac_sa.a configs/c.1; "
         "[ -e configs/c.1/ffs.mtp ] || ln -s functions/ffs.mtp configs/c.1; "
         "mkdir -p " MTP_FFS_DIR "; "
-        "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR);
+        "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR,
+        rate_cmd);
     char out[240] = "";
     bool ok = shelf_net_run((char * const[]){ (char *) "sh", (char *) "-c", cmd, NULL },
                             out, sizeof(out), 8000);
@@ -289,8 +344,9 @@ static bool mtp_enable_internal(void)
      * stays mounted at /card for MTP, while local playback is stopped by the
      * USB DAC bridge (PC audio takes over the output). */
     shelf_otg_set_usb_claim(true, "USB 声卡 + 文件传输占用 USB 端口");
+    unsigned int rate = shelf_mtp_get_rate();
     if (mtp_is_active()) {
-        (void) shelf_usb_dac_start();
+        (void) shelf_usb_dac_start(rate);
         return true;
     }
 
@@ -304,7 +360,7 @@ static bool mtp_enable_internal(void)
     mtp_unbind_bound_gadgets();
     if (access(MTP_ROLE_PATH, F_OK) == 0) shelf_net_write_file(MTP_ROLE_PATH, "NormalDRP\n");
 
-    bool setup = mtp_setup_gadget();
+    bool setup = mtp_setup_gadget(rate);
     bool spawned = setup && mtp_spawn_umtprd();
     int procs = 0;
     for (int i = 0; i < 60; i++) {
@@ -316,9 +372,9 @@ static bool mtp_enable_internal(void)
     bool bound = ready && mtp_bind_udc();
     for (int i = 0; i < 40; i++) {
         if (mtp_is_active()) {
-            bool bridge = shelf_usb_dac_start();
-            shelf_log("mtp: enabled (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
-                      setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
+            bool bridge = shelf_usb_dac_start(rate);
+            shelf_log("mtp: enabled rate=%u (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
+                      rate, setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
                       bridge ? 1 : 0);
             return true;
         }
@@ -453,6 +509,7 @@ void shelf_mtp_init(void)
     }
     g_inited = true;
     g_desired = false;
+    g_usb_rate = mtp_rate_load();
     memset(&g_state, 0, sizeof(g_state));
     snprintf(g_state.message, sizeof(g_state.message), "未开启");
     g_state.seq++;
@@ -476,6 +533,16 @@ void shelf_mtp_set_enabled(bool enabled)
 
 #else /* HOST_PREVIEW */
 
+static unsigned int mtp_rate_load(void)
+{
+    return 48000;
+}
+
+static void mtp_rate_save(unsigned int rate)
+{
+    (void) rate;
+}
+
 void shelf_mtp_init(void)
 {
     pthread_mutex_lock(&g_lock);
@@ -485,6 +552,7 @@ void shelf_mtp_init(void)
     }
     g_inited = true;
     g_desired = false;
+    g_usb_rate = mtp_rate_load();
     memset(&g_state, 0, sizeof(g_state));
     snprintf(g_state.message, sizeof(g_state.message), "未开启");
     g_state.seq++;
@@ -530,4 +598,28 @@ void shelf_mtp_get_state(shelf_mtp_state_t * out)
     pthread_mutex_lock(&g_lock);
     *out = g_state;
     pthread_mutex_unlock(&g_lock);
+}
+
+unsigned int shelf_mtp_get_rate(void)
+{
+    pthread_mutex_lock(&g_lock);
+    unsigned int rate = g_usb_rate;
+    pthread_mutex_unlock(&g_lock);
+    return rate;
+}
+
+bool shelf_mtp_set_rate(unsigned int rate)
+{
+    if (!mtp_rate_valid(rate)) return false;
+    if (!g_inited) shelf_mtp_init();
+    pthread_mutex_lock(&g_lock);
+    g_usb_rate = rate;
+    if (g_state.active || g_state.busy) {
+        snprintf(g_state.message, sizeof(g_state.message),
+                 "采样率已保存，关闭后重新开启生效");
+        g_state.seq++;
+    }
+    pthread_mutex_unlock(&g_lock);
+    mtp_rate_save(rate);
+    return true;
 }

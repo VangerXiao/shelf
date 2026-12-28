@@ -16,5 +16,8 @@ with Ingenic's `uac_sa.a` (UAC2 sound card) and `ffs.mtp`, mounts FunctionFS at
 bridges the host audio stream from `/dev/uac_sa` into `shelf-audiod`.  The
 storage root is `/card`, so the TF card stays mounted while the PC both plays
 audio to R1 and transfers files over MTP.  USB IDs are `0x32BB:0x0006`.
+The gadget's fixed `c_srate` is selected in Shelf from 44.1/48/88.2/96/176.4/
+192/352.8/384 kHz (default 48 kHz); `shelf-audiod` and `shelf_aout` scale the
+internal ALSA period with the rate so 384 kHz stays stable.
 
 The upstream README is kept for reference (`README.md`).

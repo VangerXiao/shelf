@@ -1067,7 +1067,7 @@ static void handle_pcm_accept(int pcm_fd)
 
     char app[33];
     if (strcmp(format, "s16le") != 0 || channels != 2 ||
-        rate < 8000 || rate > 192000 || !sanitize_app_id(app_raw, app, sizeof(app))) {
+        rate < 8000 || rate > 384000 || !sanitize_app_id(app_raw, app, sizeof(app))) {
         shelf_log("pcm open rejected: %s", line);
         reply_line(fd, "err bad_request");
         close(fd);
