@@ -28,6 +28,7 @@
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t g_thread;
 static bool g_thread_valid;
+static volatile bool g_thread_done;
 static bool g_stop;
 static shelf_usb_dac_state_t g_state;
 static char g_saved_output[32];
@@ -240,6 +241,7 @@ static void * bridge_thread(void * arg)
     if (uac_fd >= 0) close(uac_fd);
     shelf_log("usbdac: bridge stopped");
     state_set(false, false, rate, bits, "未开启");
+    g_thread_done = true;
     return NULL;
 }
 
@@ -277,6 +279,7 @@ bool shelf_usb_dac_start(uint32_t initial_rate)
     }
 
     pthread_mutex_lock(&g_lock);
+    g_thread_done = false;
     if (pthread_create(&g_thread, NULL, bridge_thread, NULL) != 0) {
         pthread_mutex_unlock(&g_lock);
         shelf_log("usbdac: pthread_create failed");
@@ -301,6 +304,18 @@ void shelf_usb_dac_stop(void)
     g_stop = true;
     pthread_mutex_unlock(&g_lock);
 
+    /* Normally the bridge leaves on its own within one poll interval.  If it
+     * is wedged in the UAC read/poll path, cancel it instead of leaving the
+     * USB mode switch (and the UI) stuck forever. */
+    bool done = false;
+    for (int i = 0; i < 40; i++) {
+        if (g_thread_done) { done = true; break; }
+        usleep(50000);
+    }
+    if (!done) {
+        shelf_log("usbdac: bridge thread did not exit; cancelling");
+        pthread_cancel(g_thread);
+    }
     pthread_join(g_thread, NULL);
 
     pthread_mutex_lock(&g_lock);

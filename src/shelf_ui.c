@@ -17,6 +17,7 @@
 #include "shelf_dlna.h"
 #include "shelf_mass_storage.h"
 #include "shelf_mtp.h"
+#include "shelf_usb_hid.h"
 #include "shelf_receivers.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
@@ -684,13 +685,32 @@ static void run_target_action(int action)
     else if (action == 2) shelf_audio_command("prev");
 }
 
+static bool ui_usb_dac_media_usage(shelf_key_action_t action, uint16_t * usage)
+{
+    switch (action) {
+    case SHELF_ACT_PLAY_PAUSE: *usage = SHELF_HID_USAGE_PLAY_PAUSE; return true;
+    case SHELF_ACT_NEXT: *usage = SHELF_HID_USAGE_NEXT; return true;
+    case SHELF_ACT_PREV: *usage = SHELF_HID_USAGE_PREV; return true;
+    case SHELF_ACT_SEEK_FWD: *usage = SHELF_HID_USAGE_FF; return true;
+    case SHELF_ACT_SEEK_BACK: *usage = SHELF_HID_USAGE_REW; return true;
+    default: return false;
+    }
+}
+
 static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
 {
     (void) user;
     if (!ev) return;
     shelf_power_activity();
-    /* While the screen is off any key only wakes it and is consumed. */
+    bool usb_dac = shelf_mtp_usb_dac_active();
+    /* While the screen is off any key only wakes it and is consumed, except
+     * media keys in USB DAC mode: those control the PC without waking R1. */
     if (!shelf_power_screen_is_on()) {
+        uint16_t usage;
+        if (usb_dac && ui_usb_dac_media_usage(ev->action, &usage)) {
+            (void) shelf_usb_hid_send_consumer(usage);
+            return;
+        }
         ui_screen_set(true);
         return;
     }
@@ -698,6 +718,12 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
     case SHELF_ACT_PLAY_PAUSE:
     case SHELF_ACT_NEXT:
     case SHELF_ACT_PREV: {
+        if (usb_dac) {
+            uint16_t usage;
+            if (ui_usb_dac_media_usage(ev->action, &usage))
+                (void) shelf_usb_hid_send_consumer(usage);
+            break;
+        }
         if (ev->avrcp) {
             int mapped = ev->action == SHELF_ACT_PLAY_PAUSE ? 0 :
                          ev->action == SHELF_ACT_NEXT ? 1 : 2;
@@ -746,6 +772,12 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
         break;
     case SHELF_ACT_SEEK_FWD:
     case SHELF_ACT_SEEK_BACK: {
+        if (usb_dac) {
+            uint16_t usage;
+            if (ui_usb_dac_media_usage(ev->action, &usage))
+                (void) shelf_usb_hid_send_consumer(usage);
+            break;
+        }
         int steps = ev->repeat > 0 ? ev->repeat : 1;
         int delta = 3000 * steps * (ev->action == SHELF_ACT_SEEK_FWD ? 1 : -1);
         shelf_audio_command("seek_rel %d", delta);

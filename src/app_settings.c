@@ -3477,12 +3477,12 @@ static void build_mtp_page(void)
     }
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "两个开关可单独或同时开启。USB 声卡：电脑音频从 R1 输出，本地播放停止；MTP 文件传输：电脑访问存储卡，不影响本地播放。切换模式时 USB 会重新枚举。采样率按音源选择，重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
+    lv_label_set_text(hint, "两个开关可单独或同时开启。USB 声卡：电脑音频从 R1 输出，本地播放停止；MTP 文件传输：电脑访问存储卡，不影响本地播放。USB 声卡模式下，R1 的播放/上一曲/下一曲键会控制电脑媒体。切换模式时 USB 会重新枚举。采样率按音源选择，重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(hint, 28, 636);
-    lv_obj_set_size(hint, 424, 130);
+    lv_obj_set_size(hint, 424, 150);
 
     g_mtp_sig = 0;
     mtp_refresh_ui(true);

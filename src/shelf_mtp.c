@@ -5,13 +5,16 @@
 #include "shelf_adb.h"
 #include "shelf_mass_storage.h"
 #include "shelf_usb_dac.h"
+#include "shelf_usb_hid.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
 
@@ -57,6 +60,31 @@ static bool mtp_rate_valid(unsigned int rate)
     for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++)
         if (shelf_mtp_rates[i] == rate) return true;
     return false;
+}
+
+/* Append mode-transition breadcrumbs to a file on the card so a failed or
+ * wedged USB switch can be diagnosed after a reboot (shelf.log is truncated
+ * at boot). */
+static void mtp_trace(const char * fmt, ...)
+{
+    char path[512], line[300];
+    shelf_path(path, sizeof(path), "/data/usb_trace.log");
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+    int n = snprintf(line, sizeof(line), "[%ld] ", (long) time(NULL));
+    if (n < 0) n = 0;
+    va_list ap;
+    va_start(ap, fmt);
+    int m = vsnprintf(line + n, sizeof(line) - (size_t) n - 1, fmt, ap);
+    va_end(ap);
+    if (m < 0) m = 0;
+    size_t len = (size_t) n + (size_t) m;
+    if (len > sizeof(line) - 2) len = sizeof(line) - 2;
+    line[len++] = '\n';
+    line[len] = '\0';
+    (void) !write(fd, line, len);
+    fsync(fd);
+    close(fd);
 }
 
 #ifndef HOST_PREVIEW
@@ -122,15 +150,14 @@ static bool mtp_udc_bound(void)
     return p[0] != '\0' && strcmp(p, "none") != 0;
 }
 
-static bool mtp_is_active(void)
-{
-    return mtp_udc_bound() && access(MTP_FFS_DIR "/ep0", F_OK) == 0 &&
-           shelf_proc_count("umtprd") > 0;
-}
-
 static bool mtp_uac_present(void)
 {
     return access("/sys/class/uac_sa/uac_sa/dev", F_OK) == 0;
+}
+
+static bool mtp_hid_present(void)
+{
+    return shelf_usb_hid_ready();
 }
 
 static void mtp_cleanup_gadget(void)
@@ -140,8 +167,10 @@ static void mtp_cleanup_gadget(void)
         usleep(100000);
         unlink(MTP_GADGET_DIR "/configs/c.1/ffs.mtp");
         unlink(MTP_GADGET_DIR "/configs/c.1/uac_sa.a");
+        unlink(MTP_GADGET_DIR "/configs/c.1/hid.usb0");
         rmdir(MTP_GADGET_DIR "/functions/ffs.mtp");
         rmdir(MTP_GADGET_DIR "/functions/uac_sa.a");
+        rmdir(MTP_GADGET_DIR "/functions/hid.usb0");
         rmdir(MTP_GADGET_DIR "/configs/c.1/strings/0x409");
         rmdir(MTP_GADGET_DIR "/configs/c.1");
         rmdir(MTP_GADGET_DIR "/strings/0x409");
@@ -152,6 +181,7 @@ static void mtp_cleanup_gadget(void)
         rmdir(MTP_FFS_DIR);
     }
     unlink("/dev/uac_sa");
+    shelf_usb_hid_cleanup();
 }
 
 static void mtp_file_tail(const char * path, const char * tag)
@@ -208,15 +238,20 @@ static void mtp_unbind_bound_gadgets(void)
  * over FunctionFS, which writes its descriptors before the UDC can be bound. */
 static bool mtp_setup_gadget(bool with_dac, bool with_mtp, unsigned int rate)
 {
-    char cmd[3400];
+    char cmd[3800];
     char class_cmd[160] = "";
     char uac_cmd[480] = "";
+    char hid_cmd[560] = "";
     char mtp_cmd[420] = "";
     char conf_name[32] = "MTP";
     if (with_dac) {
+        if (!shelf_usb_hid_write_report()) {
+            shelf_log("mtp: cannot prepare HID report descriptor");
+            return false;
+        }
         snprintf(class_cmd, sizeof(class_cmd),
             "echo 0xEF > bDeviceClass; echo 0x02 > bDeviceSubClass; echo 0x01 > bDeviceProtocol; ");
-        snprintf(conf_name, sizeof(conf_name), "%s", with_mtp ? "USB Audio + MTP" : "USB Audio");
+        snprintf(conf_name, sizeof(conf_name), "%s", with_mtp ? "USB Audio + HID + MTP" : "USB Audio + HID");
         snprintf(uac_cmd, sizeof(uac_cmd),
             "[ -d functions/uac_sa.a ] || mkdir functions/uac_sa.a; "
             "echo 0x03 > functions/uac_sa.a/c_chmask; "
@@ -224,6 +259,14 @@ static bool mtp_setup_gadget(bool with_dac, bool with_mtp, unsigned int rate)
             "echo %u > functions/uac_sa.a/c_srate; "
             "[ -e configs/c.1/uac_sa.a ] || ln -s functions/uac_sa.a configs/c.1; ",
             rate);
+        snprintf(hid_cmd, sizeof(hid_cmd),
+            "[ -d functions/hid.usb0 ] || mkdir functions/hid.usb0; "
+            "echo 0 > functions/hid.usb0/protocol; "
+            "echo 0 > functions/hid.usb0/subclass; "
+            "echo 2 > functions/hid.usb0/report_length; "
+            "echo 1 > functions/hid.usb0/no_out_endpoint; "
+            "cat " SHELF_USB_HID_REPORT_PATH " > functions/hid.usb0/report_desc; "
+            "[ -e configs/c.1/hid.usb0 ] || ln -s functions/hid.usb0 configs/c.1; ");
     }
     if (with_mtp) {
         snprintf(mtp_cmd, sizeof(mtp_cmd),
@@ -247,11 +290,14 @@ static bool mtp_setup_gadget(bool with_dac, bool with_mtp, unsigned int rate)
         "fi; "
         "cd " MTP_GADGET_DIR " && "
         "%s"
+        "%s"
         "%s",
-        class_cmd, conf_name, uac_cmd, mtp_cmd);
+        class_cmd, conf_name, uac_cmd, hid_cmd, mtp_cmd);
     char out[240] = "";
+    mtp_trace("setup: shell begin dac=%d mtp=%d rate=%u", with_dac ? 1 : 0, with_mtp ? 1 : 0, rate);
     bool ok = shelf_net_run((char * const[]){ (char *) "sh", (char *) "-c", cmd, NULL },
                             out, sizeof(out), 8000);
+    mtp_trace("setup: shell done=%d [%s]", ok ? 1 : 0, out);
     shelf_log("mtp: gadget setup=%d dac=%d mtp=%d [%s]", ok ? 1 : 0,
               with_dac ? 1 : 0, with_mtp ? 1 : 0, out);
     if (!ok) return false;
@@ -342,27 +388,36 @@ static bool mtp_stop_internal(void)
 {
     /* Stop feeding the audio service first, then unbind so nothing is carried
      * over USB, then stop the responder and take FunctionFS / the gadget apart. */
+    mtp_trace("stop: begin");
     shelf_usb_dac_stop();
+    mtp_trace("stop: dac stopped");
     if (access(MTP_GADGET_DIR, F_OK) == 0) {
         shelf_net_write_file(MTP_GADGET_DIR "/UDC", "\n");
         usleep(100000);
     }
+    mtp_trace("stop: udc unbound=%d", mtp_udc_bound() ? 1 : 0);
     shelf_proc_kill_all("umtprd");
     for (int i = 0; i < 40 && shelf_proc_count("umtprd") > 0; i++) usleep(50000);
+    mtp_trace("stop: umtprd gone=%d", shelf_proc_count("umtprd") == 0 ? 1 : 0);
     if (access(MTP_FFS_DIR, F_OK) == 0) {
         umount2(MTP_FFS_DIR, MNT_DETACH);
         usleep(50000);
     }
     mtp_cleanup_gadget();
+    bool ok = !mtp_udc_bound() && shelf_proc_count("umtprd") == 0;
+    mtp_trace("stop: cleanup done ok=%d", ok ? 1 : 0);
     g_active_dac = false;
     g_active_mtp = false;
-    return !mtp_udc_bound() && shelf_proc_count("umtprd") == 0;
+    return ok;
 }
 
 /* Bring up the selected combination.  Changing the selection while active
  * tears the old gadget down and builds the new one (brief re-enumeration). */
 static bool mtp_apply_mode(bool with_dac, bool with_mtp)
 {
+    mtp_trace("apply: enter dac=%d mtp=%d active_dac=%d active_mtp=%d",
+              with_dac ? 1 : 0, with_mtp ? 1 : 0,
+              g_active_dac ? 1 : 0, g_active_mtp ? 1 : 0);
     /* One USB controller: the other device modes must let go first. */
     shelf_adb_stop_for_other_mode();
     shelf_mass_storage_stop_for_other_mode();
@@ -371,22 +426,28 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
     shelf_otg_set_usb_claim(true, reason);
     unsigned int rate = shelf_mtp_get_rate();
     if (mtp_udc_bound() && g_active_dac == with_dac && g_active_mtp == with_mtp) {
+        mtp_trace("apply: already active");
         if (with_dac) (void) shelf_usb_dac_start(rate);
         return true;
     }
 
     if (with_mtp && (access(MTP_BIN, X_OK) != 0 || access(MTP_CONF, R_OK) != 0)) {
         shelf_log("mtp: missing %s or %s", MTP_BIN, MTP_CONF);
+        mtp_trace("apply: missing MTP binaries");
         if (!mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
         return false;
     }
 
+    mtp_trace("apply: stop old mode");
     (void) mtp_stop_internal();
     mtp_unbind_bound_gadgets();
     if (access(MTP_ROLE_PATH, F_OK) == 0) shelf_net_write_file(MTP_ROLE_PATH, "NormalDRP\n");
+    mtp_trace("apply: old mode torn down");
 
     bool setup = mtp_setup_gadget(with_dac, with_mtp, rate);
+    mtp_trace("apply: setup=%d", setup ? 1 : 0);
     bool spawned = with_mtp ? (setup && mtp_spawn_umtprd()) : setup;
+    mtp_trace("apply: spawned=%d", spawned ? 1 : 0);
     int procs = 0;
     if (with_mtp) {
         for (int i = 0; i < 60; i++) {
@@ -396,17 +457,21 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
         }
     }
     bool ready = with_mtp ? (spawned && procs > 0 && mtp_wait_descriptors()) : setup;
+    mtp_trace("apply: ready=%d procs=%d", ready ? 1 : 0, procs);
     bool bound = ready && mtp_bind_udc();
+    mtp_trace("apply: bound=%d", bound ? 1 : 0);
     for (int i = 0; i < 40; i++) {
         bool active_now = bound && mtp_udc_bound();
         if (with_mtp)
             active_now = active_now && access(MTP_FFS_DIR "/ep0", F_OK) == 0 &&
                          shelf_proc_count("umtprd") > 0;
-        if (with_dac) active_now = active_now && mtp_uac_present();
+        if (with_dac) active_now = active_now && mtp_uac_present() && mtp_hid_present();
         if (active_now) {
             g_active_dac = with_dac;
             g_active_mtp = with_mtp;
+            if (with_dac) (void) shelf_usb_hid_ensure_node();
             bool bridge = with_dac ? shelf_usb_dac_start(rate) : true;
+            mtp_trace("apply: active bridge=%d", bridge ? 1 : 0);
             shelf_log("mtp: enabled dac=%d mtp=%d rate=%u (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
                       with_dac ? 1 : 0, with_mtp ? 1 : 0, rate,
                       setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
@@ -416,10 +481,16 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
         usleep(50000);
     }
 
-    shelf_log("mtp: enable failed dac=%d mtp=%d (setup=%d spawned=%d umtprd=%d ready=%d bound=%d uac=%d ffs=%d)",
+    mtp_trace("apply: FAILED dac=%d mtp=%d setup=%d spawned=%d procs=%d ready=%d bound=%d uac=%d hid=%d ffs=%d",
               with_dac ? 1 : 0, with_mtp ? 1 : 0, setup ? 1 : 0, spawned ? 1 : 0,
               procs, ready ? 1 : 0, bound ? 1 : 0,
-              mtp_uac_present() ? 1 : 0, access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
+              mtp_uac_present() ? 1 : 0, mtp_hid_present() ? 1 : 0,
+              access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
+    shelf_log("mtp: enable failed dac=%d mtp=%d (setup=%d spawned=%d umtprd=%d ready=%d bound=%d uac=%d hid=%d ffs=%d)",
+              with_dac ? 1 : 0, with_mtp ? 1 : 0, setup ? 1 : 0, spawned ? 1 : 0,
+              procs, ready ? 1 : 0, bound ? 1 : 0,
+              mtp_uac_present() ? 1 : 0, mtp_hid_present() ? 1 : 0,
+              access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
     mtp_log_failure();
     (void) mtp_stop_internal();
     shelf_otg_set_usb_claim(false, NULL);
@@ -501,7 +572,9 @@ static void * mtp_worker(void * arg)
         uint64_t gen = g_gen;
         pthread_mutex_unlock(&g_lock);
 
+        mtp_trace("worker: want dac=%d mtp=%d", want_dac ? 1 : 0, want_mtp ? 1 : 0);
         bool ok = want ? mtp_apply_mode(want_dac, want_mtp) : mtp_disable_internal();
+        mtp_trace("worker: apply done ok=%d", ok ? 1 : 0);
 
         pthread_mutex_lock(&g_lock);
         if (gen != g_gen) {
@@ -607,6 +680,9 @@ void shelf_mtp_set_dac(bool enabled)
 {
     if (!g_inited) shelf_mtp_init();
     pthread_mutex_lock(&g_lock);
+    mtp_trace("toggle: dac=%d (want dac=%d mtp=%d active=%d busy=%d)",
+              enabled ? 1 : 0, g_want_dac ? 1 : 0, g_want_mtp ? 1 : 0,
+              g_state.active ? 1 : 0, g_state.busy ? 1 : 0);
     bool mtp = g_want_mtp;
     bool switching = g_state.active || g_state.busy;
     const char * msg;
@@ -622,6 +698,9 @@ void shelf_mtp_set_mtp(bool enabled)
 {
     if (!g_inited) shelf_mtp_init();
     pthread_mutex_lock(&g_lock);
+    mtp_trace("toggle: mtp=%d (want dac=%d mtp=%d active=%d busy=%d)",
+              enabled ? 1 : 0, g_want_dac ? 1 : 0, g_want_mtp ? 1 : 0,
+              g_state.active ? 1 : 0, g_state.busy ? 1 : 0);
     bool dac = g_want_dac;
     bool switching = g_state.active || g_state.busy;
     const char * msg;
@@ -738,6 +817,14 @@ void shelf_mtp_get_state(shelf_mtp_state_t * out)
     pthread_mutex_lock(&g_lock);
     *out = g_state;
     pthread_mutex_unlock(&g_lock);
+}
+
+bool shelf_mtp_usb_dac_active(void)
+{
+    pthread_mutex_lock(&g_lock);
+    bool active = g_state.active && g_state.dac;
+    pthread_mutex_unlock(&g_lock);
+    return active;
 }
 
 unsigned int shelf_mtp_get_rate(void)

@@ -31,6 +31,9 @@ void shelf_mtp_set_enabled(bool enabled);   /* both modes */
 void shelf_mtp_set_dac(bool enabled);
 void shelf_mtp_set_mtp(bool enabled);
 
+/* True when the USB sound card function is active (HID media keys go to PC). */
+bool shelf_mtp_usb_dac_active(void);
+
 /* USB DAC gadget sample rate (44.1/48/88.2/96/176.4/192/352.8/384 kHz).
  * Ingenic's uac_sa function advertises one fixed rate per enumeration
  * (c_srate); the host resamples to it.  The selection is persisted in

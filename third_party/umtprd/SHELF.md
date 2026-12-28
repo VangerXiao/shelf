@@ -13,9 +13,14 @@ to `/usr/bin/umtprd` in the card rootfs, with `conf/umtprd.conf` installed as
 `/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` builds the configfs gadget from the
 user's independent switches:
 
-- USB 声卡 only: `uac_sa.a` (UAC2 sound card).
+- USB 声卡 only: `uac_sa.a` (UAC2 sound card) + `hid.usb0` (Consumer Control).
 - MTP only: `ffs.mtp` (uMTP-Responder over FunctionFS).
-- Both: `uac_sa.a` + `ffs.mtp` in one gadget.
+- Both: `uac_sa.a` + `hid.usb0` + `ffs.mtp` in one gadget.
+
+`hid.usb0` forwards R1's mapped media-key actions to the PC while the USB DAC
+is active (play/pause, next/previous, seek); `shelf_usb_hid.c` writes the
+report descriptor, creates `/dev/hidg0` and sends the Consumer Page usages.
+MTP-only has no HID interface, so the keys keep controlling local playback.
 
 For MTP it mounts FunctionFS at `/dev/ffs-mtp`, starts `umtprd`, and only then
 binds the UDC.  `shelf_usb_dac.c` bridges the host audio stream from
