@@ -4,6 +4,7 @@
 #include "shelf_otg.h"
 #include "shelf_adb.h"
 #include "shelf_mass_storage.h"
+#include "shelf_usb_dac.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -29,7 +30,7 @@
 
 /* Keep these in sync with third_party/umtprd/conf/umtprd.conf. */
 #define MTP_VID "0x32BB"
-#define MTP_PID "0x0005"
+#define MTP_PID "0x0006"
 #define MTP_MANUFACTURER "HiBy"
 #define MTP_PRODUCT "HiBy R1"
 #define MTP_SERIAL "HiByR1MTP"
@@ -78,7 +79,9 @@ static void mtp_cleanup_gadget(void)
         shelf_net_write_file(MTP_GADGET_DIR "/UDC", "\n");
         usleep(100000);
         unlink(MTP_GADGET_DIR "/configs/c.1/ffs.mtp");
+        unlink(MTP_GADGET_DIR "/configs/c.1/uac_sa.a");
         rmdir(MTP_GADGET_DIR "/functions/ffs.mtp");
+        rmdir(MTP_GADGET_DIR "/functions/uac_sa.a");
         rmdir(MTP_GADGET_DIR "/configs/c.1/strings/0x409");
         rmdir(MTP_GADGET_DIR "/configs/c.1");
         rmdir(MTP_GADGET_DIR "/strings/0x409");
@@ -88,6 +91,7 @@ static void mtp_cleanup_gadget(void)
         umount2(MTP_FFS_DIR, MNT_DETACH);
         rmdir(MTP_FFS_DIR);
     }
+    unlink("/dev/uac_sa");
 }
 
 static void mtp_file_tail(const char * path, const char * tag)
@@ -108,7 +112,7 @@ static void mtp_log_failure(void)
 {
     char out[900] = "";
     char * dmesg[] = { (char *) "sh", (char *) "-c",
-        (char *) "dmesg | grep -E 'mtp|ffs|gadget|udc|otg|dwc' | tail -n 20", NULL };
+        (char *) "dmesg | grep -E 'mtp|ffs|uac|gadget|udc|otg|dwc' | tail -n 20", NULL };
     if (shelf_net_run(dmesg, out, sizeof(out), 3000) && out[0])
         shelf_log("mtp: dmesg: %s", out);
     char path[512];
@@ -116,9 +120,9 @@ static void mtp_log_failure(void)
     mtp_file_tail(path, "umtprd log");
 }
 
-/* Unbind whatever gadget currently owns the UDC.  MTP is started after ADB and
- * mass storage have stopped, but a stale gadget left by an earlier crash would
- * make the kernel reject mtp_demo with ENODEV. */
+/* Unbind whatever gadget currently owns the UDC.  The combo gadget is started
+ * after ADB and mass storage have stopped, but a stale gadget left by an
+ * earlier crash would make the kernel reject mtp_demo with ENODEV. */
 static void mtp_unbind_bound_gadgets(void)
 {
     DIR * d = opendir("/sys/kernel/config/usb_gadget");
@@ -139,26 +143,33 @@ static void mtp_unbind_bound_gadgets(void)
     closedir(d);
 }
 
-/* Create the configfs MTP gadget and mount FunctionFS.  uMTP-Responder is a
- * userspace FunctionFS function: it writes the interface/endpoint descriptors
- * and only then can the UDC be bound. */
+/* Create the configfs UAC2 + MTP combo gadget and mount FunctionFS.
+ * uMTP-Responder is a userspace FunctionFS function: it writes the interface /
+ * endpoint descriptors and only then can the UDC be bound.  The UAC function
+ * (uac_sa.a) is configured exactly like the stock R1 USB DAC script. */
 static bool mtp_setup_gadget(void)
 {
-    char cmd[2400];
+    char cmd[3000];
     snprintf(cmd, sizeof(cmd),
         "[ -d /sys/kernel/config/usb_gadget ] || mount -t configfs none /sys/kernel/config; "
         "if [ ! -d " MTP_GADGET_DIR " ]; then "
         "mkdir " MTP_GADGET_DIR " && cd " MTP_GADGET_DIR " && "
+        "echo 0xEF > bDeviceClass; echo 0x02 > bDeviceSubClass; echo 0x01 > bDeviceProtocol; "
         "echo " MTP_VID " > idVendor; echo " MTP_PID " > idProduct; "
         "echo 0x0200 > bcdUSB; echo 0x0100 > bcdDevice; "
         "mkdir strings/0x409; echo '" MTP_MANUFACTURER "' > strings/0x409/manufacturer; "
         "echo '" MTP_PRODUCT "' > strings/0x409/product; "
         "echo '" MTP_SERIAL "' > strings/0x409/serialnumber; "
-        "mkdir configs/c.1; echo 500 > configs/c.1/MaxPower; "
-        "mkdir configs/c.1/strings/0x409; echo MTP > configs/c.1/strings/0x409/configuration; "
+        "mkdir configs/c.1; echo 500 > configs/c.1/MaxPower; echo 0xC0 > configs/c.1/bmAttributes; "
+        "mkdir configs/c.1/strings/0x409; echo 'MTP + USB Audio' > configs/c.1/strings/0x409/configuration; "
         "fi; "
         "cd " MTP_GADGET_DIR " && "
+        "[ -d functions/uac_sa.a ] || mkdir functions/uac_sa.a; "
+        "echo 0x03 > functions/uac_sa.a/c_chmask; "
+        "echo 2 > functions/uac_sa.a/c_ssize; "
+        "echo 48000 > functions/uac_sa.a/c_srate; "
         "[ -d functions/ffs.mtp ] || mkdir functions/ffs.mtp; "
+        "[ -e configs/c.1/uac_sa.a ] || ln -s functions/uac_sa.a configs/c.1; "
         "[ -e configs/c.1/ffs.mtp ] || ln -s functions/ffs.mtp configs/c.1; "
         "mkdir -p " MTP_FFS_DIR "; "
         "grep -q ' " MTP_FFS_DIR " ' /proc/mounts || mount -t functionfs mtp " MTP_FFS_DIR);
@@ -251,8 +262,9 @@ static bool mtp_bind_udc(void)
 
 static bool mtp_stop_internal(void)
 {
-    /* Unbind first so nothing is carried over USB, then stop the responder and
-     * only afterwards take FunctionFS and the gadget apart. */
+    /* Stop feeding the audio service first, then unbind so nothing is carried
+     * over USB, then stop the responder and take FunctionFS / the gadget apart. */
+    shelf_usb_dac_stop();
     if (access(MTP_GADGET_DIR, F_OK) == 0) {
         shelf_net_write_file(MTP_GADGET_DIR "/UDC", "\n");
         usleep(100000);
@@ -272,11 +284,15 @@ static bool mtp_enable_internal(void)
     /* One USB controller: the other device modes must let go first. */
     shelf_adb_stop_for_other_mode();
     shelf_mass_storage_stop_for_other_mode();
-    /* MTP is a USB peripheral gadget; pause OTG host storage and release any
-     * mounted USB drives before taking the port.  Playback itself is left
-     * running because the TF card stays mounted at /card. */
-    shelf_otg_set_usb_claim(true, "USB 文件传输占用 USB 端口");
-    if (mtp_is_active()) return true;
+    /* The combined gadget is a USB peripheral; pause OTG host storage and
+     * release any mounted USB drives before taking the port.  The TF card
+     * stays mounted at /card for MTP, while local playback is stopped by the
+     * USB DAC bridge (PC audio takes over the output). */
+    shelf_otg_set_usb_claim(true, "USB 声卡 + 文件传输占用 USB 端口");
+    if (mtp_is_active()) {
+        (void) shelf_usb_dac_start();
+        return true;
+    }
 
     if (access(MTP_BIN, X_OK) != 0 || access(MTP_CONF, R_OK) != 0) {
         shelf_log("mtp: missing %s or %s", MTP_BIN, MTP_CONF);
@@ -300,8 +316,10 @@ static bool mtp_enable_internal(void)
     bool bound = ready && mtp_bind_udc();
     for (int i = 0; i < 40; i++) {
         if (mtp_is_active()) {
-            shelf_log("mtp: enabled (setup=%d umtprd=%d ready=%d bound=%d)",
-                      setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0);
+            bool bridge = shelf_usb_dac_start();
+            shelf_log("mtp: enabled (setup=%d umtprd=%d ready=%d bound=%d bridge=%d)",
+                      setup ? 1 : 0, procs, ready ? 1 : 0, bound ? 1 : 0,
+                      bridge ? 1 : 0);
             return true;
         }
         usleep(50000);
@@ -334,7 +352,7 @@ void shelf_mtp_stop_for_other_mode(void)
         ++g_gen;
         g_state.enabled = false;
         g_state.busy = true;
-        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 USB 文件传输…");
+        snprintf(g_state.message, sizeof(g_state.message), "正在关闭 USB 声卡 + 文件传输…");
         g_state.seq++;
         mtp_start_worker_locked();
     }
@@ -383,7 +401,7 @@ static void * mtp_worker(void * arg)
                 g_state.active = true;
                 g_desired = true;
                 snprintf(g_state.message, sizeof(g_state.message),
-                         "已开启，可在电脑上访问存储卡");
+                         "已开启，PC 可播放音频并访问存储卡");
             } else {
                 g_state.enabled = false;
                 g_state.active = false;
@@ -422,7 +440,7 @@ static void mtp_start_worker_locked(void)
     } else {
         g_worker_active = false;
         g_state.busy = false;
-        state_set_message("无法启动 USB 文件传输任务");
+        state_set_message("无法启动 USB 声卡 + 文件传输任务");
     }
 }
 
@@ -450,7 +468,7 @@ void shelf_mtp_set_enabled(bool enabled)
     g_state.enabled = enabled;
     g_state.busy = true;
     snprintf(g_state.message, sizeof(g_state.message),
-             enabled ? "正在开启 USB 文件传输…" : "正在关闭 USB 文件传输…");
+             enabled ? "正在开启 USB 声卡 + 文件传输…" : "正在关闭 USB 声卡 + 文件传输…");
     g_state.seq++;
     mtp_start_worker_locked();
     pthread_mutex_unlock(&g_lock);
@@ -481,7 +499,7 @@ void shelf_mtp_set_enabled(bool enabled)
     g_state.active = enabled;
     g_state.busy = false;
     snprintf(g_state.message, sizeof(g_state.message),
-             enabled ? "已开启，可在电脑上访问存储卡" : "未开启");
+             enabled ? "已开启，PC 可播放音频并访问存储卡" : "未开启");
     g_state.seq++;
     pthread_mutex_unlock(&g_lock);
 }

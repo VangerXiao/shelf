@@ -606,9 +606,9 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        click_label("USB 文件传输");
+        click_label("USB 声卡 + 文件传输");
         advance(800);
-        shelf_mtp_preview_set(on, on, false, on ? "已开启，可在电脑上访问存储卡" : "未开启");
+        shelf_mtp_preview_set(on, on, false, on ? "已开启，PC 可播放音频并访问存储卡" : "未开启");
         advance(100);
         shelf_settings_preview_page("mtp");
         advance(650);

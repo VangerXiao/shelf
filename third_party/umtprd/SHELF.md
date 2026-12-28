@@ -10,9 +10,11 @@ left out.
 
 Shelf builds this as a static MIPS binary (`build_target/umtprd`) and copies it
 to `/usr/bin/umtprd` in the card rootfs, with `conf/umtprd.conf` installed as
-`/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` creates the configfs `ffs.mtp` gadget,
-mounts FunctionFS at `/dev/ffs-mtp`, starts `umtprd`, and only then binds the
-UDC.  The storage root is `/card`, so the TF card stays mounted while the PC
-browses and transfers files over MTP.
+`/etc/umtprd/umtprd.conf`.  `shelf_mtp.c` creates a combined configfs gadget
+with Ingenic's `uac_sa.a` (UAC2 sound card) and `ffs.mtp`, mounts FunctionFS at
+`/dev/ffs-mtp`, starts `umtprd`, and only then binds the UDC.  `shelf_usb_dac.c`
+bridges the host audio stream from `/dev/uac_sa` into `shelf-audiod`.  The
+storage root is `/card`, so the TF card stays mounted while the PC both plays
+audio to R1 and transfers files over MTP.  USB IDs are `0x32BB:0x0006`.
 
 The upstream README is kept for reference (`README.md`).

@@ -1580,7 +1580,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
     {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
-    {SETTINGS_COLOR_CONNECT, "usb", "USB 文件传输", "连接电脑 / MTP", PAGE_MTP, "usb 文件传输 mtp 电脑 存储卡 传文件 数据线"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 熄屏 / 平滑显示", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
@@ -1880,7 +1880,7 @@ static void build_root_page(void)
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "USB 文件传输", "连接电脑 / MTP", "usb", SETTINGS_COLOR_DB,
+    build_main_row(b1, 168, "USB 声卡 + 文件传输", "PC 音频 / MTP 存储", "usb", SETTINGS_COLOR_DB,
                    PAGE_MTP, false);
     build_main_row(b1, 252, "更多连接", "AirPlay / DLNA / USB OTG", "devices", SETTINGS_COLOR_DB,
                    PAGE_MORE_CONN, true);
@@ -3353,7 +3353,7 @@ static void build_dev_adb_page(void)
 
 static void build_mtp_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("USB 文件传输");
+    lv_obj_t * sc = build_db_scroll_page("USB 声卡 + 文件传输");
 
     lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
     light_surface(card, 0xFAF9FC, 24);
@@ -3361,7 +3361,7 @@ static void build_mtp_page(void)
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(card, mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * lbl = lv_label_create(card);
-    lv_label_set_text(lbl, "开启 USB 文件传输");
+    lv_label_set_text(lbl, "开启 USB 声卡 + 文件传输");
     set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(lbl, 22, 22);
@@ -3384,7 +3384,7 @@ static void build_mtp_page(void)
     lv_obj_set_size(g_mtp_status_lbl, 274, 24);
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "开启后，在电脑的“此电脑”中打开 HiBy R1 的“存储卡”，可直接浏览、复制和删除文件，期间仍可播放本机音乐。USB OTG 外接存储、ADB 和大容量存储暂不可用；传输完成后可直接断开 USB。");
+    lv_label_set_text(hint, "开启后，电脑会出现 HiBy R1 的 USB 声卡和“存储卡”；电脑音频从 R1 输出，本地播放会停止，MTP 文件传输可同时进行。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
