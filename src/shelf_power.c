@@ -19,6 +19,12 @@
 #define FADE_MS 320
 #define PREDIM_MS 250
 #define PREDIM_HOLD_MS 2000
+/* Smooth wake starts only after the first post-wake frame has reached the
+ * framebuffer and the panel has had a moment to unblank.  Without this the
+ * 320 ms ramp can finish while the old/black frame or a slow unlock redraw is
+ * still on screen, so the content pops in at full brightness. */
+#define WAKE_SETTLE_MS 80
+#define WAKE_FALLBACK_MS 700
 
 static char g_bl_path[320];
 static int g_bl_max;
@@ -42,6 +48,9 @@ static bool g_auto_off_requested;
 static bool g_dirty;
 static uint64_t g_dirty_since;
 static int g_current_raw;
+static bool g_wake_pending;
+static bool g_wake_frame_seen;
+static uint64_t g_wake_pending_since;
 
 static uint64_t now_ms(void)
 {
@@ -224,6 +233,8 @@ void shelf_power_init(void)
     g_predim = false;
     g_fade_active = false;
     g_auto_off_requested = false;
+    g_wake_pending = false;
+    g_wake_frame_seen = false;
     g_last_activity = now_ms();
     write_fb_blank(false);
     write_backlight_raw(normal_raw());
@@ -232,6 +243,17 @@ void shelf_power_init(void)
 void shelf_power_poll(void)
 {
     uint64_t now = now_ms();
+    if (g_wake_pending) {
+        uint64_t waited = now - g_wake_pending_since;
+        if ((g_wake_frame_seen && waited >= WAKE_SETTLE_MS) || waited >= WAKE_FALLBACK_MS) {
+            bool had_frame = g_wake_frame_seen;
+            g_wake_pending = false;
+            g_wake_frame_seen = false;
+            shelf_log("power: smooth wake start after %llums (frame=%d)",
+                      (unsigned long long) waited, had_frame ? 1 : 0);
+            start_fade(normal_raw(), FADE_MS);
+        }
+    }
     fade_tick(now);
 
     if (g_screen_on && !g_keep_on && !g_predim && !g_fade_active &&
@@ -278,6 +300,10 @@ void shelf_power_brightness_set(int percent)
     g_brightness = percent;
     mark_dirty();
     if (!g_screen_on) return;
+    if (g_wake_pending) {
+        /* The fade will start from 0 once the first frame is presented. */
+        return;
+    }
     if (g_predim) {
         start_fade(predim_raw(), PREDIM_MS);
     } else if (g_fade_active) {
@@ -355,11 +381,30 @@ bool shelf_power_smooth_on_get(void)
 void shelf_power_smooth_on_set(bool on)
 {
     g_smooth_on = on;
-    if (!on && g_screen_on && g_fade_active) {
-        g_fade_active = false;
-        write_backlight_raw(normal_raw());
+    if (!on) {
+        if (g_wake_pending) {
+            g_wake_pending = false;
+            g_wake_frame_seen = false;
+            write_backlight_raw(normal_raw());
+        } else if (g_screen_on && g_fade_active) {
+            g_fade_active = false;
+            write_backlight_raw(normal_raw());
+        }
     }
     mark_dirty();
+}
+
+bool shelf_power_frame_flushed(bool presented)
+{
+    if (!g_screen_on || !g_wake_pending || g_wake_frame_seen) return false;
+    if (!presented) return true;
+    g_wake_frame_seen = true;
+    return false;
+}
+
+bool shelf_power_screen_is_blanked(void)
+{
+    return !g_screen_on && !g_fade_active && !g_wake_pending;
 }
 
 bool shelf_power_screen_is_on(void)
@@ -374,17 +419,25 @@ void shelf_power_screen_set(bool on)
             cancel_predim();
             return;
         }
+        uint64_t now = now_ms();
         g_screen_on = true;
         g_predim = false;
         g_auto_off_requested = false;
-        g_last_activity = now_ms();
-        write_fb_blank(false);
+        g_last_activity = now;
+        g_fade_active = false;
+        g_wake_frame_seen = false;
         if (g_smooth_on) {
+            /* Keep the panel dark before unblanking; the fade starts after the
+             * first post-wake frame is flushed (see shelf_power_poll). */
             write_backlight_raw(0);
-            start_fade(normal_raw(), FADE_MS);
+            write_fb_blank(false);
+            g_wake_pending = true;
+            g_wake_pending_since = now;
+            shelf_log("power: smooth wake pending (frame wait)");
         } else {
-            g_fade_active = false;
+            g_wake_pending = false;
             write_backlight_raw(normal_raw());
+            write_fb_blank(false);
         }
         return;
     }
@@ -393,6 +446,8 @@ void shelf_power_screen_set(bool on)
     g_screen_on = false;
     g_predim = false;
     g_auto_off_requested = false;
+    g_wake_pending = false;
+    g_wake_frame_seen = false;
     if (g_smooth_off) {
         start_fade(0, FADE_MS);
     } else {

@@ -26,8 +26,17 @@ bool shelf_power_smooth_on_get(void);
 void shelf_power_smooth_on_set(bool on);
 
 bool shelf_power_screen_is_on(void);
+/* True once the screen is fully off (fade finished, fb blanked) so the caller
+ * can pause display refresh while the panel is dark. */
+bool shelf_power_screen_is_blanked(void);
 void shelf_power_screen_set(bool on);
 void shelf_power_screen_toggle(void);
 void shelf_power_shutdown(void);
+
+/* Called from the display FLUSH_FINISH event.  Smooth wake waits for the first
+ * post-wake frame that was actually presented (plus a short panel settle)
+ * before ramping the backlight.  Returns true when the frame was not
+ * presented and the caller should invalidate/retry. */
+bool shelf_power_frame_flushed(bool presented);
 
 #endif

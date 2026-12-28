@@ -28,6 +28,10 @@
 #include "shelf_widgets.h"
 #include "shelf_blur.h"
 
+#ifndef HOST_PREVIEW
+#include "src/drivers/display/fb/lv_linux_fbdev.h"
+#endif
+
 #include "libs/lodepng/lodepng.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -119,6 +123,11 @@ static bool g_toast_visible;
 static uint32_t g_toast_start;
 static uint32_t g_toast_ms = 2000;
 static lv_obj_t * g_screen_off_catcher;
+static lv_display_t * g_disp;
+static bool g_refr_paused;
+static bool g_refr_frame_flushed;
+static bool g_resume_pending;
+static uint32_t g_resume_start;
 
 lv_font_t * g_font_12;
 lv_font_t * g_font_14;
@@ -643,6 +652,20 @@ static void screen_catcher_cb(lv_event_t * e)
     ui_screen_set(true);
 }
 
+static void ui_refresh_pause(bool pause)
+{
+    if (!g_disp) return;
+    lv_timer_t * rt = lv_display_get_refr_timer(g_disp);
+    if (!rt) return;
+    if (pause) {
+        lv_timer_pause(rt);
+        g_refr_paused = true;
+    } else {
+        lv_timer_resume(rt);
+        g_refr_paused = false;
+    }
+}
+
 static void ui_screen_set(bool on)
 {
     bool was_on = shelf_power_screen_is_on();
@@ -655,12 +678,29 @@ static void ui_screen_set(bool on)
     } else {
         shelf_lockscreen_show(shelf_lockscreen_is_locked());
     }
-    if (!g_screen_off_catcher) return;
-    if (on) {
-        lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(g_screen_off_catcher);
+    if (g_screen_off_catcher) {
+        if (on) {
+            lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(g_screen_off_catcher);
+        }
+    }
+    if (!on) {
+        g_resume_pending = false;
+        return;
+    }
+    if (was_on) return;
+    /* Screen-off pauses LVGL's refresh timer (see power_timer_cb).  On wake,
+     * first give the panel a short moment to finish unblanking before rendering
+     * and panning again, then invalidate so the first refreshed frame is the
+     * real wake UI. */
+    g_refr_frame_flushed = false;
+    if (g_refr_paused) {
+        g_resume_pending = true;
+        g_resume_start = lv_tick_get();
+    } else if (g_disp) {
+        lv_obj_invalidate(lv_screen_active());
     }
 }
 
@@ -1666,6 +1706,15 @@ static void power_timer_cb(lv_timer_t * t)
 {
     (void) t;
     shelf_power_poll();
+    if (g_resume_pending && lv_tick_elaps(g_resume_start) >= 60) {
+        g_resume_pending = false;
+        if (g_refr_paused) ui_refresh_pause(false);
+        if (g_disp) lv_obj_invalidate(lv_screen_active());
+    }
+    /* Once the fade is done and fb0 is blanked, stop panning while the panel
+     * is dark.  Panning into a blanked fb returns EBUSY and can leave the
+     * first post-wake frame unpresented; the refresh timer resumes on wake. */
+    if (!g_refr_paused && shelf_power_screen_is_blanked()) ui_refresh_pause(true);
 }
 
 static void ui_timer_cb(lv_timer_t * t)
@@ -1771,7 +1820,26 @@ static void ui_timer_cb(lv_timer_t * t)
 
 static void display_event_cb(lv_event_t * e)
 {
-    if (lv_event_get_code(e) == LV_EVENT_FLUSH_FINISH) g_frame_count++;
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_FLUSH_FINISH) {
+        g_frame_count++;
+        g_refr_frame_flushed = true;
+        return;
+    }
+    if (code != LV_EVENT_REFR_READY || !g_refr_frame_flushed) return;
+    g_refr_frame_flushed = false;
+    /* REFR_READY is sent once per refresh, after the last flush (the one that
+     * pans the screen).  Checking last_present_succeeded here instead of on
+     * every FLUSH_FINISH avoids treating an early partial flush as the wake
+     * frame while the full-screen pan is still pending/failed. */
+    bool presented = true;
+#ifndef HOST_PREVIEW
+    if (g_disp) presented = lv_linux_fbdev_last_present_succeeded(g_disp);
+#endif
+    if (shelf_power_frame_flushed(presented) && g_disp) {
+        shelf_log("ui: wake frame was not presented; retrying");
+        lv_obj_invalidate(lv_screen_active());
+    }
 }
 
 static void update_connectivity_icons(void)
@@ -2413,6 +2481,10 @@ void shelf_ui_init(lv_display_t * disp)
 {
     shelf_log("=== Shelf UI init: root=%s debug=%d display=%p",
               shelf_root(), shelf_debug_enabled() ? 1 : 0, (void *) disp);
+    g_disp = disp;
+    g_refr_paused = false;
+    g_refr_frame_flushed = false;
+    g_resume_pending = false;
     log_input_devices();
 
     g_font_12 = load_font("/assets/fonts/ui.ttf", 12);
@@ -2442,6 +2514,7 @@ void shelf_ui_init(lv_display_t * disp)
 
     g_scr = lv_screen_active();
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_FLUSH_FINISH, NULL);
+    lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_REFR_READY, NULL);
     build_home();
     shelf_ui_refresh_wallpaper();
     build_global_status();
