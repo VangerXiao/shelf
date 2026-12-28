@@ -13,20 +13,41 @@
 #define BACKLIGHT_DIR "/sys/class/backlight"
 #define FB_BLANK_PATH "/sys/class/graphics/fb0/blank"
 #define POWER_MIN_PERCENT 5
+#define DEFAULT_TIMEOUT_SEC 30
+#define MIN_TIMEOUT_SEC 5
+#define MAX_TIMEOUT_SEC 120
+#define FADE_MS 320
+#define PREDIM_MS 250
+#define PREDIM_HOLD_MS 2000
 
 static char g_bl_path[320];
 static int g_bl_max;
 static bool g_have_backlight;
 static int g_brightness = 62;
 static bool g_screen_on = true;
-static bool g_brightness_dirty;
+static bool g_keep_on;
+static int g_timeout_sec = DEFAULT_TIMEOUT_SEC;
+static bool g_smooth_off;
+static bool g_two_stage;
+static bool g_smooth_on;
+static bool g_predim;
+static bool g_fade_active;
+static int g_fade_from;
+static int g_fade_to;
+static uint64_t g_fade_start;
+static uint64_t g_fade_duration;
+static uint64_t g_last_activity;
+static uint64_t g_predim_since;
+static bool g_auto_off_requested;
+static bool g_dirty;
 static uint64_t g_dirty_since;
+static int g_current_raw;
 
 static uint64_t now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ll;
 }
 
 static int read_int_path(const char * path)
@@ -49,10 +70,13 @@ static void write_fb_blank(bool blank)
 
 static void write_backlight_raw(int raw)
 {
+    if (raw < 0) raw = 0;
+    if (g_bl_max > 0 && raw > g_bl_max) raw = g_bl_max;
+    g_current_raw = raw;
     if (!g_have_backlight || !g_bl_path[0]) return;
     FILE * f = fopen(g_bl_path, "w");
     if (!f) return;
-    fprintf(f, "%d\n", raw < 0 ? 0 : raw);
+    fprintf(f, "%d\n", raw);
     fclose(f);
 }
 
@@ -65,6 +89,24 @@ static int percent_to_raw(int pct)
     if (raw < 1) raw = 1;
     if (raw > g_bl_max) raw = g_bl_max;
     return raw;
+}
+
+static int normal_raw(void)
+{
+    return percent_to_raw(g_brightness);
+}
+
+static int predim_raw(void)
+{
+    int pct = g_brightness / 5;
+    if (pct < POWER_MIN_PERCENT) pct = POWER_MIN_PERCENT;
+    return percent_to_raw(pct);
+}
+
+static void mark_dirty(void)
+{
+    g_dirty = true;
+    g_dirty_since = now_ms();
 }
 
 static void probe_backlight(void)
@@ -106,14 +148,19 @@ static void load_brightness_cfg(void)
     while (fgets(line, sizeof(line), f)) {
         char * nl = strpbrk(line, "\r\n");
         if (nl) *nl = '\0';
-        if (strncmp(line, "brightness=", 11) == 0) {
-            int v = atoi(line + 11);
-            if (v < POWER_MIN_PERCENT) v = POWER_MIN_PERCENT;
-            if (v > 100) v = 100;
-            g_brightness = v;
-        }
+        if (strncmp(line, "brightness=", 11) == 0) g_brightness = atoi(line + 11);
+        else if (strncmp(line, "keep_on=", 8) == 0) g_keep_on = atoi(line + 8) != 0;
+        else if (strncmp(line, "timeout_sec=", 12) == 0) g_timeout_sec = atoi(line + 12);
+        else if (strncmp(line, "smooth_off=", 11) == 0) g_smooth_off = atoi(line + 11) != 0;
+        else if (strncmp(line, "two_stage=", 10) == 0) g_two_stage = atoi(line + 10) != 0;
+        else if (strncmp(line, "smooth_on=", 10) == 0) g_smooth_on = atoi(line + 10) != 0;
     }
     fclose(f);
+
+    if (g_brightness < POWER_MIN_PERCENT) g_brightness = POWER_MIN_PERCENT;
+    if (g_brightness > 100) g_brightness = 100;
+    if (g_timeout_sec < MIN_TIMEOUT_SEC) g_timeout_sec = MIN_TIMEOUT_SEC;
+    if (g_timeout_sec > MAX_TIMEOUT_SEC) g_timeout_sec = MAX_TIMEOUT_SEC;
 }
 
 static void save_brightness_cfg(void)
@@ -123,11 +170,50 @@ static void save_brightness_cfg(void)
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE * f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# shelf display\nbrightness=%d\n", g_brightness);
+    fprintf(f, "# shelf display\nbrightness=%d\nkeep_on=%d\ntimeout_sec=%d\n"
+               "smooth_off=%d\ntwo_stage=%d\nsmooth_on=%d\n",
+            g_brightness, g_keep_on ? 1 : 0, g_timeout_sec,
+            g_smooth_off ? 1 : 0, g_two_stage ? 1 : 0, g_smooth_on ? 1 : 0);
     fflush(f);
     fclose(f);
     rename(tmp, path);
-    g_brightness_dirty = false;
+    g_dirty = false;
+}
+
+static void start_fade(int target, uint64_t duration)
+{
+    g_fade_from = g_current_raw;
+    g_fade_to = target;
+    g_fade_start = now_ms();
+    g_fade_duration = duration;
+    g_fade_active = duration > 0 && g_fade_from != g_fade_to;
+    if (!g_fade_active) {
+        write_backlight_raw(target);
+        if (target == 0 && !g_screen_on) write_fb_blank(true);
+    }
+}
+
+static void fade_tick(uint64_t now)
+{
+    if (!g_fade_active) return;
+    if (now - g_fade_start >= g_fade_duration) {
+        int target = g_fade_to;
+        g_fade_active = false;
+        write_backlight_raw(target);
+        if (target == 0 && !g_screen_on) write_fb_blank(true);
+        return;
+    }
+    int64_t span = (int64_t) g_fade_to - (int64_t) g_fade_from;
+    int64_t elapsed = (int64_t) (now - g_fade_start);
+    int raw = g_fade_from + (int) (span * elapsed / (int64_t) g_fade_duration);
+    write_backlight_raw(raw);
+}
+
+static void cancel_predim(void)
+{
+    if (!g_predim) return;
+    g_predim = false;
+    start_fade(normal_raw(), 220);
 }
 
 void shelf_power_init(void)
@@ -135,17 +221,49 @@ void shelf_power_init(void)
     probe_backlight();
     load_brightness_cfg();
     g_screen_on = true;
-    g_brightness_dirty = false;
-    if (g_have_backlight && g_screen_on)
-        write_backlight_raw(percent_to_raw(g_brightness));
+    g_predim = false;
+    g_fade_active = false;
+    g_auto_off_requested = false;
+    g_last_activity = now_ms();
     write_fb_blank(false);
+    write_backlight_raw(normal_raw());
 }
 
 void shelf_power_poll(void)
 {
-    if (g_brightness_dirty && now_ms() - g_dirty_since >= 800) {
-        save_brightness_cfg();
+    uint64_t now = now_ms();
+    fade_tick(now);
+
+    if (g_screen_on && !g_keep_on && !g_predim && !g_fade_active &&
+        !g_auto_off_requested && g_timeout_sec > 0 &&
+        now - g_last_activity >= (uint64_t) g_timeout_sec * 1000ull) {
+        if (g_smooth_off && g_two_stage) {
+            g_predim = true;
+            g_predim_since = now;
+            start_fade(predim_raw(), PREDIM_MS);
+        } else {
+            g_auto_off_requested = true;
+        }
     }
+    if (g_predim && now - g_predim_since >= PREDIM_HOLD_MS) {
+        g_predim = false;
+        g_auto_off_requested = true;
+    }
+    if (g_dirty && now - g_dirty_since >= 800) save_brightness_cfg();
+}
+
+void shelf_power_activity(void)
+{
+    g_last_activity = now_ms();
+    g_auto_off_requested = false;
+    cancel_predim();
+}
+
+bool shelf_power_take_screen_off_request(void)
+{
+    if (!g_auto_off_requested) return false;
+    g_auto_off_requested = false;
+    return true;
 }
 
 int shelf_power_brightness_get(void)
@@ -158,13 +276,90 @@ void shelf_power_brightness_set(int percent)
     if (percent < POWER_MIN_PERCENT) percent = POWER_MIN_PERCENT;
     if (percent > 100) percent = 100;
     g_brightness = percent;
-    if (g_screen_on) {
-        write_backlight_raw(percent_to_raw(g_brightness));
-        if (g_have_backlight) {
-            g_brightness_dirty = true;
-            g_dirty_since = now_ms();
+    mark_dirty();
+    if (!g_screen_on) return;
+    if (g_predim) {
+        start_fade(predim_raw(), PREDIM_MS);
+    } else if (g_fade_active) {
+        g_fade_to = normal_raw();
+    } else {
+        write_backlight_raw(normal_raw());
+    }
+}
+
+bool shelf_power_keep_on_get(void)
+{
+    return g_keep_on;
+}
+
+void shelf_power_keep_on_set(bool on)
+{
+    g_keep_on = on;
+    if (on) {
+        g_auto_off_requested = false;
+        cancel_predim();
+    }
+    mark_dirty();
+}
+
+int shelf_power_timeout_get(void)
+{
+    return g_timeout_sec;
+}
+
+void shelf_power_timeout_set(int seconds)
+{
+    if (seconds < MIN_TIMEOUT_SEC) seconds = MIN_TIMEOUT_SEC;
+    if (seconds > MAX_TIMEOUT_SEC) seconds = MAX_TIMEOUT_SEC;
+    g_timeout_sec = seconds;
+    g_last_activity = now_ms();
+    mark_dirty();
+}
+
+bool shelf_power_smooth_off_get(void)
+{
+    return g_smooth_off;
+}
+
+void shelf_power_smooth_off_set(bool on)
+{
+    g_smooth_off = on;
+    if (!on) {
+        cancel_predim();
+        if (!g_screen_on && g_fade_active) {
+            g_fade_active = false;
+            write_backlight_raw(0);
+            write_fb_blank(true);
         }
     }
+    mark_dirty();
+}
+
+bool shelf_power_two_stage_get(void)
+{
+    return g_two_stage;
+}
+
+void shelf_power_two_stage_set(bool on)
+{
+    g_two_stage = on;
+    if (!on) cancel_predim();
+    mark_dirty();
+}
+
+bool shelf_power_smooth_on_get(void)
+{
+    return g_smooth_on;
+}
+
+void shelf_power_smooth_on_set(bool on)
+{
+    g_smooth_on = on;
+    if (!on && g_screen_on && g_fade_active) {
+        g_fade_active = false;
+        write_backlight_raw(normal_raw());
+    }
+    mark_dirty();
 }
 
 bool shelf_power_screen_is_on(void)
@@ -174,18 +369,36 @@ bool shelf_power_screen_is_on(void)
 
 void shelf_power_screen_set(bool on)
 {
-    if (on == g_screen_on) return;
-    g_screen_on = on;
     if (on) {
+        if (g_screen_on) {
+            cancel_predim();
+            return;
+        }
+        g_screen_on = true;
+        g_predim = false;
+        g_auto_off_requested = false;
+        g_last_activity = now_ms();
         write_fb_blank(false);
-        write_backlight_raw(percent_to_raw(g_brightness));
+        if (g_smooth_on) {
+            write_backlight_raw(0);
+            start_fade(normal_raw(), FADE_MS);
+        } else {
+            g_fade_active = false;
+            write_backlight_raw(normal_raw());
+        }
+        return;
+    }
+
+    if (!g_screen_on) return;
+    g_screen_on = false;
+    g_predim = false;
+    g_auto_off_requested = false;
+    if (g_smooth_off) {
+        start_fade(0, FADE_MS);
     } else {
+        g_fade_active = false;
         write_backlight_raw(0);
         write_fb_blank(true);
-        if (g_have_backlight) {
-            g_brightness_dirty = true;
-            g_dirty_since = now_ms();
-        }
     }
 }
 
@@ -197,7 +410,8 @@ void shelf_power_screen_toggle(void)
 void shelf_power_shutdown(void)
 {
     shelf_log("power: shutdown requested");
-    if (g_have_backlight) write_backlight_raw(0);
+    g_fade_active = false;
+    write_backlight_raw(0);
     save_brightness_cfg();
     sync();
 #ifndef HOST_PREVIEW

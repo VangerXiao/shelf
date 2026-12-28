@@ -507,6 +507,51 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "settings-volume") == 0 ||
+        strcmp(only, "settings-volume-scrolled") == 0 ||
+        strcmp(only, "settings-gain") == 0 ||
+        strcmp(only, "settings-gain-ultra") == 0 ||
+        strcmp(only, "settings-display") == 0 ||
+        strcmp(only, "settings-display-scrolled") == 0 ||
+        strcmp(only, "settings-display-smooth") == 0) {
+        bool display = strncmp(only, "settings-display", 16) == 0;
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        if (display) {
+            click_label("显示和亮度");
+        } else {
+            open_settings_item("声音", "音频输出");
+            click_label("系统音量");
+            advance(600);
+            if (strncmp(only, "settings-gain", 13) == 0) {
+                click_label("增益模式");
+                advance(600);
+                if (strcmp(only, "settings-gain-ultra") == 0) click_label("超低");
+            }
+        }
+        advance(800);
+        if (strcmp(only, "settings-volume-scrolled") == 0)
+            shelf_settings_preview_scroll(520);
+        else if (strcmp(only, "settings-display-scrolled") == 0)
+            shelf_settings_preview_scroll(420);
+        else if (strcmp(only, "settings-display-smooth") == 0) {
+            click_label("平滑熄屏");
+            advance(500);
+            shelf_settings_preview_scroll(420);
+        }
+        advance(500);
+        save(dir, strcmp(only, "settings-volume") == 0 ? "settings_volume.raw" :
+                   strcmp(only, "settings-volume-scrolled") == 0 ? "settings_volume_scrolled.raw" :
+                   strcmp(only, "settings-gain") == 0 ? "settings_gain.raw" :
+                   strcmp(only, "settings-gain-ultra") == 0 ? "settings_gain_ultra.raw" :
+                   strcmp(only, "settings-display") == 0 ? "settings_display.raw" :
+                   strcmp(only, "settings-display-scrolled") == 0 ? "settings_display_scrolled.raw" :
+                                                                    "settings_display_smooth.raw");
+        return 0;
+    }
+
     if (strcmp(only, "settings-scrolled") == 0) {
         shelf_preview_show_page(0);
         advance(200);

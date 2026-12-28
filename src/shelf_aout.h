@@ -1,6 +1,7 @@
 #ifndef SHELF_AOUT_H
 #define SHELF_AOUT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define SHELF_AOUT_MAX_DEVICES 4
@@ -28,6 +29,10 @@ void shelf_aout_close(shelf_aout_t * a);
  * when the hardware volume controls were written, 0 when unavailable. Raw 0
  * is the loudest setting; higher values attenuate. */
 int shelf_aout_set_volume_raw(int card, int raw);
+
+/* Selects the CS43131 headphone output stage. Low uses the low-impedance
+ * setting for sensitive IEMs; high uses the stock full-level setting. */
+int shelf_aout_set_headphone_level(bool low);
 
 /* Enables the USB port's dual-role/host capability when the board exposes a
  * controllable Type-C role (R1 TCS1421). Safe to call repeatedly; no-op on

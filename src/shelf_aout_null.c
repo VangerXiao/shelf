@@ -86,6 +86,12 @@ int shelf_aout_set_volume_raw(int card, int raw)
     return card == 0 ? 1 : 0;
 }
 
+int shelf_aout_set_headphone_level(bool low)
+{
+    (void) low;
+    return 1;
+}
+
 void shelf_aout_prepare_host_mode(void)
 {
 }

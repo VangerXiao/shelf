@@ -13,9 +13,20 @@
 
 #define SHELF_AUDIOC_PROTO_VERSION 1
 
+enum {
+    SHELF_GAIN_ULTRA_LOW = 0,
+    SHELF_GAIN_STANDARD = 1,
+    SHELF_GAIN_HIGH = 2,
+};
+
 typedef struct {
     int version;
     int volume;        /* 0..100 */
+    int max_volume;    /* hard cap for volume and volume keys, 0..100 */
+    bool boot_fixed;
+    int boot_volume;   /* 0..max_volume */
+    int gain_mode;     /* SHELF_GAIN_* */
+    int volume_step;   /* physical key step, 1..5 */
     bool muted;
     char output[32];   /* internal or usb_dac */
     bool usb_dac;      /* a USB DAC is currently detected */

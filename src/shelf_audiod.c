@@ -44,18 +44,26 @@
 #include <unistd.h>
 
 #define DEFAULT_VOLUME 60
+#define DEFAULT_VOLUME_STEP 5
 #define HW_VOLUME_MAX_RAW 230
+#define HW_VOLUME_DB_PER_STEP 0.34
 #define PERIOD_FRAMES 1024
 #define MAX_PENDING_FRAMES (PERIOD_FRAMES * 4)
 
 typedef struct {
     int volume;
+    int max_volume;
+    bool boot_fixed;
+    int boot_volume;
+    int gain_mode;
+    int volume_step;
     bool muted;
     int use_sw_gain;
     int sw_gain_percent;
     char output[32];
     char output_pref[32];
     char output_cfg_path[PATH_MAX];
+    char volume_cfg_path[PATH_MAX];
     bool usb_present;
     int usb_card;
     char usb_label[64];
@@ -89,13 +97,32 @@ static uint64_t monotonic_ms(void)
     return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
 }
 
+static int gain_mode_attenuation_raw(void)
+{
+    if (g.gain_mode == SHELF_GAIN_ULTRA_LOW) return 24;
+    if (g.gain_mode == SHELF_GAIN_STANDARD) return 12;
+    return 0;
+}
+
+static const char * gain_mode_name(void)
+{
+    if (g.gain_mode == SHELF_GAIN_ULTRA_LOW) return "ultra_low";
+    if (g.gain_mode == SHELF_GAIN_HIGH) return "high";
+    return "standard";
+}
+
 static int volume_percent_to_raw(int percent)
 {
-    if (percent <= 0) return HW_VOLUME_MAX_RAW;
-    if (percent >= 100) return 0;
-    double v = (double) percent / 100.0;
-    double db = -70.0 * (1.0 - pow(v, 0.53));
-    int raw = (int) lround(-db / 0.34);
+    int raw;
+    if (percent <= 0) {
+        raw = HW_VOLUME_MAX_RAW;
+    } else {
+        if (percent >= 100) percent = 100;
+        double v = (double) percent / 100.0;
+        double db = -70.0 * (1.0 - pow(v, 0.53));
+        raw = (int) lround(-db / HW_VOLUME_DB_PER_STEP);
+    }
+    raw += gain_mode_attenuation_raw();
     if (raw < 0) raw = 0;
     if (raw > HW_VOLUME_MAX_RAW) raw = HW_VOLUME_MAX_RAW;
     return raw;
@@ -105,13 +132,23 @@ static int volume_percent_to_raw(int percent)
 static int volume_percent_to_sw_gain(int percent)
 {
     if (percent <= 0) return 0;
-    if (percent >= 100) return 100;
+    if (percent >= 100) percent = 100;
     double v = (double) percent / 100.0;
     double db = -70.0 * (1.0 - pow(v, 0.53));
     int gain = (int) lround(pow(10.0, db / 20.0) * 100.0);
+    double mode_db = -(double) gain_mode_attenuation_raw() * HW_VOLUME_DB_PER_STEP;
+    gain = (int) lround((double) gain * pow(10.0, mode_db / 20.0));
     if (gain < 0) gain = 0;
     if (gain > 100) gain = 100;
     return gain;
+}
+
+static void apply_gain_mode(void)
+{
+    bool low = g.gain_mode != SHELF_GAIN_HIGH;
+    int ok = shelf_aout_set_headphone_level(low);
+    shelf_log("gain: mode=%s, headphone-level=%s%s", gain_mode_name(),
+              low ? "low" : "high", ok ? "" : " (unavailable)");
 }
 
 static void apply_volume(void)
@@ -122,8 +159,8 @@ static void apply_volume(void)
     int hw = strcmp(g.output, "internal") == 0 ? shelf_aout_set_volume_raw(0, raw) : 0;
     g.use_sw_gain = hw ? 0 : 1;
     g.sw_gain_percent = hw ? 100 : volume_percent_to_sw_gain(g.volume);
-    shelf_log("volume: %d%% -> raw %d, hardware=%s, software-gain=%d%%%s",
-              g.volume, raw, hw ? "yes" : "no", g.sw_gain_percent,
+    shelf_log("volume: %d%% (max %d%%) -> raw %d, hardware=%s, software-gain=%d%%%s",
+              g.volume, g.max_volume, raw, hw ? "yes" : "no", g.sw_gain_percent,
               g.muted ? " (muted)" : "");
 }
 
@@ -242,6 +279,11 @@ static void write_state(void)
     if (!f) return;
     fprintf(f, "version=%d\n", SHELF_AUDIOC_PROTO_VERSION);
     fprintf(f, "volume=%d\n", g.volume);
+    fprintf(f, "max_volume=%d\n", g.max_volume);
+    fprintf(f, "boot_fixed=%d\n", g.boot_fixed ? 1 : 0);
+    fprintf(f, "boot_volume=%d\n", g.boot_volume);
+    fprintf(f, "gain_mode=%d\n", g.gain_mode);
+    fprintf(f, "volume_step=%d\n", g.volume_step);
     fprintf(f, "muted=%d\n", g.muted ? 1 : 0);
     fprintf(f, "output=%s\n", g.output);
     fprintf(f, "usb_dac=%d\n", g.usb_present ? 1 : 0);
@@ -589,6 +631,55 @@ static int clamp_int_range(int v, int lo, int hi)
     return v;
 }
 
+static void save_volume_cfg(void)
+{
+    if (!g.volume_cfg_path[0]) return;
+    char tmp[PATH_MAX + 8];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", g.volume_cfg_path) >= (int) sizeof(tmp))
+        return;
+    FILE * f = fopen(tmp, "w");
+    if (!f) {
+        shelf_log("cannot write %s: %s", g.volume_cfg_path, strerror(errno));
+        return;
+    }
+    fprintf(f, "# shelf system volume\nvolume=%d\nmax_volume=%d\nboot_fixed=%d\n"
+               "boot_volume=%d\ngain_mode=%d\nvolume_step=%d\n",
+            g.volume, g.max_volume, g.boot_fixed ? 1 : 0, g.boot_volume,
+            g.gain_mode, g.volume_step);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (rename(tmp, g.volume_cfg_path) != 0)
+        shelf_log("cannot write %s: %s", g.volume_cfg_path, strerror(errno));
+}
+
+static void load_volume_cfg(void)
+{
+    FILE * f = fopen(g.volume_cfg_path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char * nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        if (strncmp(line, "volume=", 7) == 0) g.volume = atoi(line + 7);
+        else if (strncmp(line, "max_volume=", 11) == 0) g.max_volume = atoi(line + 11);
+        else if (strncmp(line, "boot_fixed=", 11) == 0) g.boot_fixed = atoi(line + 11) != 0;
+        else if (strncmp(line, "boot_volume=", 12) == 0) g.boot_volume = atoi(line + 12);
+        else if (strncmp(line, "gain_mode=", 10) == 0) g.gain_mode = atoi(line + 10);
+        else if (strncmp(line, "volume_step=", 12) == 0) g.volume_step = atoi(line + 12);
+    }
+    fclose(f);
+
+    g.max_volume = clamp_int_range(g.max_volume, 0, 100);
+    g.volume = clamp_int_range(g.volume, 0, g.max_volume);
+    g.boot_volume = clamp_int_range(g.boot_volume, 0, g.max_volume);
+    if (g.gain_mode < SHELF_GAIN_ULTRA_LOW || g.gain_mode > SHELF_GAIN_HIGH)
+        g.gain_mode = SHELF_GAIN_STANDARD;
+    g.volume_step = clamp_int_range(g.volume_step, 1, 5);
+    if (g.boot_fixed) g.volume = g.boot_volume;
+}
+
 static float clamp_float_range(float v, float lo, float hi)
 {
     if (v < lo) return lo;
@@ -617,23 +708,60 @@ static void handle_ctl_line(int fd, char * line)
 
     if (strcmp(cmd, "get_status") == 0) {
         reply_line(fd,
-                   "ok version=%d volume=%d muted=%d output=%s usb_dac=%d eq_enabled=%d "
+                   "ok version=%d volume=%d max_volume=%d boot_fixed=%d boot_volume=%d "
+                   "gain_mode=%d volume_step=%d muted=%d output=%s usb_dac=%d eq_enabled=%d "
                    "eq_preset=%d streaming=%d rate=%u source=%s",
-                   SHELF_AUDIOC_PROTO_VERSION, g.volume, g.muted ? 1 : 0,
-                   g.output, g.usb_present ? 1 : 0, g.eq.enabled ? 1 : 0, g.eq.preset,
-                   g.client_fd >= 0 ? 1 : 0,
+                   SHELF_AUDIOC_PROTO_VERSION, g.volume, g.max_volume,
+                   g.boot_fixed ? 1 : 0, g.boot_volume, g.gain_mode, g.volume_step,
+                   g.muted ? 1 : 0, g.output, g.usb_present ? 1 : 0, g.eq.enabled ? 1 : 0,
+                   g.eq.preset, g.client_fd >= 0 ? 1 : 0,
                    g.client_fd >= 0 ? g.rate : 0u,
                    g.client_fd >= 0 ? g.client_app : "");
     } else if (strncmp(cmd, "set_volume ", 11) == 0) {
-        int v = atoi(cmd + 11);
-        if (v < 0) v = 0;
-        if (v > 100) v = 100;
+        int v = clamp_int_range(atoi(cmd + 11), 0, g.max_volume);
         if (v != g.volume) {
             g.volume = v;
             apply_volume();
+            save_volume_cfg();
             write_state();
         }
         reply_line(fd, "ok volume=%d", g.volume);
+    } else if (strncmp(cmd, "set_max_volume ", 15) == 0) {
+        g.max_volume = clamp_int_range(atoi(cmd + 15), 0, 100);
+        g.volume = clamp_int_range(g.volume, 0, g.max_volume);
+        g.boot_volume = clamp_int_range(g.boot_volume, 0, g.max_volume);
+        apply_volume();
+        save_volume_cfg();
+        write_state();
+        reply_line(fd, "ok max_volume=%d volume=%d boot_volume=%d",
+                   g.max_volume, g.volume, g.boot_volume);
+    } else if (strncmp(cmd, "set_boot_fixed ", 15) == 0) {
+        g.boot_fixed = atoi(cmd + 15) != 0;
+        save_volume_cfg();
+        write_state();
+        reply_line(fd, "ok boot_fixed=%d", g.boot_fixed ? 1 : 0);
+    } else if (strncmp(cmd, "set_boot_volume ", 16) == 0) {
+        g.boot_volume = clamp_int_range(atoi(cmd + 16), 0, g.max_volume);
+        save_volume_cfg();
+        write_state();
+        reply_line(fd, "ok boot_volume=%d", g.boot_volume);
+    } else if (strncmp(cmd, "set_gain_mode ", 14) == 0) {
+        int mode = atoi(cmd + 14);
+        if (mode < SHELF_GAIN_ULTRA_LOW || mode > SHELF_GAIN_HIGH) {
+            reply_line(fd, "err bad_gain_mode");
+        } else {
+            g.gain_mode = mode;
+            apply_gain_mode();
+            apply_volume();
+            save_volume_cfg();
+            write_state();
+            reply_line(fd, "ok gain_mode=%d", g.gain_mode);
+        }
+    } else if (strncmp(cmd, "set_volume_step ", 16) == 0) {
+        g.volume_step = clamp_int_range(atoi(cmd + 16), 1, 5);
+        save_volume_cfg();
+        write_state();
+        reply_line(fd, "ok volume_step=%d", g.volume_step);
     } else if (strncmp(cmd, "set_mute ", 9) == 0) {
         g.muted = atoi(cmd + 9) != 0;
         shelf_log("mute: %s", g.muted ? "on" : "off");
@@ -1017,10 +1145,18 @@ int main(void)
     memset(&g, 0, sizeof(g));
     g.client_fd = -1;
     g.volume = DEFAULT_VOLUME;
+    g.max_volume = 100;
+    g.boot_volume = DEFAULT_VOLUME;
+    g.gain_mode = SHELF_GAIN_STANDARD;
+    g.volume_step = DEFAULT_VOLUME_STEP;
     snprintf(g.output_pref, sizeof(g.output_pref), "internal");
     snprintf(g.output, sizeof(g.output), "internal");
 
     shelf_log("=== shelf-audiod starting (root=%s)", shelf_root());
+
+    shelf_path(g.volume_cfg_path, sizeof(g.volume_cfg_path), "/volume.cfg");
+    load_volume_cfg();
+    apply_gain_mode();
 
     shelf_path(g.output_cfg_path, sizeof(g.output_cfg_path), "/output.cfg");
     load_output_cfg();

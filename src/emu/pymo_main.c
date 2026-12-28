@@ -394,9 +394,11 @@ static void volume_step(int delta)
 {
     shelf_audioc_state_t st;
     if (!shelf_audioc_read_state(&st)) return;
-    int v = st.volume + delta;
+    int step = st.volume_step >= 1 && st.volume_step <= 5 ? st.volume_step : 5;
+    int max = st.max_volume >= 0 && st.max_volume <= 100 ? st.max_volume : 100;
+    int v = st.volume + (delta > 0 ? step : -step);
     if (v < 0) v = 0;
-    if (v > 100) v = 100;
+    if (v > max) v = max;
     shelf_audioc_command("set_volume %d", v);
 }
 

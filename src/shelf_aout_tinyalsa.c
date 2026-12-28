@@ -24,6 +24,7 @@
 #define AOUT_PERIOD_SIZE 1024
 #define AOUT_PERIOD_COUNT 4
 #define TCS1421_CFG_PATH "/sys/devices/platform/tcs1421/tcs1421_cfg"
+#define CS43131_GAIN_REG_PATH "/sys/bus/i2c/devices/3-0030/write_reg_val"
 
 struct shelf_aout {
     struct pcm * pcm;
@@ -519,6 +520,16 @@ void shelf_aout_prepare_host_mode(void)
         shelf_log("audio: usb role %s -> NormalDRP", mode);
     else
         shelf_log("audio: usb role change to NormalDRP failed");
+}
+
+int shelf_aout_set_headphone_level(bool low)
+{
+    FILE * f = fopen(CS43131_GAIN_REG_PATH, "w");
+    if (!f) return 0;
+    bool ok = fputs(low ? "080000 11" : "080000 31", f) >= 0;
+    if (fflush(f) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    return ok;
 }
 
 int shelf_aout_set_volume_raw(int card, int raw)

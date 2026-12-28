@@ -114,6 +114,10 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     snprintf(out->output, sizeof(out->output), "internal");
+    out->max_volume = 100;
+    out->boot_volume = 60;
+    out->gain_mode = SHELF_GAIN_STANDARD;
+    out->volume_step = 5;
     FILE * f = fopen(SHELF_AUDIOD_STATE, "r");
     if (!f) return false;
 
@@ -131,6 +135,11 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
             out->version = atoi(val);
             have_version = true;
         } else if (strcmp(key, "volume") == 0) out->volume = atoi(val);
+        else if (strcmp(key, "max_volume") == 0) out->max_volume = atoi(val);
+        else if (strcmp(key, "boot_fixed") == 0) out->boot_fixed = atoi(val) != 0;
+        else if (strcmp(key, "boot_volume") == 0) out->boot_volume = atoi(val);
+        else if (strcmp(key, "gain_mode") == 0) out->gain_mode = atoi(val);
+        else if (strcmp(key, "volume_step") == 0) out->volume_step = atoi(val);
         else if (strcmp(key, "muted") == 0) out->muted = atoi(val) != 0;
         else if (strcmp(key, "output") == 0)
             snprintf(out->output, sizeof(out->output), "%s", val);

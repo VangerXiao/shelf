@@ -628,9 +628,16 @@ static void home_control_center_cb(lv_event_t * e)
     shelf_drawer_open();
 }
 
+static void input_activity_cb(lv_event_t * e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) return;
+    shelf_power_activity();
+}
+
 static void screen_catcher_cb(lv_event_t * e)
 {
     (void) e;
+    shelf_power_activity();
     ui_screen_set(true);
 }
 
@@ -680,6 +687,7 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
 {
     (void) user;
     if (!ev) return;
+    shelf_power_activity();
     /* While the screen is off any key only wakes it and is consumed. */
     if (!shelf_power_screen_is_on()) {
         ui_screen_set(true);
@@ -712,12 +720,17 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
     case SHELF_ACT_VOL_DOWN: {
         shelf_audioc_state_t st;
         int cur = 60;
-        if (shelf_audioc_read_state(&st) && st.volume >= 0 && st.volume <= 100)
-            cur = st.volume;
-        int step = ev->hold ? (ev->repeat > 0 ? ev->repeat * 2 : 2) : 5;
+        int max = 100;
+        int key_step = 5;
+        if (shelf_audioc_read_state(&st)) {
+            if (st.volume >= 0 && st.volume <= 100) cur = st.volume;
+            if (st.max_volume >= 0 && st.max_volume <= 100) max = st.max_volume;
+            if (st.volume_step >= 1 && st.volume_step <= 5) key_step = st.volume_step;
+        }
+        int step = ev->hold ? (ev->repeat > 0 ? ev->repeat * 2 : 2) : key_step;
         int nv = cur + (ev->action == SHELF_ACT_VOL_UP ? step : -step);
         if (nv < 0) nv = 0;
-        if (nv > 100) nv = 100;
+        if (nv > max) nv = max;
         shelf_audioc_command("set_volume %d", nv);
         shelf_vol_hud_on_key(nv);
         break;
@@ -1616,12 +1629,18 @@ static void update_clock(void)
     }
 }
 
+static void power_timer_cb(lv_timer_t * t)
+{
+    (void) t;
+    shelf_power_poll();
+}
+
 static void ui_timer_cb(lv_timer_t * t)
 {
     (void) t;
     update_clock();
     shelf_widgets_tick();
-    shelf_power_poll();
+    if (shelf_power_take_screen_off_request()) ui_screen_set(false);
     shelf_dlna_poll();
     shelf_airplay_poll();
     shelf_bt_poll();
@@ -2283,6 +2302,7 @@ static void build_home(void)
 
     update_clock();
     lv_timer_create(ui_timer_cb, 250, NULL);
+    lv_timer_create(power_timer_cb, 16, NULL);
     shelf_log("home built: %d apps, %d pages, dock=%d", g_app_count, g_page_count, g_dock_count);
 }
 
@@ -2373,6 +2393,9 @@ void shelf_ui_init(lv_display_t * disp)
 
     shelf_apps_scan();
     shelf_power_init();
+    for (lv_indev_t * indev = lv_indev_get_next(NULL); indev;
+         indev = lv_indev_get_next(indev))
+        lv_indev_add_event_cb(indev, input_activity_cb, LV_EVENT_ALL, NULL);
     shelf_battery_init();
     shelf_keys_init();
     shelf_clock_init();

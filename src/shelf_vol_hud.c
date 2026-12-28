@@ -228,6 +228,10 @@ static void touch_apply_point(const lv_point_t * p)
     int nv = (bot - y) * 100 / (bot - top);
     if (nv < 0) nv = 0;
     if (nv > 100) nv = 100;
+    shelf_audioc_state_t st;
+    if (shelf_audioc_read_state(&st) && st.max_volume >= 0 && st.max_volume <= 100 &&
+        nv > st.max_volume)
+        nv = st.max_volume;
     g_volume = nv;
     hud_apply_collapse(g_collapse_t);
     if (nv != g_last_sent_vol) {
