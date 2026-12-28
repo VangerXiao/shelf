@@ -132,6 +132,7 @@ bool shelf_pymo_launch(const char * gamedir)
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    if (strcmp(run, "/tmp/shelf-pymo") == 0) unlink(run);
     shelf_keys_flush();
     shelf_log("pymo: emulator exited status=0x%x", status);
 

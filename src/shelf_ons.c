@@ -145,6 +145,7 @@ bool shelf_ons_launch(const char * gamedir)
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    if (strcmp(run, "/tmp/shelf-ons") == 0) unlink(run);
     shelf_keys_flush();
     shelf_log("ons: emulator exited status=0x%x", status);
 

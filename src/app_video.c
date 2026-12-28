@@ -947,6 +947,8 @@ static void app_tick(void)
 static void app_destroy(void)
 {
     video_stop_worker();
+    /* Reclaim the thumbnail helper's tmpfs copy too. */
+    unlink("/tmp/shelf-video");
     if (g_timer) {
         lv_timer_delete(g_timer);
         g_timer = NULL;

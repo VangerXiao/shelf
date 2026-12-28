@@ -133,6 +133,8 @@ bool shelf_video_launch(const char * path)
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    /* The tmpfs copy is only needed while the player runs; reclaim the RAM. */
+    unlink(run);
     shelf_keys_flush();
     shelf_log("video: player exited status=0x%x", status);
     /* Swallow any touch events queued while the player owned the panel so the
