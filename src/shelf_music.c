@@ -92,9 +92,22 @@ typedef struct {
     uint64_t saved_pos_ms;
     char title[256];
     char error[256];
+    bool stream_mode;
+    char stream_path[SHELF_PATH_LEN];
+    char stream_done[SHELF_PATH_LEN];
+    uint64_t stream_expected_bytes;
     shelf_track_t * tracks;
     int capacity;
 } daemon_t;
+
+typedef struct {
+    int fd;
+    char done_path[SHELF_PATH_LEN];
+    uint64_t pos;
+    uint64_t expected_size;
+    daemon_t * d;
+    int gen;
+} prog_stream_t;
 
 typedef struct {
     char path[SHELF_PATH_LEN];
@@ -107,6 +120,7 @@ static bool g_play_counts_loaded;
 
 typedef struct {
     int type; /* 1 wav, 2 flac, 3 mp3, 4 aac, 5 m4a, 6 opus, 7 vorbis, 8 aiff, 9 alac */
+    prog_stream_t * prog;
     drwav wav;
     drflac * flac;
     drmp3 mp3;
@@ -374,7 +388,7 @@ static void save_config(daemon_t * d)
         have_track = true;
         snprintf(last_path, sizeof(last_path), "%s", d->tracks[d->track].path);
         last_start = d->tracks[d->track].start_ms;
-        if (d->state != SHELF_AUDIO_STOPPED) last_pos = d->position_ms;
+        if (!d->stream_mode && d->state != SHELF_AUDIO_STOPPED) last_pos = d->position_ms;
     }
     pthread_mutex_unlock(&d->lock);
 
@@ -586,13 +600,271 @@ static void decoder_close(decoder_t * dec)
     else if (dec->type == 6 && dec->opus) opus_close(dec->opus);
 #endif
     free(dec->tmp);
+    if (dec->prog) {
+        if (dec->prog->fd >= 0) close(dec->prog->fd);
+        free(dec->prog);
+    }
     memset(dec, 0, sizeof(*dec));
 }
 
-static bool decoder_open(decoder_t * dec, const char * path)
+static bool prog_aborted(const prog_stream_t * p)
+{
+    if (!p || !p->d) return false;
+    pthread_mutex_lock(&p->d->lock);
+    bool stop = p->d->quit || p->d->generation != p->gen ||
+                p->d->state == SHELF_AUDIO_STOPPED;
+    pthread_mutex_unlock(&p->d->lock);
+    return stop;
+}
+
+static size_t prog_read_common(prog_stream_t * p, void * out, size_t want)
+{
+    if (!p || p->fd < 0 || !out || want == 0) return 0;
+    uint8_t * dst = (uint8_t *) out;
+    size_t got = 0;
+    int stall_ms = 0;
+    while (got < want) {
+        if (prog_aborted(p)) break;
+        ssize_t n = pread(p->fd, dst + got, want - got, (off_t) p->pos);
+        if (n > 0) {
+            got += (size_t) n;
+            p->pos += (uint64_t) n;
+            stall_ms = 0;
+            continue;
+        }
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        /* n == 0: check if the downloader finished writing. */
+        bool done = (p->done_path[0] == '\0' || access(p->done_path, F_OK) == 0);
+        if (done) {
+            /* One last read after seeing the done marker in case bytes were flushed
+             * right before the marker was created. */
+            ssize_t n2 = pread(p->fd, dst + got, want - got, (off_t) p->pos);
+            if (n2 > 0) {
+                got += (size_t) n2;
+                p->pos += (uint64_t) n2;
+                continue;
+            }
+            break;
+        }
+        if (stall_ms >= 20000) {
+            shelf_log("stream: read stalled at offset %llu", (unsigned long long) p->pos);
+            break;
+        }
+        usleep(25000);
+        stall_ms += 25;
+    }
+    return got;
+}
+
+static bool prog_seek_common(prog_stream_t * p, int64_t offset, int whence)
+{
+    if (!p || p->fd < 0) return false;
+    int64_t target = 0;
+    if (whence == 0) { /* SET */
+        target = offset;
+    } else if (whence == 1) { /* CUR */
+        target = (int64_t) p->pos + offset;
+    } else if (whence == 2) { /* END */
+        bool done = (p->done_path[0] == '\0' || access(p->done_path, F_OK) == 0);
+        if (!done) return false;
+        struct stat st;
+        if (fstat(p->fd, &st) != 0) return false;
+        target = (int64_t) st.st_size + offset;
+    } else {
+        return false;
+    }
+    if (target < 0) return false;
+    p->pos = (uint64_t) target;
+    return true;
+}
+
+static size_t prog_flac_read(void * ud, void * out, size_t n)
+{
+    return prog_read_common((prog_stream_t *) ud, out, n);
+}
+static drflac_bool32 prog_flac_seek(void * ud, int off, drflac_seek_origin origin)
+{
+    int w = origin == DRFLAC_SEEK_SET ? 0 : (origin == DRFLAC_SEEK_CUR ? 1 : 2);
+    return prog_seek_common((prog_stream_t *) ud, (int64_t) off, w) ? DRFLAC_TRUE : DRFLAC_FALSE;
+}
+static drflac_bool32 prog_flac_tell(void * ud, drflac_int64 * cursor)
+{
+    prog_stream_t * p = (prog_stream_t *) ud;
+    if (!p || !cursor) return DRFLAC_FALSE;
+    *cursor = (drflac_int64) p->pos;
+    return DRFLAC_TRUE;
+}
+
+static size_t prog_mp3_read(void * ud, void * out, size_t n)
+{
+    return prog_read_common((prog_stream_t *) ud, out, n);
+}
+static drmp3_bool32 prog_mp3_seek(void * ud, int off, drmp3_seek_origin origin)
+{
+    int w = origin == DRMP3_SEEK_SET ? 0 : (origin == DRMP3_SEEK_CUR ? 1 : 2);
+    return prog_seek_common((prog_stream_t *) ud, (int64_t) off, w) ? DRMP3_TRUE : DRMP3_FALSE;
+}
+static drmp3_bool32 prog_mp3_tell(void * ud, drmp3_int64 * cursor)
+{
+    prog_stream_t * p = (prog_stream_t *) ud;
+    if (!p || !cursor) return DRMP3_FALSE;
+    *cursor = (drmp3_int64) p->pos;
+    return DRMP3_TRUE;
+}
+
+static size_t prog_wav_read(void * ud, void * out, size_t n)
+{
+    return prog_read_common((prog_stream_t *) ud, out, n);
+}
+static drwav_bool32 prog_wav_seek(void * ud, int off, drwav_seek_origin origin)
+{
+    int w = origin == DRWAV_SEEK_SET ? 0 : (origin == DRWAV_SEEK_CUR ? 1 : 2);
+    return prog_seek_common((prog_stream_t *) ud, (int64_t) off, w) ? DRWAV_TRUE : DRWAV_FALSE;
+}
+static drwav_bool32 prog_wav_tell(void * ud, drwav_int64 * cursor)
+{
+    prog_stream_t * p = (prog_stream_t *) ud;
+    if (!p || !cursor) return DRWAV_FALSE;
+    *cursor = (drwav_int64) p->pos;
+    return DRWAV_TRUE;
+}
+
+static void sniff_audio_ext(const char * path, char out[8])
+{
+    out[0] = '\0';
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        uint8_t h[64];
+        ssize_t n = read(fd, h, sizeof(h));
+        close(fd);
+        if (n >= 4) {
+            if (memcmp(h, "fLaC", 4) == 0) { snprintf(out, 8, ".flac"); return; }
+            if (memcmp(h, "RIFF", 4) == 0 && n >= 12 && memcmp(h + 8, "WAVE", 4) == 0) { snprintf(out, 8, ".wav"); return; }
+            if (memcmp(h, "FORM", 4) == 0) { snprintf(out, 8, ".aiff"); return; }
+            if (memcmp(h, "ID3", 3) == 0) { snprintf(out, 8, ".mp3"); return; }
+            if (memcmp(h, "OggS", 4) == 0) {
+                for (ssize_t i = 20; i + 8 <= n; i++) {
+                    if (memcmp(h + i, "OpusHead", 8) == 0) {
+                        snprintf(out, 8, ".opus");
+                        return;
+                    }
+                }
+                snprintf(out, 8, ".ogg");
+                return;
+            }
+            if (n >= 8 && memcmp(h + 4, "ftyp", 4) == 0) { snprintf(out, 8, ".m4a"); return; }
+            if (h[0] == 0xFF && (h[1] & 0xF6) == 0xF0) { snprintf(out, 8, ".aac"); return; }
+            if (h[0] == 0xFF && (h[1] & 0xE0) == 0xE0) { snprintf(out, 8, ".mp3"); return; }
+        }
+    }
+    const char * dot = path ? strrchr(path, '.') : NULL;
+    if (dot && strlen(dot) < 8) snprintf(out, 8, "%s", dot);
+}
+
+static bool decoder_open_ext(decoder_t * dec, const char * path, const char * dot);
+
+static bool decoder_open_stream(decoder_t * dec, const char * path, const char * done_path,
+                                uint64_t expected_size, daemon_t * d, int gen)
 {
     memset(dec, 0, sizeof(*dec));
-    const char * dot = strrchr(path, '.');
+    char ext[8] = "";
+    sniff_audio_ext(path, ext);
+    bool is_prog = (strcasecmp(ext, ".flac") == 0 ||
+                    strcasecmp(ext, ".mp3") == 0 ||
+                    strcasecmp(ext, ".wav") == 0);
+    if (!is_prog) {
+        /* Container formats like M4A/Opus/OGG/AIFF need EOF tables: wait
+         * cleanly until done_path appears (aborting immediately on stop). */
+        int waited_ms = 0;
+        while (done_path && done_path[0] && access(done_path, F_OK) != 0) {
+            pthread_mutex_lock(&d->lock);
+            bool stop = d->quit || d->generation != gen || d->state == SHELF_AUDIO_STOPPED;
+            pthread_mutex_unlock(&d->lock);
+            if (stop) return false;
+            if (waited_ms >= 180000) return false;
+            usleep(50000);
+            waited_ms += 50;
+        }
+        /* Ensure path has matching extension if needed, or rename/open directly. */
+        return decoder_open_ext(dec, path, ext[0] ? ext : strrchr(path, '.'));
+    }
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        shelf_log("stream: cannot open %s: %s", path, strerror(errno));
+        return false;
+    }
+    prog_stream_t * p = (prog_stream_t *) calloc(1, sizeof(*p));
+    if (!p) { close(fd); return false; }
+    p->fd = fd;
+    if (done_path) snprintf(p->done_path, sizeof(p->done_path), "%s", done_path);
+    p->expected_size = expected_size;
+    p->d = d;
+    p->gen = gen;
+    dec->prog = p;
+
+    if (strcasecmp(ext, ".flac") == 0) {
+        dec->flac = drflac_open(prog_flac_read, prog_flac_seek, prog_flac_tell, p, NULL);
+        if (!dec->flac) {
+            shelf_log("stream: cannot open progressive FLAC %s", path);
+            decoder_close(dec);
+            return false;
+        }
+        dec->type = 2;
+        dec->channels = dec->flac->channels;
+        dec->rate = dec->flac->sampleRate;
+        dec->total_frames = dec->flac->totalPCMFrameCount;
+    } else if (strcasecmp(ext, ".mp3") == 0) {
+        if (!drmp3_init(&dec->mp3, prog_mp3_read, prog_mp3_seek, prog_mp3_tell, NULL, p, NULL)) {
+            shelf_log("stream: cannot open progressive MP3 %s", path);
+            decoder_close(dec);
+            return false;
+        }
+        dec->type = 3;
+        dec->channels = dec->mp3.channels;
+        dec->rate = dec->mp3.sampleRate;
+        if (dec->mp3.totalPCMFrameCount != DRMP3_UINT64_MAX) {
+            dec->total_frames = dec->mp3.totalPCMFrameCount;
+        } else if (done_path && done_path[0] && access(done_path, F_OK) == 0) {
+            dec->total_frames = drmp3_get_pcm_frame_count(&dec->mp3);
+        } else if (expected_size > dec->mp3.streamStartOffset && dec->rate > 0) {
+            /* Rough duration estimate until finished (assume ~256 kbps CBR). */
+            uint64_t audio_bytes = expected_size - dec->mp3.streamStartOffset;
+            dec->total_frames = (audio_bytes * (uint64_t) dec->rate) / 32000ull;
+        }
+    } else if (strcasecmp(ext, ".wav") == 0) {
+        if (!drwav_init(&dec->wav, prog_wav_read, prog_wav_seek, prog_wav_tell, p, NULL)) {
+            shelf_log("stream: cannot open progressive WAV %s", path);
+            decoder_close(dec);
+            return false;
+        }
+        dec->type = 1;
+        dec->channels = dec->wav.channels;
+        dec->rate = dec->wav.sampleRate;
+        drwav_uint64 frames = 0;
+        if (drwav_get_length_in_pcm_frames(&dec->wav, &frames) == DRWAV_SUCCESS)
+            dec->total_frames = frames;
+    }
+
+    if (dec->channels == 0 || dec->rate == 0) {
+        shelf_log("stream: %s has invalid channels/rate", path);
+        decoder_close(dec);
+        return false;
+    }
+    dec->tmp = (int16_t *) malloc((size_t) PERIOD_SIZE * dec->channels * sizeof(int16_t));
+    if (!dec->tmp) {
+        decoder_close(dec);
+        return false;
+    }
+    return true;
+}
+
+static bool decoder_open_ext(decoder_t * dec, const char * path, const char * dot)
+{
+    memset(dec, 0, sizeof(*dec));
     if (!dot) return false;
 
     if (strcasecmp(dot, ".wav") == 0) {
@@ -727,6 +999,11 @@ static bool decoder_open(decoder_t * dec, const char * path)
         return false;
     }
     return true;
+}
+
+static bool decoder_open(decoder_t * dec, const char * path)
+{
+    return decoder_open_ext(dec, path, path ? strrchr(path, '.') : NULL);
 }
 
 static uint32_t decoder_read_stereo(decoder_t * dec, int16_t * out, uint32_t frames)
@@ -1328,6 +1605,162 @@ static int play_from(daemon_t * d, int index, int generation)
     return result;
 }
 
+static int play_from_stream(daemon_t * d, int generation)
+{
+    char path[SHELF_PATH_LEN], done_path[SHELF_PATH_LEN];
+    uint64_t expected_bytes = 0;
+    pthread_mutex_lock(&d->lock);
+    snprintf(path, sizeof(path), "%s", d->stream_path);
+    snprintf(done_path, sizeof(done_path), "%s", d->stream_done);
+    expected_bytes = d->stream_expected_bytes;
+    pthread_mutex_unlock(&d->lock);
+
+    decoder_t dec;
+    if (!decoder_open_stream(&dec, path, done_path, expected_bytes, d, generation)) {
+        pthread_mutex_lock(&d->lock);
+        if (d->generation == generation) {
+            snprintf(d->error, sizeof(d->error), "cannot open stream");
+            d->stream_mode = false;
+            d->state = SHELF_AUDIO_STOPPED;
+        }
+        pthread_mutex_unlock(&d->lock);
+        return TRACK_FAILED;
+    }
+
+    uint64_t duration_ms = (dec.rate > 0 && dec.total_frames > 0)
+        ? dec.total_frames * 1000ull / dec.rate : 0;
+
+    int stream = shelf_audioc_stream_open(dec.rate, 2, "s16le", "dlna", 1);
+    if (stream < 0) {
+        decoder_close(&dec);
+        pthread_mutex_lock(&d->lock);
+        if (d->generation == generation) {
+            snprintf(d->error, sizeof(d->error), "audio service unavailable");
+            d->stream_mode = false;
+            d->state = SHELF_AUDIO_STOPPED;
+        }
+        pthread_mutex_unlock(&d->lock);
+        return TRACK_FAILED;
+    }
+
+    pthread_mutex_lock(&d->lock);
+    if (d->quit || d->generation != generation) {
+        pthread_mutex_unlock(&d->lock);
+        shelf_audioc_stream_abort();
+        close(stream);
+        decoder_close(&dec);
+        return TRACK_ABORTED;
+    }
+    d->position_ms = 0;
+    d->duration_ms = duration_ms;
+    d->error[0] = '\0';
+    pthread_mutex_unlock(&d->lock);
+
+    shelf_log("stream play: %s (%uHz, %u ch, %llu ms, expected=%llu)",
+              path, dec.rate, dec.channels, (unsigned long long) duration_ms,
+              (unsigned long long) expected_bytes);
+
+    int16_t * out = (int16_t *) malloc((size_t) PERIOD_SIZE * 2 * sizeof(int16_t));
+    if (!out) {
+        shelf_audioc_stream_abort();
+        close(stream);
+        decoder_close(&dec);
+        return TRACK_FAILED;
+    }
+
+    int result = TRACK_ABORTED;
+    uint64_t pos_frames = 0;
+    uint32_t fade_frames = fade_frames_for(dec.rate);
+    uint32_t fade_in_left = fade_frames;
+    bool was_paused = false;
+
+    for (;;) {
+        pthread_mutex_lock(&d->lock);
+        int quit = d->quit;
+        int cur_gen = d->generation;
+        int state = d->state;
+        bool seek = d->seek_req;
+        uint64_t seek_ms = d->seek_ms;
+        if (seek) d->seek_req = 0;
+        pthread_mutex_unlock(&d->lock);
+
+        if (quit || cur_gen != generation || state == SHELF_AUDIO_STOPPED) {
+            result = TRACK_ABORTED;
+            break;
+        }
+
+        if (seek) {
+            if (duration_ms && seek_ms > duration_ms) seek_ms = duration_ms;
+            uint64_t target_frame = dec.rate ? seek_ms * dec.rate / 1000ull : 0;
+            shelf_audioc_stream_abort();
+            close(stream);
+            stream = shelf_audioc_stream_open(dec.rate, 2, "s16le", "dlna", 1);
+            if (stream < 0) {
+                result = TRACK_FAILED;
+                break;
+            }
+            if (decoder_seek(&dec, target_frame)) {
+                pos_frames = target_frame;
+                fade_in_left = fade_frames;
+                was_paused = false;
+                uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
+                pthread_mutex_lock(&d->lock);
+                if (d->generation == generation) d->position_ms = pos_ms;
+                pthread_mutex_unlock(&d->lock);
+                shelf_log("stream seek to %llu ms", (unsigned long long) pos_ms);
+            }
+            continue;
+        }
+
+        if (state == SHELF_AUDIO_PAUSED) {
+            was_paused = true;
+            usleep(20000);
+            continue;
+        }
+        if (was_paused) {
+            was_paused = false;
+            fade_in_left = fade_frames;
+        }
+
+        uint32_t frames = decoder_read_stereo(&dec, out, PERIOD_SIZE);
+        if (frames == 0) {
+            pthread_mutex_lock(&d->lock);
+            if (!d->quit && d->generation == generation && d->state != SHELF_AUDIO_STOPPED) {
+                d->stream_mode = false;
+                d->state = SHELF_AUDIO_STOPPED;
+                d->position_ms = 0;
+            }
+            pthread_mutex_unlock(&d->lock);
+            result = TRACK_ENDED;
+            break;
+        }
+
+        if (frames > 0 && fade_frames > 0 && fade_in_left > 0)
+            apply_fade_frames(out, frames, fade_frames, &fade_in_left, pos_frames, 0);
+        if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
+            result = TRACK_FAILED;
+            break;
+        }
+        pos_frames += frames;
+
+        uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
+        if (duration_ms && pos_ms > duration_ms) duration_ms = pos_ms;
+        pthread_mutex_lock(&d->lock);
+        if (d->generation == generation && !d->quit && d->state != SHELF_AUDIO_STOPPED) {
+            d->position_ms = pos_ms;
+            if (duration_ms) d->duration_ms = duration_ms;
+        }
+        pthread_mutex_unlock(&d->lock);
+    }
+
+    if (result == TRACK_ABORTED) shelf_audioc_stream_abort();
+    close(stream);
+    if (result == TRACK_ENDED) wait_stream_end();
+    decoder_close(&dec);
+    free(out);
+    return result;
+}
+
 static void * play_thread(void * arg)
 {
     daemon_t * d = (daemon_t *) arg;
@@ -1342,26 +1775,33 @@ static void * play_thread(void * arg)
             break;
         }
         int generation = d->generation;
+        bool stream_mode = d->stream_mode;
         int index = d->track;
         int total = d->total;
         pthread_mutex_unlock(&d->lock);
 
-        if (index < 0 || index >= total) {
-            pthread_mutex_lock(&d->lock);
-            if (d->generation == generation) d->state = SHELF_AUDIO_STOPPED;
-            pthread_mutex_unlock(&d->lock);
-            continue;
+        int result;
+        if (stream_mode) {
+            result = play_from_stream(d, generation);
+        } else {
+            if (index < 0 || index >= total) {
+                pthread_mutex_lock(&d->lock);
+                if (d->generation == generation) d->state = SHELF_AUDIO_STOPPED;
+                pthread_mutex_unlock(&d->lock);
+                continue;
+            }
+            result = play_from(d, index, generation);
         }
-
-        int result = play_from(d, index, generation);
 
         pthread_mutex_lock(&d->lock);
         if (d->quit) {
             pthread_mutex_unlock(&d->lock);
             break;
         }
-        if (d->generation == generation && result != TRACK_ABORTED)
+        if (d->generation == generation && result != TRACK_ABORTED) {
             d->state = SHELF_AUDIO_STOPPED;
+            if (stream_mode) d->stream_mode = false;
+        }
         pthread_mutex_unlock(&d->lock);
     }
     return NULL;
@@ -1505,6 +1945,7 @@ static void handle_command(daemon_t * d, char * line)
     pthread_mutex_lock(&d->lock);
     if (strcmp(line, "play") == 0) {
         if (d->total > 0) {
+            d->stream_mode = false;
             if (d->queue_count > 0) {
                 int pos = queue_find_locked(d, d->track);
                 if (pos >= 0) d->qpos = pos;
@@ -1516,9 +1957,45 @@ static void handle_command(daemon_t * d, char * line)
         } else {
             snprintf(d->error, sizeof(d->error), "no tracks");
         }
+    } else if (strncmp(line, "play_stream ", 12) == 0) {
+        /* Format: play_stream <file_path>|<done_path>|<expected_bytes> */
+        char * p1 = line + 12;
+        char * sep1 = strchr(p1, '|');
+        char * sep2 = sep1 ? strchr(sep1 + 1, '|') : NULL;
+        if (sep1) *sep1 = '\0';
+        if (sep2) *sep2 = '\0';
+        const char * spath = p1;
+        const char * dpath = sep1 ? sep1 + 1 : "";
+        uint64_t expected = sep2 ? strtoull(sep2 + 1, NULL, 10) : 0;
+        if (spath[0] && access(spath, R_OK) == 0) {
+            d->stream_mode = true;
+            snprintf(d->stream_path, sizeof(d->stream_path), "%s", spath);
+            snprintf(d->stream_done, sizeof(d->stream_done), "%s", dpath);
+            d->stream_expected_bytes = expected;
+            d->state = SHELF_AUDIO_PLAYING;
+            d->generation++;
+            d->seek_req = 0;
+            d->resume_pending = 0;
+            d->resume_ms = 0;
+            d->position_ms = 0;
+            d->duration_ms = 0;
+            d->error[0] = '\0';
+        } else {
+            snprintf(d->error, sizeof(d->error), "stream file not found");
+        }
+    } else if (strcmp(line, "stop_stream") == 0) {
+        if (d->stream_mode) {
+            d->stream_mode = false;
+            d->state = SHELF_AUDIO_STOPPED;
+            d->generation++;
+            d->seek_req = 0;
+            d->position_ms = 0;
+            d->duration_ms = 0;
+        }
     } else if (strncmp(line, "play ", 5) == 0) {
         int index = atoi(line + 5);
         if (index >= 0 && index < d->total) {
+            d->stream_mode = false;
             if (d->queue_count > 0) {
                 int pos = queue_find_locked(d, index);
                 if (pos >= 0) {
@@ -1573,6 +2050,7 @@ static void handle_command(daemon_t * d, char * line)
                 }
             }
             if (index >= 0) {
+                d->stream_mode = false;
                 queue_drop_locked(d);
                 save_queue = true;
                 d->track = index;
@@ -1606,6 +2084,7 @@ static void handle_command(daemon_t * d, char * line)
         if (d->queue_count > 0 && pos >= 0 && pos < d->queue_count) {
             int index = d->queue[pos];
             if (index >= 0 && index < d->total) {
+                d->stream_mode = false;
                 d->qpos = pos;
                 d->track = index;
                 d->state = SHELF_AUDIO_PLAYING;
@@ -1691,6 +2170,7 @@ static void handle_command(daemon_t * d, char * line)
             save = true;
         }
     } else if (strcmp(line, "stop") == 0) {
+        d->stream_mode = false;
         d->state = SHELF_AUDIO_STOPPED;
         d->generation++;
         d->seek_req = 0;
@@ -1700,6 +2180,7 @@ static void handle_command(daemon_t * d, char * line)
         save = true;
     } else if (strcmp(line, "next") == 0 || strcmp(line, "prev") == 0) {
         if (d->total > 0) {
+            d->stream_mode = false;
             int delta = strcmp(line, "next") == 0 ? 1 : -1;
             d->track = manual_step(d, delta);
             d->generation++;

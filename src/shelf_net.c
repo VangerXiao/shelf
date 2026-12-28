@@ -307,6 +307,13 @@ void shelf_net_prepare_wireless(void)
     mkdir("/var/run/dbus", 0755);
     chmod("/var/run/dbus", 0755);
 
+    /* Ensure loopback interface is up (stub/linuxrc skips S40network);
+     * libupnp (dmrd) and local IPC services require 127.0.0.1 on lo. */
+    {
+        char * lo_up[] = { (char *) "/sbin/ifconfig", (char *) "lo",
+                           (char *) "127.0.0.1", (char *) "up", NULL };
+        shelf_net_run(lo_up, NULL, 0, 2000);
+    }
     bool aic = shelf_net_variant_is_aic();
     shelf_net_write_file("/run/r1_wireless_type", aic ? "aic\n" : "bcm\n");
     if (aic) {

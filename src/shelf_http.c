@@ -1,5 +1,10 @@
+#define _GNU_SOURCE
 #include "shelf_http.h"
 #include "shelf.h"
+
+#ifdef SHELF_HAVE_CURL
+#include <curl/curl.h>
+#endif
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -9,6 +14,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -568,6 +574,7 @@ typedef struct {
     bool io_error;
 } download_sink_t;
 
+#ifndef SHELF_HAVE_CURL
 static size_t download_write(const uint8_t * data, size_t len, void * user)
 {
     download_sink_t * s = (download_sink_t *) user;
@@ -578,6 +585,199 @@ static size_t download_write(const uint8_t * data, size_t len, void * user)
     s->received += len;
     return len;
 }
+#endif
+
+#ifdef SHELF_HAVE_CURL
+static pthread_once_t g_curl_once = PTHREAD_ONCE_INIT;
+
+static void curl_do_init(void)
+{
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+}
+
+static void curl_ensure_init(void)
+{
+    pthread_once(&g_curl_once, curl_do_init);
+}
+
+static void curl_apply_tls_opts(CURL * c, const char * url)
+{
+    if (!url || strncasecmp(url, "https://", 8) != 0) return;
+    char ca[512];
+    shelf_path(ca, sizeof(ca), "/assets/cacert.pem");
+    if (access(ca, R_OK) == 0) {
+        curl_easy_setopt(c, CURLOPT_CAINFO, ca);
+    } else if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) {
+        curl_easy_setopt(c, CURLOPT_CAINFO, "/etc/ssl/certs/ca-certificates.crt");
+    } else {
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+}
+
+typedef struct {
+    FILE * f;
+    size_t max_bytes;
+    size_t received;
+    size_t last_flush;
+    size_t ready_threshold;
+    bool ready_fired;
+    bool speed_paced;
+    bool io_error;
+    bool too_large;
+    uint8_t magic[16];
+    size_t magic_len;
+    char content_type[64];
+    uint64_t content_length;
+    CURL * curl;
+    shelf_http_stream_ready_cb_t on_ready;
+    shelf_http_progress_cb_t progress;
+    void * user;
+    volatile bool * cancel;
+} curl_stream_ctx_t;
+
+static void curl_stream_fire_ready(curl_stream_ctx_t * s)
+{
+    if (s->ready_fired || !s->on_ready) return;
+    s->ready_fired = true;
+    fflush(s->f);
+    char * ct = NULL;
+    if (s->curl && curl_easy_getinfo(s->curl, CURLINFO_CONTENT_TYPE, &ct) == CURLE_OK && ct) {
+        snprintf(s->content_type, sizeof(s->content_type), "%s", ct);
+    }
+    curl_off_t cl = -1;
+    if (s->curl && curl_easy_getinfo(s->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &cl) == CURLE_OK && cl > 0) {
+        s->content_length = (uint64_t) cl;
+    }
+    s->on_ready(s->content_type, s->content_length, s->magic, s->magic_len, s->user);
+}
+
+static size_t curl_stream_write_cb(char * ptr, size_t size, size_t nmemb, void * ud)
+{
+    curl_stream_ctx_t * s = (curl_stream_ctx_t *) ud;
+    if (s->cancel && *s->cancel) return 0;
+    size_t n = size * nmemb;
+    if (n == 0) return 0;
+    if (s->max_bytes > 0 && s->received + n > s->max_bytes) {
+        s->too_large = true;
+        return 0;
+    }
+    if (s->magic_len < sizeof(s->magic)) {
+        size_t take = sizeof(s->magic) - s->magic_len;
+        if (take > n) take = n;
+        memcpy(s->magic + s->magic_len, ptr, take);
+        s->magic_len += take;
+    }
+    if (fwrite(ptr, 1, n, s->f) != n) {
+        s->io_error = true;
+        return 0;
+    }
+    s->received += n;
+    /* Batch flushes to 128 KB once playback has started so SD card writes stay
+     * sequential instead of hammering mmcqd/1 on every 16 KB TCP packet. */
+    if (!s->ready_fired && s->on_ready && s->received >= s->ready_threshold) {
+        s->last_flush = s->received;
+        curl_stream_fire_ready(s);
+    } else if (s->ready_fired && s->on_ready) {
+        if (s->received - s->last_flush >= 131072u) {
+            fflush(s->f);
+            s->last_flush = s->received;
+        }
+        /* After a 512 KB burst (instant <0.3s start + cushion), pace background
+         * download to ~850 KB/s (>2x 24bit/96kHz FLAC bitrate) so Wi-Fi SDIO &
+         * SD card kernel sys CPU drops from ~70% to ~12%, keeping UI animations smooth. */
+        if (!s->speed_paced && s->received >= 512u * 1024u && s->curl) {
+            s->speed_paced = true;
+            curl_easy_setopt(s->curl, CURLOPT_MAX_RECV_SPEED_LARGE, (curl_off_t) (850u * 1024u));
+        }
+    }
+    return n;
+}
+
+static int curl_stream_xfer_cb(void * ud, curl_off_t dltotal, curl_off_t dlnow,
+                               curl_off_t ultotal, curl_off_t ulnow)
+{
+    (void) ultotal; (void) ulnow;
+    curl_stream_ctx_t * s = (curl_stream_ctx_t *) ud;
+    if (s->cancel && *s->cancel) return 1;
+    if (dltotal > 0 && s->content_length == 0) s->content_length = (uint64_t) dltotal;
+    if (s->progress) s->progress((size_t) dlnow, dltotal > 0 ? (size_t) dltotal : 0, s->user);
+    return 0;
+}
+
+bool shelf_http_stream_to_file(const char * url, const char * dest_path,
+                               size_t max_bytes,
+                               size_t ready_threshold,
+                               shelf_http_stream_ready_cb_t on_ready,
+                               void * user,
+                               volatile bool * cancel)
+{
+    if (!url || !url[0] || !dest_path || !dest_path[0]) return false;
+    curl_ensure_init();
+    FILE * f = fopen(dest_path, "wb");
+    if (!f) {
+        shelf_log("http: cannot create %s: %s", dest_path, strerror(errno));
+        return false;
+    }
+    setvbuf(f, NULL, _IOFBF, 65536);
+    CURL * curl = curl_easy_init();
+    if (!curl) {
+        fclose(f);
+        unlink(dest_path);
+        return false;
+    }
+    curl_stream_ctx_t s;
+    memset(&s, 0, sizeof(s));
+    s.f = f;
+    s.max_bytes = max_bytes ? max_bytes : (512u * 1024u * 1024u);
+    s.ready_threshold = ready_threshold ? ready_threshold : (128u * 1024u);
+    s.curl = curl;
+    s.on_ready = on_ready;
+    s.user = user;
+    s.cancel = cancel;
+
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "HiBy-R1-Shelf/1.0");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 12L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 32768L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_stream_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &s);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_stream_xfer_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &s);
+    curl_apply_tls_opts(curl, url);
+
+    CURLcode rc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    bool write_ok = !s.io_error && !s.too_large && fflush(f) == 0;
+    bool cancelled = (cancel && *cancel);
+
+    if (rc == CURLE_OK && write_ok && s.received > 0 && (status == 200 || status == 206)) {
+        /* For small files (< ready_threshold), fire ready callback now before closing. */
+        if (!s.ready_fired && s.on_ready) curl_stream_fire_ready(&s);
+        fclose(f);
+        curl_easy_cleanup(curl);
+        shelf_log("http: streamed %zu bytes (status=%ld, ct=%s)",
+                  s.received, status, s.content_type[0] ? s.content_type : "?");
+        return true;
+    }
+
+    fclose(f);
+    curl_easy_cleanup(curl);
+    if (!cancelled) {
+        shelf_log("http: stream failed rc=%d (%s) status=%ld bytes=%zu url=%.120s",
+                  (int) rc, curl_easy_strerror(rc), status, s.received, url);
+    }
+    if (!s.ready_fired) unlink(dest_path);
+    return false;
+}
+#endif
 
 bool shelf_http_download(const char * url, const char * dest_path,
                          size_t max_bytes, char * content_type,
@@ -587,11 +787,67 @@ bool shelf_http_download(const char * url, const char * dest_path,
 {
     if (content_type && content_type_size) content_type[0] = '\0';
     if (!url || !dest_path || !dest_path[0]) return false;
+#ifdef SHELF_HAVE_CURL
+    curl_ensure_init();
     FILE * f = fopen(dest_path, "wb");
     if (!f) {
         shelf_log("http: cannot create %s: %s", dest_path, strerror(errno));
         return false;
     }
+    setvbuf(f, NULL, _IOFBF, 65536);
+    CURL * curl = curl_easy_init();
+    if (!curl) { fclose(f); unlink(dest_path); return false; }
+    curl_stream_ctx_t s;
+    memset(&s, 0, sizeof(s));
+    s.f = f;
+    s.max_bytes = max_bytes ? max_bytes : (512u * 1024u * 1024u);
+    s.curl = curl;
+    s.progress = progress;
+    s.user = user;
+    s.cancel = cancel;
+
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "HiBy-R1-Shelf/1.0");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 32768L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_stream_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &s);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_stream_xfer_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &s);
+    curl_apply_tls_opts(curl, url);
+
+    CURLcode rc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    char * ct = NULL;
+    if (rc == CURLE_OK && curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &ct) == CURLE_OK && ct &&
+        content_type && content_type_size) {
+        snprintf(content_type, content_type_size, "%s", ct);
+    }
+    bool write_ok = !s.io_error && !s.too_large && fflush(f) == 0;
+    if (fclose(f) != 0) write_ok = false;
+    curl_easy_cleanup(curl);
+    if (rc != CURLE_OK || !write_ok || s.received == 0 || (status != 200 && status != 206)) {
+        shelf_log("http: curl download failed rc=%d (%s) status=%ld bytes=%zu",
+                  (int) rc, curl_easy_strerror(rc), status, s.received);
+        unlink(dest_path);
+        return false;
+    }
+    if (progress) progress(s.received, s.received, user);
+    shelf_log("http: downloaded %zu bytes from %.120s", s.received, url);
+    return true;
+#else
+    FILE * f = fopen(dest_path, "wb");
+    if (!f) {
+        shelf_log("http: cannot create %s: %s", dest_path, strerror(errno));
+        return false;
+    }
+    setvbuf(f, NULL, _IOFBF, 65536);
     download_sink_t sink;
     memset(&sink, 0, sizeof(sink));
     sink.f = f;
@@ -624,4 +880,31 @@ bool shelf_http_download(const char * url, const char * dest_path,
     shelf_log("http: downloaded %zu bytes from %s", sink.received, url);
     shelf_http_response_free(&resp);
     return true;
+#endif
 }
+
+#ifndef SHELF_HAVE_CURL
+bool shelf_http_stream_to_file(const char * url, const char * dest_path,
+                               size_t max_bytes, size_t ready_threshold,
+                               shelf_http_stream_ready_cb_t on_ready,
+                               void * user, volatile bool * cancel)
+{
+    (void) ready_threshold;
+    char ct[64] = "";
+    if (!shelf_http_download(url, dest_path, max_bytes, ct, sizeof(ct), NULL, NULL, cancel))
+        return false;
+    uint8_t magic[16];
+    size_t mlen = 0;
+    uint64_t total = 0;
+    FILE * f = fopen(dest_path, "rb");
+    if (f) {
+        mlen = fread(magic, 1, sizeof(magic), f);
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        if (sz > 0) total = (uint64_t) sz;
+        fclose(f);
+    }
+    if (on_ready) on_ready(ct, total, magic, mlen, user);
+    return true;
+}
+#endif

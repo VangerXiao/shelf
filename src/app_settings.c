@@ -6707,12 +6707,16 @@ static void more_conn_refresh(void)
     memset(&w, 0, sizeof(w));
     shelf_wifi_get_state(&w);
     bool net_ready = shelf_dlna_network_ready();
-    bool ap_on = shelf_airplay_is_active();
-    bool ap_ready = shelf_airplay_is_ready();
-    bool ap_stream = shelf_airplay_is_streaming();
-    bool dl_on = shelf_dlna_is_active();
-    bool dl_ready = shelf_dlna_is_ready();
-    bool dl_play = shelf_dlna_is_playing();
+    shelf_airplay_state_t ap;
+    shelf_dlna_state_t dl;
+    shelf_airplay_get_state(&ap);
+    shelf_dlna_get_state(&dl);
+    bool ap_on = ap.active;
+    bool ap_ready = ap.ready;
+    bool ap_stream = ap.streaming;
+    bool dl_on = dl.active;
+    bool dl_ready = dl.ready;
+    bool dl_play = dl.playing;
 
     if (g_mc_net_title && g_mc_net_sub) {
         char tbuf[96], sbuf[128];
@@ -6747,10 +6751,16 @@ static void more_conn_refresh(void)
     m3_switch_set(g_dlna_sw_track, g_dlna_sw_knob, dl_on);
 
     if (g_airplay_sub_lbl) {
+        char sbuf[160];
         const char * s = "iPhone / iPad / Mac 隔空投送";
         uint32_t col = LIGHT_MUTED;
         if (ap_stream) {
-            s = "正在接收音频 · 设备名 Shelf";
+            if (ap.title[0]) {
+                snprintf(sbuf, sizeof(sbuf), "正在播放 · %s", ap.title);
+                s = sbuf;
+            } else {
+                s = "正在接收音频 · 设备名 Shelf";
+            }
             col = LIGHT_PRIMARY;
         } else if (ap_on && (ap_ready || net_ready)) {
             s = "运行中 · 等待隔空投送 (Shelf)";
@@ -6773,13 +6783,23 @@ static void more_conn_refresh(void)
     }
 
     if (g_dlna_sub_lbl) {
+        char sbuf[160];
         const char * s = "网易云 / QQ 音乐 / UPnP 投送";
         uint32_t col = LIGHT_MUTED;
         if (dl_play) {
-            s = "正在播放投送音频";
+            if (dl.buffering) {
+                snprintf(sbuf, sizeof(sbuf), "正在缓冲 · %s",
+                         dl.title[0] ? dl.title : "DLNA 音频");
+                s = sbuf;
+            } else if (dl.title[0]) {
+                snprintf(sbuf, sizeof(sbuf), "正在播放 · %s", dl.title);
+                s = sbuf;
+            } else {
+                s = "正在播放投送音频";
+            }
             col = LIGHT_PRIMARY;
         } else if (dl_on && (dl_ready || net_ready)) {
-            s = "运行中 · 等待投送 (HiByMusic)";
+            s = "运行中 · 等待投送 (HiBy R1)";
             col = LIGHT_PRIMARY;
         } else if (dl_on) {
             s = "已开启 · 等待 Wi-Fi 获取 IP";
@@ -6974,8 +6994,8 @@ static void build_more_conn_page(void)
 
     lv_obj_t * desc = lv_label_create(sc);
     lv_label_set_text(desc,
-        "开启后本机将作为局域网音频接收端，投送时自动接管播放。"
-        "AirPlay 与 DLNA 互斥，开启其中一个会自动关闭另一个。");
+        "AirPlay、DLNA 与蓝牙 DAC 可同时开启；任意音频源开始播放时"
+        "自动接管输出，且不会覆盖本地播放队列。");
     set_font(desc, g_font_12);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);

@@ -19,6 +19,8 @@
 #include "shelf_ui_config.h"
 #include "shelf_persist.h"
 #include "shelf_bt.h"
+#include "shelf_airplay.h"
+#include "shelf_dlna.h"
 #include "shelf_pinyin_lut.inc"
 
 #include <ctype.h>
@@ -39,6 +41,8 @@
 #define BT_LYRIC_CAP 128
 
 static shelf_bt_state_t g_bt_dac_st;
+static shelf_dlna_state_t g_dlna_st;
+static shelf_airplay_state_t g_airplay_st;
 static char g_bt_lyrics_track[256];
 static char g_bt_lyrics_title[128];
 static char g_bt_lyrics_artist[96];
@@ -55,7 +59,81 @@ static bool g_bt_lyrics_from_cache;
 static bool g_bt_lyrics_dirty;
 static int g_bt_lyrics_live_idx = -1;
 static uint32_t g_bt_bg_last_tick;
-static char g_wps_bt_art_src[200];
+static char g_wps_bt_art_src[600];
+static char g_wps_cover_applied_key[640];
+static uint16_t * g_ext_cover_pixels;
+static lv_image_dsc_t g_ext_cover_dsc;
+static char g_ext_cover_path[512];
+static bool g_ext_cover_valid;
+static bool g_wps_animating;
+static bool g_wps_has_real_cover;
+
+static void ext_cover_clear(void)
+{
+    if (g_ext_cover_pixels) {
+        lv_image_cache_drop(&g_ext_cover_dsc);
+        free(g_ext_cover_pixels);
+        g_ext_cover_pixels = NULL;
+    }
+    memset(&g_ext_cover_dsc, 0, sizeof(g_ext_cover_dsc));
+    g_ext_cover_path[0] = '\0';
+    g_ext_cover_valid = false;
+}
+
+/* Decode DLNA/AirPlay/BT cover ONCE into native 16-bit RGB565 in RAM (259 KB
+ * max at 360x360) so Music Home, WPS cover, and WPS morph blit at 2-3x the
+ * speed of ARGB8888 PNGs with zero per-frame alpha blending or PNG re-decode. */
+static const lv_image_dsc_t * ext_cover_get_dsc(const char * path)
+{
+    if (!path || !path[0]) {
+        if (g_ext_cover_valid) ext_cover_clear();
+        return NULL;
+    }
+    if (g_ext_cover_valid && strcmp(g_ext_cover_path, path) == 0)
+        return &g_ext_cover_dsc;
+    ext_cover_clear();
+    uint16_t * px = NULL;
+    int w = 0, h = 0;
+    if (!shelf_image_decode_fit(path, 360, 360, &px, &w, &h) || !px || w <= 0 || h <= 0) {
+        free(px);
+        return NULL;
+    }
+    g_ext_cover_pixels = px;
+    g_ext_cover_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_ext_cover_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    g_ext_cover_dsc.header.w = (uint32_t) w;
+    g_ext_cover_dsc.header.h = (uint32_t) h;
+    g_ext_cover_dsc.header.stride = (uint32_t) w * 2u;
+    g_ext_cover_dsc.data_size = (uint32_t) w * (uint32_t) h * 2u;
+    g_ext_cover_dsc.data = (const uint8_t *) px;
+    snprintf(g_ext_cover_path, sizeof(g_ext_cover_path), "%s", path);
+    g_ext_cover_valid = true;
+    return &g_ext_cover_dsc;
+}
+
+typedef enum {
+    NP_EXT_NONE = 0,
+    NP_EXT_AIRPLAY = 1,
+    NP_EXT_DLNA = 2,
+    NP_EXT_BT_DAC = 3,
+} np_ext_kind_t;
+
+typedef struct {
+    np_ext_kind_t kind;
+    const char * heading;
+    const char * title;
+    const char * artist;
+    const char * album;
+    const char * cover_path;
+    const char * badge_text;
+    uint32_t badge_color;
+    char spec[96];
+    bool playing;
+    bool buffering;
+    bool can_seek;
+    uint64_t pos_ms;
+    uint64_t dur_ms;
+} np_ext_info_t;
 
 static bool bt_dac_should_show(void)
 {
@@ -69,6 +147,83 @@ static bool bt_dac_should_show(void)
 static bool bt_dac_is_playing(void)
 {
     return strcasecmp(g_bt_dac_st.dac_status, "playing") == 0;
+}
+
+static void np_ext_refresh_states(void)
+{
+    shelf_bt_get_state(&g_bt_dac_st);
+    shelf_dlna_get_state(&g_dlna_st);
+    shelf_airplay_get_state(&g_airplay_st);
+}
+
+static np_ext_kind_t np_ext_get(np_ext_info_t * out)
+{
+    if (out) memset(out, 0, sizeof(*out));
+    if (g_airplay_st.streaming) {
+        if (out) {
+            out->kind = NP_EXT_AIRPLAY;
+            out->heading = "正在播放 · AirPlay";
+            out->title = g_airplay_st.title[0] ? g_airplay_st.title : "AirPlay 音频";
+            out->artist = g_airplay_st.artist[0] ? g_airplay_st.artist : "隔空投送";
+            out->album = g_airplay_st.album;
+            out->cover_path = g_airplay_st.cover_path;
+            out->badge_text = "AirPlay";
+            out->badge_color = 0x6EC6FF;
+            snprintf(out->spec, sizeof(out->spec), "AirPlay · 44.1kHz PCM");
+            out->playing = true;
+            out->buffering = false;
+            out->can_seek = false;
+            out->pos_ms = g_airplay_st.position_ms;
+            out->dur_ms = g_airplay_st.duration_ms;
+        }
+        return NP_EXT_AIRPLAY;
+    }
+    if (g_dlna_st.playing) {
+        if (out) {
+            out->kind = NP_EXT_DLNA;
+            out->heading = g_dlna_st.buffering ? "正在缓冲 · DLNA" : "正在播放 · DLNA";
+            out->title = g_dlna_st.title[0] ? g_dlna_st.title : "DLNA 音频";
+            out->artist = g_dlna_st.artist[0] ? g_dlna_st.artist :
+                          (g_dlna_st.buffering ? "正在缓冲音频…" : "DLNA 无线投送");
+            out->album = g_dlna_st.album;
+            out->cover_path = g_dlna_st.cover_path;
+            out->badge_text = "DLNA";
+            out->badge_color = 0x5AD2C5;
+            if (g_dlna_st.buffering)
+                snprintf(out->spec, sizeof(out->spec), "DLNA 缓冲中…");
+            else if (g_dlna_st.format[0] && strcasecmp(g_dlna_st.format, "DLNA") != 0)
+                snprintf(out->spec, sizeof(out->spec), "DLNA · %s", g_dlna_st.format);
+            else
+                snprintf(out->spec, sizeof(out->spec), "DLNA 无线投送");
+            out->playing = !g_dlna_st.paused;
+            out->buffering = g_dlna_st.buffering;
+            out->can_seek = !g_dlna_st.buffering && g_dlna_st.duration_ms > 0;
+            out->pos_ms = g_dlna_st.position_ms;
+            out->dur_ms = g_dlna_st.duration_ms;
+        }
+        return NP_EXT_DLNA;
+    }
+    if (bt_dac_should_show()) {
+        if (out) {
+            out->kind = NP_EXT_BT_DAC;
+            out->heading = "正在播放 · 蓝牙DAC";
+            out->title = g_bt_dac_st.dac_title[0] ? g_bt_dac_st.dac_title : "蓝牙音频";
+            out->artist = g_bt_dac_st.dac_artist[0] ? g_bt_dac_st.dac_artist :
+                          (g_bt_dac_st.conn_name[0] ? g_bt_dac_st.conn_name : "蓝牙DAC");
+            out->album = g_bt_dac_st.dac_album;
+            out->cover_path = g_bt_dac_st.dac_art_path;
+            out->badge_text = "BT DAC";
+            out->badge_color = 0xB8A6F8;
+            snprintf(out->spec, sizeof(out->spec), "蓝牙无线音频");
+            out->playing = bt_dac_is_playing();
+            out->buffering = false;
+            out->can_seek = false;
+            out->pos_ms = g_bt_dac_st.dac_position_ms;
+            out->dur_ms = g_bt_dac_st.dac_duration_ms;
+        }
+        return NP_EXT_BT_DAC;
+    }
+    return NP_EXT_NONE;
 }
 
 static bool bt_lyrics_cache_path(const char * title, const char * artist,
@@ -490,8 +645,14 @@ static void music_take_local_focus(void)
 {
     if (g_bt_dac_st.dac_mode && !g_bt_dac_st.dac_audio_suspended) {
         shelf_bt_dac_suspend_audio();
-        shelf_bt_get_state(&g_bt_dac_st);
     }
+    if (shelf_dlna_is_playing()) {
+        shelf_dlna_suspend_audio();
+    }
+    if (shelf_airplay_is_streaming()) {
+        shelf_airplay_suspend_audio();
+    }
+    np_ext_refresh_states();
 }
 
 static int shelf_index_slot_for_char(char letter)
@@ -823,6 +984,7 @@ static lv_obj_t * g_album_heading;
 static int g_home_current = -1;
 static int g_home_playing = -1;
 static char g_home_title_cache[256];
+static char g_home_artist_cache[256];
 static char g_home_hero_heading_cache[32];
 static lv_obj_t * g_home_artists_row;
 static lv_obj_t * g_home_albums_row;
@@ -1329,7 +1491,10 @@ static int queue_fallback_track(const shelf_audio_state_t * st)
 static void play_clicked_cb(lv_event_t * e)
 {
     (void) e;
-    if (bt_dac_should_show()) { shelf_bt_dac_control(0); return; }
+    np_ext_kind_t ext = np_ext_get(NULL);
+    if (ext == NP_EXT_AIRPLAY) return;
+    if (ext == NP_EXT_DLNA) { shelf_dlna_toggle_pause(); return; }
+    if (ext == NP_EXT_BT_DAC) { shelf_bt_dac_control(0); return; }
     music_take_local_focus();
     maybe_restore_last_queue();
     shelf_audio_command("toggle");
@@ -1338,7 +1503,9 @@ static void play_clicked_cb(lv_event_t * e)
 static void prev_clicked_cb(lv_event_t * e)
 {
     (void) e;
-    if (bt_dac_should_show()) { shelf_bt_dac_control(-1); return; }
+    np_ext_kind_t ext = np_ext_get(NULL);
+    if (ext == NP_EXT_AIRPLAY || ext == NP_EXT_DLNA) return;
+    if (ext == NP_EXT_BT_DAC) { shelf_bt_dac_control(-1); return; }
     music_take_local_focus();
     maybe_restore_last_queue();
     shelf_audio_command("prev");
@@ -1347,7 +1514,9 @@ static void prev_clicked_cb(lv_event_t * e)
 static void next_clicked_cb(lv_event_t * e)
 {
     (void) e;
-    if (bt_dac_should_show()) { shelf_bt_dac_control(1); return; }
+    np_ext_kind_t ext = np_ext_get(NULL);
+    if (ext == NP_EXT_AIRPLAY || ext == NP_EXT_DLNA) return;
+    if (ext == NP_EXT_BT_DAC) { shelf_bt_dac_control(1); return; }
     music_take_local_focus();
     maybe_restore_last_queue();
     shelf_audio_command("next");
@@ -6846,11 +7015,9 @@ static void home_bar_update(const shelf_audio_state_t * st)
         lv_obj_add_flag(g_home_bar_drag, LV_OBJ_FLAG_HIDDEN);
     char text[512] = "音乐";
     int track = -1;
-    if (bt_dac_should_show()) {
-        const char * title = g_bt_dac_st.dac_title[0] ? g_bt_dac_st.dac_title : "蓝牙音频";
-        const char * artist = g_bt_dac_st.dac_artist[0] ? g_bt_dac_st.dac_artist :
-                              (g_bt_dac_st.conn_name[0] ? g_bt_dac_st.conn_name : "蓝牙DAC");
-        snprintf(text, sizeof(text), "%s - %s", title, artist);
+    np_ext_info_t ext;
+    if (np_ext_get(&ext) != NP_EXT_NONE) {
+        snprintf(text, sizeof(text), "%s - %s", ext.title, ext.artist);
     } else if (st && st->queue > 0) {
         const char * title = st->title[0] ? st->title : NULL;
         const char * artist = st->artist[0] ? st->artist : NULL;
@@ -6886,9 +7053,10 @@ static void home_bar_update(const shelf_audio_state_t * st)
 static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
 {
     home_bar_update(st);
-    bool bt_np = bt_dac_should_show();
+    np_ext_info_t ext;
+    bool ext_np = (np_ext_get(&ext) != NP_EXT_NONE);
     if (g_home_hero_heading) {
-        const char * heading = bt_np ? "正在播放 · 蓝牙DAC" :
+        const char * heading = ext_np ? ext.heading :
                                ((st && st->played) ? "正在播放" : "上一次播放");
         set_label_if_changed(g_home_hero_heading, g_home_hero_heading_cache,
                              sizeof(g_home_hero_heading_cache), heading);
@@ -6898,12 +7066,11 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
     const char * artist = "从曲库选择音乐";
     int id = -1;
     bool playing = false;
-    if (bt_np) {
-        title = g_bt_dac_st.dac_title[0] ? g_bt_dac_st.dac_title : "蓝牙音频";
-        artist = g_bt_dac_st.dac_artist[0] ? g_bt_dac_st.dac_artist :
-                 (g_bt_dac_st.conn_name[0] ? g_bt_dac_st.conn_name : "蓝牙DAC");
-        id = -2;
-        playing = bt_dac_is_playing();
+    if (ext_np) {
+        title = ext.title;
+        artist = ext.artist;
+        id = -1 - (int) ext.kind;
+        playing = ext.playing;
     } else if (have_track && st) {
         title = st->title[0] ? st->title : "未知曲目";
         if (st->track >= 0 && st->track < g_track_count && g_tracks) {
@@ -6925,8 +7092,10 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
         }
     }
     if (id != g_home_current || playing != g_home_playing ||
-        strcmp(title, g_home_title_cache)) {
+        strcmp(title, g_home_title_cache) != 0 ||
+        strcmp(artist, g_home_artist_cache) != 0) {
         snprintf(g_home_title_cache, sizeof(g_home_title_cache), "%s", title);
+        snprintf(g_home_artist_cache, sizeof(g_home_artist_cache), "%s", artist);
         g_home_current = id;
         g_home_playing = playing;
         lv_label_set_text(g_home_hero_title, title);
@@ -6945,24 +7114,29 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
         lv_obj_set_style_bg_color(g_home_hero, lv_color_hex(c1), 0);
         lv_obj_set_style_bg_grad_color(g_home_hero, lv_color_hex(mix_color(c1, 0x0B0D12, 65)), 0);
     }
-    bool shuffled = !bt_np && st && !strcmp(st->mode, "shuffle");
+    bool shuffled = !ext_np && st && !strcmp(st->mode, "shuffle");
     lv_obj_set_style_bg_opa(lv_obj_get_parent(g_home_shuffle), shuffled ? 72 : 0, 0);
 
     if (g_home_hero_img) {
         char key[1024];
         key[0] = '\0';
-        if (bt_np && g_bt_dac_st.dac_art_path[0]) {
-            snprintf(key, sizeof(key), "BT|%s", g_bt_dac_st.dac_art_path);
-        } else if (!bt_np && g_cover_valid) {
+        if (ext_np && ext.cover_path && ext.cover_path[0]) {
+            snprintf(key, sizeof(key), "EXT%d|%s", (int) ext.kind, ext.cover_path);
+        } else if (!ext_np && g_cover_valid) {
             snprintf(key, sizeof(key), "%d|%s", g_cover_pixels_mode ? 1 : 0,
                      g_cover_pixels_mode ? g_cover_track : g_cover_path_src);
         }
         if (strcmp(key, g_home_hero_cover_key) != 0) {
             if (key[0]) {
-                if (bt_np && g_bt_dac_st.dac_art_path[0]) {
-                    snprintf(g_home_hero_cover_src, sizeof(g_home_hero_cover_src),
-                             "S:%s", g_bt_dac_st.dac_art_path);
-                    lv_image_set_src(g_home_hero_img, g_home_hero_cover_src);
+                if (ext_np && ext.cover_path && ext.cover_path[0]) {
+                    const lv_image_dsc_t * edsc = ext_cover_get_dsc(ext.cover_path);
+                    if (edsc) {
+                        lv_image_set_src(g_home_hero_img, edsc);
+                    } else {
+                        snprintf(g_home_hero_cover_src, sizeof(g_home_hero_cover_src),
+                                 "S:%s", ext.cover_path);
+                        lv_image_set_src(g_home_hero_img, g_home_hero_cover_src);
+                    }
                 } else if (g_cover_pixels_mode) {
                     lv_image_set_src(g_home_hero_img, &g_cover_dsc);
                 } else {
@@ -6979,8 +7153,8 @@ static void home_update_hero(const shelf_audio_state_t * st, bool have_track)
     }
 
     if (g_home_hero_progress) {
-        uint64_t dur = bt_np ? g_bt_dac_st.dac_duration_ms : (have_track && st ? st->duration_ms : 0);
-        uint64_t pos = bt_np ? g_bt_dac_st.dac_position_ms : (have_track && st ? st->position_ms : 0);
+        uint64_t dur = ext_np ? ext.dur_ms : (have_track && st ? st->duration_ms : 0);
+        uint64_t pos = ext_np ? ext.pos_ms : (have_track && st ? st->position_ms : 0);
         int w = dur ? (int) ((pos * HOME_HERO_PROGRESS_W) / dur) : 0;
         if (w < 0) w = 0;
         if (w > HOME_HERO_PROGRESS_W) w = HOME_HERO_PROGRESS_W;
@@ -7156,15 +7330,19 @@ static void wps_builtin_cleanup(void)
     g_wps_down_btn = NULL;
     g_wps_queue_btn = NULL;
     g_wps_morph_t = 0;
+    g_wps_animating = false;
+    g_wps_has_real_cover = false;
+    g_wps_cover_applied_key[0] = '\0';
 }
 
 static void wps_refresh_blur_bg(void)
 {
     if (!g_wps_bg_img) return;
-    bool bt_np = bt_dac_should_show();
+    np_ext_info_t ext;
+    bool ext_np = (np_ext_get(&ext) != NP_EXT_NONE);
     const char * key = "__local_aurora__";
-    if (bt_np) {
-        key = g_bt_dac_st.dac_art_path[0] ? g_bt_dac_st.dac_art_path : "__bt_aurora__";
+    if (ext_np) {
+        key = (ext.cover_path && ext.cover_path[0]) ? ext.cover_path : "__bt_aurora__";
     } else if (g_cover_valid && g_cover_track[0]) {
         key = g_cover_track;
     }
@@ -7177,10 +7355,14 @@ static void wps_refresh_blur_bg(void)
     memset(&tmp_dsc, 0, sizeof(tmp_dsc));
 
     if (strcmp(key, "__bt_aurora__") != 0 && strcmp(key, "__local_aurora__") != 0) {
-        if (!bt_np && g_cover_pixels_mode && g_cover_dsc.data) {
+        if (ext_np) {
+            const lv_image_dsc_t * edsc = ext_cover_get_dsc(ext.cover_path);
+            if (edsc && edsc->data) src_dsc = edsc;
+        } else if (g_cover_pixels_mode && g_cover_dsc.data) {
             src_dsc = &g_cover_dsc;
-        } else {
-            const char * path = bt_np ? g_bt_dac_st.dac_art_path : g_cover_path_src;
+        }
+        if (!src_dsc) {
+            const char * path = ext_np ? ext.cover_path : g_cover_path_src;
             int pw = 0, ph = 0;
             if (path && path[0] && shelf_image_decode_fit(path, 160, 160, &tmp_px, &pw, &ph) && tmp_px) {
                 tmp_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -7202,7 +7384,7 @@ static void wps_refresh_blur_bg(void)
     bool ok = false;
     if (g_wps_bg_pixels) {
         if (src_dsc) ok = shelf_wps_make_blur_backdrop(src_dsc, g_wps_bg_pixels);
-        else if (bt_np) ok = shelf_wps_make_aurora_backdrop(g_wps_bg_pixels);
+        else if (ext_np) ok = shelf_wps_make_aurora_backdrop(g_wps_bg_pixels);
         else ok = shelf_wps_make_green_aurora_backdrop(g_wps_bg_pixels);
     }
     free(tmp_px);
@@ -7225,12 +7407,10 @@ static void wps_refresh_blur_bg(void)
 static void wps_apply_cover_placeholder(const char * title, bool has_real_cover)
 {
     (void) title;
-    /* Built-in "Shelf 默认" theme: when no real album cover exists (local
-     * coverless -> Green Aurora, BT DAC coverless -> Blue Aurora), hide the
-     * cover square cleanly and let the aurora shine through while keeping
-     * g_wps_cover active as a transparent touch hotspot to enter lyrics! */
+    g_wps_has_real_cover = has_real_cover;
     if (g_wps_cover) {
-        lv_obj_set_style_shadow_opa(g_wps_cover, has_real_cover ? 105 : 0, 0);
+        lv_obj_set_style_shadow_opa(g_wps_cover,
+            (has_real_cover && !g_wps_animating && g_wps_morph_t == 0) ? 105 : 0, 0);
     }
     if (g_wps_cover_art) lv_obj_add_flag(g_wps_cover_art, LV_OBJ_FLAG_HIDDEN);
     if (g_wps_cover_art_label) lv_obj_add_flag(g_wps_cover_art_label, LV_OBJ_FLAG_HIDDEN);
@@ -7241,15 +7421,42 @@ static void wps_sync_cover(void)
 {
     if (!g_wps_cover_img) return;
     const char * title = g_wps_title ? lv_label_get_text(g_wps_title) : "";
-    if (bt_dac_should_show()) {
-        if (g_bt_dac_st.dac_art_path[0]) {
-            snprintf(g_wps_bt_art_src, sizeof(g_wps_bt_art_src), "S:%s",
-                     g_bt_dac_st.dac_art_path);
-            lv_image_set_src(g_wps_cover_img, g_wps_bt_art_src);
+    np_ext_info_t ext;
+    bool ext_np = (np_ext_get(&ext) != NP_EXT_NONE);
+
+    char key[640];
+    if (ext_np) {
+        if (ext.cover_path && ext.cover_path[0])
+            snprintf(key, sizeof(key), "EXT|%s", ext.cover_path);
+        else
+            snprintf(key, sizeof(key), "EXT|NONE");
+    } else if (g_cover_valid && g_cover_track[0]) {
+        snprintf(key, sizeof(key), "LOC|%d|%s", g_cover_pixels_mode ? 1 : 0,
+                 g_cover_pixels_mode ? g_cover_track : g_cover_path_src);
+    } else {
+        snprintf(key, sizeof(key), "LOC|NONE");
+    }
+
+    if (strcmp(key, g_wps_cover_applied_key) == 0) {
+        wps_refresh_blur_bg();
+        return;
+    }
+    snprintf(g_wps_cover_applied_key, sizeof(g_wps_cover_applied_key), "%s", key);
+
+    if (ext_np) {
+        if (ext.cover_path && ext.cover_path[0]) {
+            const lv_image_dsc_t * edsc = ext_cover_get_dsc(ext.cover_path);
+            if (edsc) {
+                lv_image_set_src(g_wps_cover_img, edsc);
+            } else {
+                snprintf(g_wps_bt_art_src, sizeof(g_wps_bt_art_src), "S:%s", ext.cover_path);
+                lv_image_set_src(g_wps_cover_img, g_wps_bt_art_src);
+            }
             lv_image_set_inner_align(g_wps_cover_img, LV_IMAGE_ALIGN_COVER);
             lv_obj_clear_flag(g_wps_cover_img, LV_OBJ_FLAG_HIDDEN);
             wps_apply_cover_placeholder(title, true);
         } else {
+            lv_image_set_src(g_wps_cover_img, NULL);
             lv_obj_add_flag(g_wps_cover_img, LV_OBJ_FLAG_HIDDEN);
             wps_apply_cover_placeholder(title, false);
         }
@@ -7268,13 +7475,17 @@ static void wps_sync_cover(void)
         lv_obj_clear_flag(g_wps_cover_img, LV_OBJ_FLAG_HIDDEN);
         wps_apply_cover_placeholder(title, true);
     } else {
+        lv_image_set_src(g_wps_cover_img, NULL);
         lv_obj_add_flag(g_wps_cover_img, LV_OBJ_FLAG_HIDDEN);
         wps_apply_cover_placeholder(title, false);
     }
     wps_refresh_blur_bg();
 }
 
-/* Smooth coherent morph between Cover View (t=0) and Fullscreen Lyrics View (t=1000). */
+/* Smooth coherent morph between Cover View (t=0) and Fullscreen Lyrics View (t=1000).
+ * Non-overlapping cross-fade (cover 0..440, lyrics 440..1000) + drop-shadow disabled
+ * in-flight so LVGL never composites a 360x360 shadowed cover and the full-screen
+ * A8-masked lyrics container on the same MIPS software frame. */
 static void wps_apply_morph(int32_t t)
 {
     if (!g_wps_root) return;
@@ -7282,14 +7493,15 @@ static void wps_apply_morph(int32_t t)
     if (t > 1000) t = 1000;
     g_wps_morph_t = t;
 
-    int32_t inv = 1000 - t;
-    lv_opa_t cover_opa = (lv_opa_t) (inv > 300 ? (inv - 300) * 255 / 700 : 0);
-    lv_opa_t lyr_opa = (lv_opa_t) (t > 220 ? (t - 220) * 255 / 780 : 0);
+    lv_opa_t cover_opa = (lv_opa_t) (t < 440 ? (440 - t) * 255 / 440 : 0);
+    lv_opa_t lyr_opa = (lv_opa_t) (t > 440 ? (t - 440) * 255 / 560 : 0);
 
-    /* Album Cover: glides up and fades cleanly away */
+    /* Album Cover: glides up and fades cleanly away; shadow only at rest (t==0). */
     if (g_wps_cover) {
-        int cy = 86 - (46 * t) / 1000;
+        int cy = 86 - (42 * t) / 1000;
         lv_obj_set_y(g_wps_cover, cy);
+        lv_obj_set_style_shadow_opa(g_wps_cover,
+            (t == 0 && !g_wps_animating && g_wps_has_real_cover) ? 105 : 0, 0);
         lv_obj_set_style_opa(g_wps_cover, cover_opa, 0);
         if (cover_opa == 0) lv_obj_add_flag(g_wps_cover, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(g_wps_cover, LV_OBJ_FLAG_HIDDEN);
@@ -7356,6 +7568,14 @@ static void wps_morph_anim_exec(void * var, int32_t v)
     wps_apply_morph(v);
 }
 
+static void wps_morph_anim_done(lv_anim_t * a)
+{
+    (void) a;
+    g_wps_animating = false;
+    if (g_wps_cover && g_wps_morph_t == 0 && g_wps_has_real_cover)
+        lv_obj_set_style_shadow_opa(g_wps_cover, 105, 0);
+}
+
 static void wps_set_lyrics_mode(bool lyrics, bool animate)
 {
     if (!g_wps_root) return;
@@ -7372,16 +7592,19 @@ static void wps_set_lyrics_mode(bool lyrics, bool animate)
     lv_anim_delete(g_wps_root, wps_morph_anim_exec);
     int32_t target = lyrics ? 1000 : 0;
     if (!animate) {
+        g_wps_animating = false;
         wps_apply_morph(target);
         return;
     }
+    g_wps_animating = true;
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_wps_root);
     lv_anim_set_values(&a, g_wps_morph_t, target);
-    lv_anim_set_duration(&a, 340);
+    lv_anim_set_duration(&a, 280);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_set_exec_cb(&a, wps_morph_anim_exec);
+    lv_anim_set_completed_cb(&a, wps_morph_anim_done);
     lv_anim_start(&a);
 }
 
@@ -7400,7 +7623,9 @@ static void wps_down_clicked_cb(lv_event_t * e)
 static void wps_slider_cb(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    if (bt_dac_should_show() || g_wps_dur_ms == 0) {
+    np_ext_info_t ext;
+    np_ext_kind_t ek = np_ext_get(&ext);
+    if ((ek != NP_EXT_NONE && !ext.can_seek) || g_wps_dur_ms == 0) {
         g_wps_slider_dragging = false;
         return;
     }
@@ -7416,7 +7641,8 @@ static void wps_slider_cb(lv_event_t * e)
         if (g_wps_slider_dragging && code == LV_EVENT_RELEASED) {
             int32_t v = lv_slider_get_value(g_wps_slider);
             uint64_t ms = g_wps_dur_ms * (uint64_t) v / 1000ull;
-            shelf_audio_command("seek %llu", (unsigned long long) ms);
+            if (ek == NP_EXT_DLNA) shelf_dlna_seek_ms(ms);
+            else shelf_audio_command("seek %llu", (unsigned long long) ms);
         }
         g_wps_slider_dragging = false;
     }
@@ -7449,7 +7675,13 @@ static void wps_xml_next_cb(void * user)
 static void wps_xml_seek_cb(void * user, uint64_t ms)
 {
     (void) user;
-    if (bt_dac_should_show()) return; /* Progress bar non-interactive in BT DAC mode */
+    np_ext_info_t ext;
+    np_ext_kind_t ek = np_ext_get(&ext);
+    if (ek == NP_EXT_DLNA) {
+        if (ext.can_seek) shelf_dlna_seek_ms(ms);
+        return;
+    }
+    if (ek != NP_EXT_NONE) return;
     shelf_audio_command("seek %llu", (unsigned long long) ms);
 }
 
@@ -7490,10 +7722,14 @@ static void wps_gesture_cb(lv_event_t * e)
     if (!indev) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_LEFT) {
-        if (bt_dac_should_show()) shelf_bt_dac_control(1);
+        np_ext_kind_t ek = np_ext_get(NULL);
+        if (ek == NP_EXT_AIRPLAY || ek == NP_EXT_DLNA) return;
+        if (ek == NP_EXT_BT_DAC) shelf_bt_dac_control(1);
         else { music_take_local_focus(); maybe_restore_last_queue(); shelf_audio_command("next"); }
     } else if (dir == LV_DIR_RIGHT) {
-        if (bt_dac_should_show()) shelf_bt_dac_control(-1);
+        np_ext_kind_t ek = np_ext_get(NULL);
+        if (ek == NP_EXT_AIRPLAY || ek == NP_EXT_DLNA) return;
+        if (ek == NP_EXT_BT_DAC) shelf_bt_dac_control(-1);
         else { music_take_local_focus(); maybe_restore_last_queue(); shelf_audio_command("prev"); }
     }
 }
@@ -7504,13 +7740,15 @@ static void wps_close_cb(lv_event_t * e)
     close_wps();
 }
 
-static int wps_apply_dark_quality_badge(lv_obj_t * pill, lv_obj_t * lbl, uint32_t tier, bool is_bt)
+static int wps_apply_dark_quality_badge(lv_obj_t * pill, lv_obj_t * lbl, uint32_t tier,
+                                        const np_ext_info_t * ext)
 {
     if (!pill || !lbl) return 56;
     const char * txt = "STD";
     uint32_t fg = 0xD0CCD8;
-    if (is_bt) {
-        txt = "BT DAC"; fg = 0xB8A6F8;
+    if (ext && ext->kind != NP_EXT_NONE) {
+        txt = ext->badge_text ? ext->badge_text : "WIRELESS";
+        fg = ext->badge_color ? ext->badge_color : 0xB8A6F8;
     } else {
         switch (tier) {
         case COL_Q_HIRES:    txt = "Hi-Res";   fg = 0xF0C65A; break;
@@ -7879,17 +8117,28 @@ static void wps_build(void)
 
 static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
 {
-    bool bt_np = bt_dac_should_show();
+    np_ext_info_t ext;
+    np_ext_kind_t ek = np_ext_get(&ext);
     const shelf_lyrics_t * lyr = NULL;
     const char * key = "";
     const char * empty_msg = "暂无歌词";
     uint64_t pos_ms = 0;
 
-    if (bt_np) {
+    if (ek == NP_EXT_BT_DAC) {
         lyr = &g_bt_lyrics;
         key = g_bt_lyrics_key;
         empty_msg = "蓝牙 DAC 播放中\n在手机端开启蓝牙歌词可实时显示";
         pos_ms = bt_lyrics_display_pos_ms();
+    } else if (ek == NP_EXT_DLNA) {
+        lyr = NULL;
+        key = "";
+        empty_msg = ext.buffering ? "DLNA 正在缓冲音频…\n即将开始播放" : "DLNA 无线投送播放中";
+        pos_ms = ext.pos_ms;
+    } else if (ek == NP_EXT_AIRPLAY) {
+        lyr = NULL;
+        key = "";
+        empty_msg = "AirPlay 隔空投送播放中";
+        pos_ms = ext.pos_ms;
     } else {
         int qfb = !have_track ? queue_fallback_track(st) : -1;
         bool has_local = (have_track || qfb >= 0) && g_lyrics_track_key[0] != '\0';
@@ -7939,28 +8188,29 @@ static void wps_render_lyrics(const shelf_audio_state_t * st, bool have_track)
 static void wps_update(const shelf_audio_state_t * st, bool have_track)
 {
     if (!g_wps_root) return;
-    bool bt_np = bt_dac_should_show();
+    np_ext_info_t ext;
+    np_ext_kind_t ek = np_ext_get(&ext);
+    bool ext_np = (ek != NP_EXT_NONE);
     if (g_wps_xml_mode && g_wps_xml) {
         shelf_wps_xml_state_t xs;
         memset(&xs, 0, sizeof(xs));
-        if (bt_np) {
+        if (ext_np) {
             xs.have_track = true;
-            xs.playing = bt_dac_is_playing();
-            xs.position_ms = bt_lyrics_display_pos_ms();
-            xs.duration_ms = g_bt_dac_st.dac_duration_ms;
-            xs.title = g_bt_dac_st.dac_title[0] ? g_bt_dac_st.dac_title : "蓝牙音频";
-            xs.artist = g_bt_dac_st.dac_artist[0] ? g_bt_dac_st.dac_artist :
-                        (g_bt_dac_st.conn_name[0] ? g_bt_dac_st.conn_name : "蓝牙DAC");
-            xs.album = g_bt_dac_st.dac_album;
-            xs.format = "BT DAC";
+            xs.playing = ext.playing;
+            xs.position_ms = (ek == NP_EXT_BT_DAC) ? bt_lyrics_display_pos_ms() : ext.pos_ms;
+            xs.duration_ms = ext.dur_ms;
+            xs.title = ext.title;
+            xs.artist = ext.artist;
+            xs.album = ext.album ? ext.album : "";
+            xs.format = ext.badge_text ? ext.badge_text : "WIRELESS";
             xs.track_no = 1;
             xs.total = 1;
-            xs.lyrics = &g_bt_lyrics;
-            xs.lyrics_key = g_bt_lyrics_key;
-            xs.cover_valid = g_bt_dac_st.dac_art_path[0] != '\0';
+            xs.lyrics = (ek == NP_EXT_BT_DAC) ? &g_bt_lyrics : NULL;
+            xs.lyrics_key = (ek == NP_EXT_BT_DAC) ? g_bt_lyrics_key : "";
+            xs.cover_valid = ext.cover_path && ext.cover_path[0] != '\0';
             xs.cover_pixels = false;
-            xs.cover_path = g_bt_dac_st.dac_art_path;
-            xs.cover_id = g_bt_dac_st.dac_art_path;
+            xs.cover_path = ext.cover_path ? ext.cover_path : "";
+            xs.cover_id = ext.cover_path ? ext.cover_path : "";
             xs.cover_dsc = NULL;
             shelf_wps_xml_update(g_wps_xml, &xs);
             return;
@@ -8008,11 +8258,11 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
         return;
     }
 
-    int active_tid = (!bt_np && st && st->state != SHELF_AUDIO_STOPPED &&
+    int active_tid = (!ext_np && st && st->state != SHELF_AUDIO_STOPPED &&
                       st->track >= 0 && st->track < g_track_count)
                      ? st->track : -1;
-    int tid = bt_np ? -1 : ((active_tid >= 0) ? active_tid : queue_fallback_track(st));
-    bool show_local = (!bt_np && tid >= 0 && tid < g_track_count && g_tracks != NULL);
+    int tid = ext_np ? -1 : ((active_tid >= 0) ? active_tid : queue_fallback_track(st));
+    bool show_local = (!ext_np && tid >= 0 && tid < g_track_count && g_tracks != NULL);
     if (show_local) {
         const char * tp = g_tracks[tid].path;
         const char * tt = (active_tid >= 0 && st->title[0]) ? st->title : g_tracks[tid].title;
@@ -8021,10 +8271,10 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
             update_cover(tp);
         }
     }
-    const char * title = bt_np ? (g_bt_dac_st.dac_title[0] ? g_bt_dac_st.dac_title : "蓝牙音频")
-                               : ((active_tid >= 0 && st && st->title[0]) ? st->title :
-                                  (show_local && g_tracks[tid].title[0]
-                                   ? g_tracks[tid].title : "未播放"));
+    const char * title = ext_np ? ext.title
+                                : ((active_tid >= 0 && st && st->title[0]) ? st->title :
+                                   (show_local && g_tracks[tid].title[0]
+                                    ? g_tracks[tid].title : "未播放"));
     if (strcmp(lv_label_get_text(g_wps_title), title) != 0)
         lv_label_set_text(g_wps_title, title);
 
@@ -8033,11 +8283,10 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
     char spec[96] = "";
     uint32_t qtier = COL_Q_STD;
 
-    if (bt_np) {
-        artist = g_bt_dac_st.dac_artist[0] ? g_bt_dac_st.dac_artist :
-                 (g_bt_dac_st.conn_name[0] ? g_bt_dac_st.conn_name : "蓝牙DAC");
-        album = g_bt_dac_st.dac_album;
-        snprintf(spec, sizeof(spec), "蓝牙无线音频");
+    if (ext_np) {
+        artist = ext.artist;
+        album = ext.album ? ext.album : "";
+        snprintf(spec, sizeof(spec), "%s", ext.spec);
     } else if (tid >= 0 && tid < g_track_count && g_tracks) {
         const shelf_audio_track_t * t = &g_tracks[tid];
         artist = t->artist[0] ? t->artist : "未知艺术家";
@@ -8070,7 +8319,7 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
     if (g_wps_album && strcmp(lv_label_get_text(g_wps_album), album) != 0)
         lv_label_set_text(g_wps_album, album);
 
-    int bw = wps_apply_dark_quality_badge(g_wps_q_badge, g_wps_q_lbl, qtier, bt_np);
+    int bw = wps_apply_dark_quality_badge(g_wps_q_badge, g_wps_q_lbl, qtier, ext_np ? &ext : NULL);
     if (bw != g_wps_q_badge_w) {
         g_wps_q_badge_w = bw;
         if (g_wps_spec_lbl) lv_obj_set_x(g_wps_spec_lbl, 36 + bw + 10);
@@ -8083,12 +8332,12 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
 
     wps_sync_cover();
 
-    uint64_t dur = bt_np ? g_bt_dac_st.dac_duration_ms : (st ? st->duration_ms : 0);
-    uint64_t pos = bt_np ? g_bt_dac_st.dac_position_ms : (st ? st->position_ms : 0);
+    uint64_t dur = ext_np ? ext.dur_ms : (st ? st->duration_ms : 0);
+    uint64_t pos = ext_np ? ext.pos_ms : (st ? st->position_ms : 0);
     g_wps_dur_ms = dur;
-    bool show_prog = bt_np ? (dur > 0) : (have_track && st && st->state != SHELF_AUDIO_STOPPED && dur > 0);
+    bool show_prog = ext_np ? (dur > 0) : (have_track && st && st->state != SHELF_AUDIO_STOPPED && dur > 0);
     if (g_wps_slider) {
-        if (bt_np) lv_obj_clear_flag(g_wps_slider, LV_OBJ_FLAG_CLICKABLE);
+        if (ext_np && !ext.can_seek) lv_obj_clear_flag(g_wps_slider, LV_OBJ_FLAG_CLICKABLE);
         else lv_obj_add_flag(g_wps_slider, LV_OBJ_FLAG_CLICKABLE);
     }
     if (!g_wps_slider_dragging) {
@@ -8110,7 +8359,7 @@ static void wps_update(const shelf_audio_state_t * st, bool have_track)
         const char * micon = (strcmp(st->mode, "shuffle") == 0) ? "shuffle" : "swap_horiz";
         shelf_icon_set(g_wps_mode_icon, micon);
     }
-    bool playing_now = bt_np ? bt_dac_is_playing() : (st && st->state == SHELF_AUDIO_PLAYING);
+    bool playing_now = ext_np ? ext.playing : (st && st->state == SHELF_AUDIO_PLAYING);
     if (g_wps_play_icon)
         shelf_icon_set(g_wps_play_icon, playing_now ? "pause_fill" : "play_arrow_fill");
     wps_render_lyrics(st, have_track);
@@ -8121,9 +8370,18 @@ static void wps_root_anim_exec(void * var, int32_t v)
     lv_obj_set_y((lv_obj_t *) var, v);
 }
 
+static void wps_open_anim_done(lv_anim_t * a)
+{
+    (void) a;
+    g_wps_animating = false;
+    if (g_wps_cover && g_wps_morph_t == 0 && g_wps_has_real_cover)
+        lv_obj_set_style_shadow_opa(g_wps_cover, 105, 0);
+}
+
 static void wps_close_anim_done(lv_anim_t * a)
 {
     (void) a;
+    g_wps_animating = false;
     if (!g_wps_open && g_wps_root)
         lv_obj_add_flag(g_wps_root, LV_OBJ_FLAG_HIDDEN);
 }
@@ -8149,9 +8407,9 @@ static void open_wps(void)
     }
     if (!g_wps_root) wps_build();
     if (!g_wps_root) return;
-    shelf_bt_get_state(&g_bt_dac_st);
+    np_ext_refresh_states();
     bt_lyrics_sync();
-    if (!bt_dac_should_show()) maybe_restore_last_queue();
+    if (np_ext_get(NULL) == NP_EXT_NONE) maybe_restore_last_queue();
     g_wps_open = true;
     g_wps_lyrics_mode = false;
     g_wps_layout = shelf_wps_get();
@@ -8162,13 +8420,14 @@ static void open_wps(void)
     wps_set_lyrics_mode(false, false);
     shelf_audio_state_t st;
     bool have = shelf_audio_read_state(&st);
+    bool ext_active = (np_ext_get(NULL) != NP_EXT_NONE);
     const char * cur_path = NULL;
     const char * cur_title = have ? st.title : "";
-    if (have && st.state != SHELF_AUDIO_STOPPED && st.track >= 0 &&
+    if (!ext_active && have && st.state != SHELF_AUDIO_STOPPED && st.track >= 0 &&
         st.track < g_track_count && g_tracks) {
         cur_path = g_tracks[st.track].path;
         if (!cur_title[0]) cur_title = g_tracks[st.track].title;
-    } else if (!bt_dac_should_show()) {
+    } else if (!ext_active) {
         int qid = queue_fallback_track(have ? &st : NULL);
         if (qid >= 0 && qid < g_track_count && g_tracks) {
             cur_path = g_tracks[qid].path;
@@ -8181,14 +8440,17 @@ static void open_wps(void)
     }
     wps_update(&st, cur_path != NULL);
     lv_anim_delete(g_wps_root, wps_root_anim_exec);
+    g_wps_animating = true;
+    if (g_wps_cover) lv_obj_set_style_shadow_opa(g_wps_cover, 0, 0);
     lv_obj_set_y(g_wps_root, 140);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_wps_root);
     lv_anim_set_values(&a, 140, 0);
-    lv_anim_set_duration(&a, 220);
+    lv_anim_set_duration(&a, 200);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_set_exec_cb(&a, wps_root_anim_exec);
+    lv_anim_set_completed_cb(&a, wps_open_anim_done);
     lv_anim_start(&a);
     shelf_log("music UI: WPS open layout=%s", shelf_wps_key(g_wps_layout));
 }
@@ -8199,6 +8461,8 @@ static void close_wps(void)
     g_wps_open = false;
     if (g_wps_lyrics_mode) wps_set_lyrics_mode(false, false);
     lv_anim_delete(g_wps_root, wps_root_anim_exec);
+    g_wps_animating = true;
+    if (g_wps_cover) lv_obj_set_style_shadow_opa(g_wps_cover, 0, 0);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, g_wps_root);
@@ -8996,14 +9260,14 @@ static void music_init_timer_cb(lv_timer_t * t)
     (void) t;
     g_music_init_timer = NULL;
     if (!g_parent_page || shelf_ui_is_closing()) return;
+    shelf_artist_config_load();
+    shelf_database_config_load();
     try_load_list();
     shelf_music_ui_update();
 }
 
 void shelf_music_ui_build(lv_obj_t * parent, const shelf_app_t * app)
 {
-    shelf_artist_config_load();
-    shelf_database_config_load();
     shelf_ui_config_load();
 #ifdef HOST_PREVIEW
     g_style = g_preview_style >= 0 ? g_preview_style : shelf_music_style_get();
@@ -9017,12 +9281,10 @@ void shelf_music_ui_build(lv_obj_t * parent, const shelf_app_t * app)
     g_parent_page = parent;
     build_music_view(parent, app);
     build_home_page_light(parent);
-    /* Defer heavy WPS XML parsing & list/cover loading until after the open
-     * zoom animation so entering Music feels instant. open_wps() calls
-     * wps_build() lazily on first tap. */
-    queue_build();
+    /* Defer heavy WPS/queue widget creation & SD config/list loading until after
+     * the desktop-to-Music zoom transition finishes so opening feels instant. */
     show_home_page();
-    g_music_init_timer = lv_timer_create(music_init_timer_cb, 16, NULL);
+    g_music_init_timer = lv_timer_create(music_init_timer_cb, 24, NULL);
     if (g_music_init_timer) lv_timer_set_repeat_count(g_music_init_timer, 1);
 }
 
@@ -9060,6 +9322,10 @@ void shelf_music_ui_reset(void)
     if (g_cover_pixels) lv_image_cache_drop(&g_cover_dsc);
     free(g_cover_pixels);
     g_cover_pixels = NULL;
+    if (g_home_hero_img) lv_image_set_src(g_home_hero_img, NULL);
+    if (g_wps_cover_img) lv_image_set_src(g_wps_cover_img, NULL);
+    ext_cover_clear();
+    g_wps_animating = false;
     for (int i = 0; i < 4; i++) {
         g_tabs[i] = NULL;
         g_tab_labels[i] = NULL;
@@ -9212,11 +9478,12 @@ void shelf_music_ui_reset(void)
 void shelf_music_ui_update(void)
 {
     if (!g_list) return;
+    if (g_wps_animating) return;
 
     try_load_list();
     token_tip_update_visibility();
 
-    shelf_bt_get_state(&g_bt_dac_st);
+    np_ext_refresh_states();
     bt_lyrics_sync();
     shelf_audio_state_t st;
     bool have = shelf_audio_read_state(&st);
@@ -9330,13 +9597,14 @@ void shelf_music_ui_update(void)
                            st.state == SHELF_AUDIO_PLAYING ? "pause_fill" : "play_arrow_fill");
     }
 
+    bool ext_active = (np_ext_get(NULL) != NP_EXT_NONE);
     const char * cur_path = NULL;
     const char * cur_title = st.title;
-    if (st.state != SHELF_AUDIO_STOPPED && st.track >= 0 &&
+    if (!ext_active && st.state != SHELF_AUDIO_STOPPED && st.track >= 0 &&
         st.track < g_track_count && g_tracks) {
         cur_path = g_tracks[st.track].path;
         if (!cur_title[0]) cur_title = g_tracks[st.track].title;
-    } else if (!bt_dac_should_show()) {
+    } else if (!ext_active) {
         int qid = queue_fallback_track(&st);
         if (qid >= 0 && qid < g_track_count && g_tracks) {
             cur_path = g_tracks[qid].path;
@@ -9356,7 +9624,7 @@ void shelf_music_ui_update(void)
             queue_refresh();
     }
 
-    int want_highlight = st.state == SHELF_AUDIO_STOPPED ? -1 : st.track;
+    int want_highlight = (!ext_active && st.state != SHELF_AUDIO_STOPPED) ? st.track : -1;
     if (want_highlight >= g_track_count) want_highlight = -1;
     if (want_highlight != g_highlight) {
         g_highlight = want_highlight;

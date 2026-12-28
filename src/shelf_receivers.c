@@ -45,7 +45,8 @@ void shelf_receivers_restore(void)
     if (dlna) {
         shelf_log("receivers: restoring DLNA");
         shelf_dlna_start();
-    } else if (airplay) {
+    }
+    if (airplay) {
         shelf_log("receivers: restoring AirPlay");
         shelf_airplay_start("Shelf");
     }

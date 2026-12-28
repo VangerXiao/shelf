@@ -463,8 +463,7 @@ static void ensure_wifi_conf(void)
     snprintf(content, sizeof(content),
              "ctrl_interface=%s\n"
              "update_config=1\n"
-             "country=CN\n\n"
-             "network={\n    key_mgmt=NONE\n}\n",
+             "country=CN\n",
              ctrl_dir);
     shelf_net_write_file(conf, content);
 }
@@ -786,8 +785,16 @@ static void wifi_refresh_locked(void)
                     g_assoc_noip_since = now;
                 }
             } else {
-                if (!prev_ip[0] || strcmp(prev_ip, g_st.ip) != 0)
+                if (!prev_ip[0] || strcmp(prev_ip, g_st.ip) != 0) {
                     shelf_log("wifi: acquired IPv4 %s on %s", g_st.ip, g_st.ssid);
+                    /* Ensure multicast route exists on wlan0 so UPnP/SSDP (dmrd)
+                     * and mDNS (shairport) can join multicast groups cleanly. */
+                    char * mroute[] = { (char *) "route", (char *) "add", (char *) "-net",
+                                        (char *) "224.0.0.0", (char *) "netmask",
+                                        (char *) "240.0.0.0", (char *) "dev",
+                                        (char *) "wlan0", NULL };
+                    shelf_net_run(mroute, NULL, 0, 2000);
+                }
                 g_assoc_noip_since = 0;
             }
             if (g_st.message[0] && (strncmp(g_st.message, "正在连接", 12) == 0 ||

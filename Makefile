@@ -169,7 +169,7 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
 	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c \
-	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c
+	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c src/app_netsurf.c src/app_web.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
@@ -359,8 +359,24 @@ $(BUILD_TARGET)/emu/%.o: src/emu/%.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(PYMO_TARGET_CFLAGS) -c $< -o $@
 
+$(BUILD_HOST)/shelf_http.o: src/shelf_http.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -DSHELF_HAVE_CURL -I$(NS_DEPS_HOST)/include -MMD -MP -c $< -o $@
+
+$(BUILD_TARGET)/shelf_http.o: src/shelf_http.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -DSHELF_HAVE_CURL -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
+
+$(BUILD_HOST)/shelf_image.o: src/shelf_image.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -DSHELF_HAVE_LIBPNG -I$(NS_DEPS_HOST)/include -MMD -MP -c $< -o $@
+
+$(BUILD_TARGET)/shelf_image.o: src/shelf_image.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -DSHELF_HAVE_LIBPNG -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
+
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_LV_XML_OBJS) $(HOST_CJSON)
-	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
+	$(HOST_CC) -o $@ $^ -L$(NS_DEPS_HOST)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(HOST_LDFLAGS)
 
 $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
@@ -369,7 +385,7 @@ $(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST) $(HOST_AL
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_LV_XML_OBJS) $(TARGET_CJSON) $(TARGET_DBUS_OBJS) $(TARGET_JPEG_OBJS)
-	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
+	$(TARGET_CC) -o $@ $^ -L$(NS_DEPS_MIPS)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)
@@ -430,6 +446,64 @@ $(BUILD_HOST)/shelf-ons: $(ONS_HOST_OBJS)
 
 $(BUILD_TARGET)/shelf-ons: $(ONS_TARGET_OBJS)
 	$(TARGET_CXX) -o $@ $^ $(TARGET_LDFLAGS)
+
+# NetSurf for Shelf (standalone pure HTML/CSS browser with LVGL M3 chrome & IME)
+NS_DEPS_HOST ?= /opt/r1-deps/host
+NS_DEPS_MIPS ?= /opt/r1-deps/mips
+NS_SRCS := src/browser/ns_shelf_main.c src/browser/ns_shelf_plot.c
+NS_HOST_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(NS_SRCS)) \
+	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
+NS_TARGET_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(NS_SRCS)) \
+	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
+NS_INC_COMMON := -Isrc -Isrc/browser
+NS_LIBS_COMMON := -Wl,--start-group -lnetsurfcore -lcss -ldom -lhubbub -lparserutils \
+	-lwapcaplet -lnsutils -lnsbmp -lnsgif -lnspsl -lutf8proc -lcurl \
+	-lmbedtls -lmbedx509 -lmbedcrypto -lfreetype -lpng16 -ljpeg -lexpat -lz -Wl,--end-group
+
+$(BUILD_HOST)/browser/%.o: src/browser/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) $(NS_INC_COMMON) \
+		-I$(NS_DEPS_HOST)/include -I$(NS_DEPS_HOST)/include/netsurf-internal \
+		-I$(NS_DEPS_HOST)/include/freetype2 -c $< -o $@
+
+$(BUILD_TARGET)/browser/%.o: src/browser/%.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) $(NS_INC_COMMON) \
+		-I$(NS_DEPS_MIPS)/include -I$(NS_DEPS_MIPS)/include/netsurf-internal \
+		-I$(NS_DEPS_MIPS)/include/freetype2 -c $< -o $@
+
+$(BUILD_HOST)/shelf-netsurf: $(NS_HOST_OBJS) $(HOST_LVGL_OBJS)
+	$(HOST_CC) -o $@ $^ -L$(NS_DEPS_HOST)/lib $(NS_LIBS_COMMON) $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-netsurf: $(NS_TARGET_OBJS) $(TARGET_LVGL_OBJS)
+	$(TARGET_CC) -o $@ $^ -L$(NS_DEPS_MIPS)/lib $(NS_LIBS_COMMON) $(TARGET_LDFLAGS)
+
+# Shelf Web (LiteHTML 0.9 + QuickJS-NG reusable system WebView / light-app container)
+WEB_SRCS := src/web/shelf_web_reader.cpp src/web/shelf_web_engine.cpp src/web/shelf_web_main.cpp
+WEB_HOST_OBJS := $(patsubst src/%.cpp,$(BUILD_HOST)/%.o,$(WEB_SRCS)) \
+	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
+WEB_TARGET_OBJS := $(patsubst src/%.cpp,$(BUILD_TARGET)/%.o,$(WEB_SRCS)) \
+	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
+WEB_CXXFLAGS_COMMON := -std=c++17 -O2 -g -Wall -Wno-sign-compare -DLV_CONF_INCLUDE_SIMPLE \
+	-I. -Ilvgl -Ilvgl/src -Isrc -Isrc/web
+WEB_LIBS_COMMON := -Wl,--start-group -llitehtml -lgumbo -lqjs -lcurl \
+	-lmbedtls -lmbedx509 -lmbedcrypto -lfreetype -lpng16 -ljpeg -lz -Wl,--end-group
+
+$(BUILD_HOST)/web/%.o: src/web/%.cpp
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(WEB_CXXFLAGS_COMMON) -DHOST_PREVIEW \
+		-I$(NS_DEPS_HOST)/include -I$(NS_DEPS_HOST)/include/litehtml -I$(NS_DEPS_HOST)/include/freetype2 -c $< -o $@
+
+$(BUILD_TARGET)/web/%.o: src/web/%.cpp
+	@mkdir -p $(dir $@)
+	$(TARGET_CXX) $(TARGET_ARCH_CFLAGS) $(WEB_CXXFLAGS_COMMON) \
+		-I$(NS_DEPS_MIPS)/include -I$(NS_DEPS_MIPS)/include/litehtml -I$(NS_DEPS_MIPS)/include/freetype2 -c $< -o $@
+
+$(BUILD_HOST)/shelf-web: $(WEB_HOST_OBJS) $(HOST_LVGL_OBJS)
+	$(HOST_CXX) -o $@ $^ -L$(NS_DEPS_HOST)/lib $(WEB_LIBS_COMMON) $(HOST_LDFLAGS)
+
+$(BUILD_TARGET)/shelf-web: $(WEB_TARGET_OBJS) $(TARGET_LVGL_OBJS)
+	$(TARGET_CXX) -o $@ $^ -L$(NS_DEPS_MIPS)/lib $(WEB_LIBS_COMMON) $(TARGET_LDFLAGS) -latomic
 
 clean:
 	rm -rf $(BUILD_HOST) $(BUILD_TARGET)

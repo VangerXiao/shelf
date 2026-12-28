@@ -1,6 +1,8 @@
 #include "shelf_lockscreen.h"
 #include "shelf_audio.h"
 #include "shelf_bt.h"
+#include "shelf_airplay.h"
+#include "shelf_dlna.h"
 #include "shelf_cover.h"
 #include "shelf_icon.h"
 #include "shelf_ui_config.h"
@@ -174,6 +176,7 @@ static bool ls_bt_active(shelf_bt_state_t * out_bt)
 static void ls_prev_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_airplay_is_streaming() || shelf_dlna_is_playing()) return;
     shelf_bt_state_t bt;
     if (ls_bt_active(&bt)) shelf_bt_dac_control(-1);
     else shelf_audio_command("prev");
@@ -182,6 +185,8 @@ static void ls_prev_cb(lv_event_t * e)
 static void ls_play_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_airplay_is_streaming()) return;
+    if (shelf_dlna_is_playing()) { shelf_dlna_toggle_pause(); return; }
     shelf_bt_state_t bt;
     if (ls_bt_active(&bt)) shelf_bt_dac_control(0);
     else shelf_audio_command("toggle");
@@ -190,6 +195,7 @@ static void ls_play_cb(lv_event_t * e)
 static void ls_next_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_airplay_is_streaming() || shelf_dlna_is_playing()) return;
     shelf_bt_state_t bt;
     if (ls_bt_active(&bt)) shelf_bt_dac_control(1);
     else shelf_audio_command("next");
@@ -600,27 +606,60 @@ static void update_labels(void)
     if (!g_ls_mcard || g_ls_built_mstyle != g_ls_music_style) rebuild_music_card();
     if (!g_ls_mcard) return;
 
+    shelf_airplay_state_t ap;
+    shelf_dlna_state_t dl;
+    shelf_airplay_get_state(&ap);
+    shelf_dlna_get_state(&dl);
+    bool ap_np = ap.streaming;
+    bool dl_np = !ap_np && dl.playing;
+
     shelf_bt_state_t bt;
-    bool bt_np = ls_bt_active(&bt);
+    bool bt_np = !ap_np && !dl_np && ls_bt_active(&bt);
     shelf_audio_state_t st;
     memset(&st, 0, sizeof(st));
-    bool local_np = !bt_np && shelf_audio_read_state(&st) &&
+    bool local_np = !ap_np && !dl_np && !bt_np && shelf_audio_read_state(&st) &&
                     (st.state == SHELF_AUDIO_PLAYING || st.state == SHELF_AUDIO_PAUSED) &&
                     st.title[0];
-    if (!bt_np && !local_np) {
+    if (!ap_np && !dl_np && !bt_np && !local_np) {
         lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     lv_obj_remove_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
 
-    const char * title = bt_np ? (bt.dac_title[0] ? bt.dac_title : "蓝牙音频") : st.title;
-    const char * artist = bt_np ? (bt.dac_artist[0] ? bt.dac_artist :
-                                   (bt.conn_name[0] ? bt.conn_name : "蓝牙DAC"))
-                                : (st.artist[0] ? st.artist : "Shelf 音乐");
-    bool playing = bt_np ? (strcasecmp(bt.dac_status, "playing") == 0)
-                         : (st.state == SHELF_AUDIO_PLAYING);
-    uint64_t dur = bt_np ? bt.dac_duration_ms : st.duration_ms;
-    uint64_t pos = bt_np ? bt.dac_position_ms : st.position_ms;
+    const char * title = st.title;
+    const char * artist = st.artist[0] ? st.artist : "Shelf 音乐";
+    bool playing = (st.state == SHELF_AUDIO_PLAYING);
+    uint64_t dur = st.duration_ms;
+    uint64_t pos = st.position_ms;
+    const char * ext_cover = NULL;
+    bool is_ext = false;
+
+    if (ap_np) {
+        title = ap.title[0] ? ap.title : "AirPlay 音频";
+        artist = ap.artist[0] ? ap.artist : "隔空投送";
+        playing = true;
+        dur = ap.duration_ms;
+        pos = ap.position_ms;
+        ext_cover = ap.cover_path;
+        is_ext = true;
+    } else if (dl_np) {
+        title = dl.title[0] ? dl.title : "DLNA 音频";
+        artist = dl.artist[0] ? dl.artist : (dl.buffering ? "正在缓冲…" : "DLNA 投送");
+        playing = !dl.paused;
+        dur = dl.duration_ms;
+        pos = dl.position_ms;
+        ext_cover = dl.cover_path;
+        is_ext = true;
+    } else if (bt_np) {
+        title = bt.dac_title[0] ? bt.dac_title : "蓝牙音频";
+        artist = bt.dac_artist[0] ? bt.dac_artist :
+                 (bt.conn_name[0] ? bt.conn_name : "蓝牙DAC");
+        playing = (strcasecmp(bt.dac_status, "playing") == 0);
+        dur = bt.dac_duration_ms;
+        pos = bt.dac_position_ms;
+        ext_cover = bt.dac_art_path;
+        is_ext = true;
+    }
 
     if (g_ls_mtitle) lv_label_set_text(g_ls_mtitle, title);
     if (g_ls_martist) lv_label_set_text(g_ls_martist, artist);
@@ -632,7 +671,7 @@ static void update_labels(void)
         if (pw > bw) pw = bw;
         lv_obj_set_width(g_ls_mprog_fill, pw);
     }
-    if (bt_np) ls_sync_cover(bt.dac_art_path[0] ? bt.dac_art_path : NULL, true, bt.dac_art_path);
+    if (is_ext) ls_sync_cover(ext_cover && ext_cover[0] ? ext_cover : NULL, true, ext_cover);
     else ls_sync_cover(st.path[0] ? st.path : NULL, false, st.path);
 }
 

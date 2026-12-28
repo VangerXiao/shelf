@@ -2080,6 +2080,49 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "dlna-airplay") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        const char * art = getenv("SHELF_PREVIEW_ART");
+        shelf_wifi_state_t ws;
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.105");
+        shelf_wifi_preview_set(&ws);
+
+        /* 1. More Connections with BOTH AirPlay and DLNA active */
+        shelf_airplay_preview_set(true, true, false);
+        shelf_dlna_preview_set(true, true, true);
+        shelf_dlna_preview_set_meta("晴天 (24bit Hi-Res)", "周杰伦", "叶惠美",
+                                    "FLAC", art ? art : "", 68000, 269000);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("more-conn");
+        advance(650);
+        save(dir, "r18_more_conn_both.raw");
+
+        /* 2. Music Home & Built-in WPS showing DLNA FLAC with cover + artist */
+        shelf_preview_open_app("music");
+        advance(700);
+        save(dir, "r18_dlna_home.raw");
+
+        shelf_music_ui_preview_wps();
+        advance(650);
+        save(dir, "r18_dlna_wps.raw");
+
+        /* 3. Built-in WPS showing AirPlay streaming with cover + artist */
+        shelf_dlna_preview_set(true, true, false);
+        shelf_airplay_preview_set(true, true, true);
+        shelf_airplay_preview_set_meta("夜に駆ける", "YOASOBI", "THE BOOK",
+                                       art ? art : "", 92000, 261000);
+        advance(750);
+        save(dir, "r18_airplay_wps.raw");
+        return 0;
+    }
+
     if (strcmp(only, "ons") == 0 || strcmp(only, "pymo") == 0) {
         shelf_preview_show_page(0);
         advance(200);

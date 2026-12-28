@@ -59,13 +59,31 @@ bool shelf_http_request(const shelf_http_request_t * req,
 void shelf_http_response_free(shelf_http_response_t * resp);
 const char * shelf_http_error_string(int err);
 
-/* Download an HTTP URL to a local file. The caller is responsible for using a
- * temporary path and renaming atomically after success. Returns false and
- * removes dest on error. content_type may be NULL. */
+/* Download an HTTP/HTTPS URL to a local file. The caller is responsible for
+ * using a temporary path and renaming atomically after success. Returns false
+ * and removes dest on error. content_type may be NULL. */
 bool shelf_http_download(const char * url, const char * dest_path,
                          size_t max_bytes, char * content_type,
                          size_t content_type_size,
                          shelf_http_progress_cb_t progress, void * user,
                          volatile bool * cancel);
+
+/* Progressive HTTP/HTTPS stream download to dest_path.
+ * Invokes on_ready once ready_threshold bytes (or full EOF if smaller) have
+ * been flushed to dest_path, passing detected Content-Type, Content-Length
+ * (0 if unknown), and the first up to 16 header bytes for magic sniffing.
+ * Continues downloading the remainder in the same call until EOF or cancel. */
+typedef void (*shelf_http_stream_ready_cb_t)(const char * content_type,
+                                             uint64_t content_length,
+                                             const uint8_t * magic,
+                                             size_t magic_len,
+                                             void * user);
+
+bool shelf_http_stream_to_file(const char * url, const char * dest_path,
+                               size_t max_bytes,
+                               size_t ready_threshold,
+                               shelf_http_stream_ready_cb_t on_ready,
+                               void * user,
+                               volatile bool * cancel);
 
 #endif

@@ -5,10 +5,16 @@
 #include "libs/lodepng/lodepng.h"
 #include "libs/tjpgd/tjpgd.h"
 
+#ifdef SHELF_HAVE_LIBPNG
+#include <png.h>
+#endif
+
 #ifndef HOST_PREVIEW
 #include <stdio.h>
 #include <setjmp.h>
 #include <jpeglib.h>
+#else
+#include <setjmp.h>
 #endif
 
 #include <ctype.h>
@@ -18,7 +24,11 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#ifdef SHELF_HAVE_LIBPNG
+#define IMG_MAX_PNG_PIXELS  64000000u
+#else
 #define IMG_MAX_PNG_PIXELS  2500000u
+#endif
 #define IMG_MAX_BMP_PIXELS  2500000u
 #define IMG_MAX_JPEG_PIXELS 1500000u
 #define IMG_MAX_DIM         16384
@@ -579,6 +589,286 @@ static uint16_t * resample_fit(const uint8_t * src, int sw, int sh, int comp,
     return out;
 }
 
+#ifdef SHELF_HAVE_LIBPNG
+/* Streaming row-by-row PNG decoder + on-the-fly box-filter downscaler.
+ * Uses only O(width) RAM (~16 KB for 4000px wide PNG) instead of allocating
+ * the full uncompressed RGBA image (which would be 18-64 MB on a 64 MB R1). */
+static bool decode_png_stream_fit_rgb24(const char * path, int box_w, int box_h,
+                                        uint8_t ** out_rgb, int * out_w, int * out_h)
+{
+    *out_rgb = NULL;
+    *out_w = *out_h = 0;
+    FILE * f = fopen(path, "rb");
+    if (!f) return false;
+
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (!png) { fclose(f); return false; }
+    png_infop info = png_create_info_struct(png);
+    if (!info) { png_destroy_read_struct(&png, NULL, NULL); fclose(f); return false; }
+
+    uint8_t * volatile row = NULL;
+    uint32_t * volatile acc = NULL;
+    uint8_t * volatile out = NULL;
+    if (setjmp(png_jmpbuf(png))) {
+        free(row);
+        free(acc);
+        free(out);
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return false;
+    }
+
+    png_init_io(png, f);
+    png_read_info(png, info);
+
+    int sw = (int) png_get_image_width(png, info);
+    int sh = (int) png_get_image_height(png, info);
+    int color_type = png_get_color_type(png, info);
+    int bit_depth = png_get_bit_depth(png, info);
+    int interlace = png_get_interlace_type(png, info);
+
+    if (sw <= 0 || sh <= 0 || sw > IMG_MAX_DIM || sh > IMG_MAX_DIM ||
+        (uint64_t) sw * (uint64_t) sh > IMG_MAX_PNG_PIXELS) {
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return false;
+    }
+
+    /* Convert any PNG format cleanly to 8-bit RGBA. */
+    if (bit_depth == 16) png_set_strip_16(png);
+    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
+        png_set_expand_gray_1_2_4_to_8(png);
+    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+        png_set_gray_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY ||
+        color_type == PNG_COLOR_TYPE_PALETTE)
+        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+
+    int tw, th;
+    if ((int64_t) sw * box_h >= (int64_t) sh * box_w) {
+        tw = box_w;
+        th = (int) ((int64_t) sh * box_w / sw);
+    } else {
+        th = box_h;
+        tw = (int) ((int64_t) sw * box_h / sh);
+    }
+    if (tw < 1) tw = 1;
+    if (th < 1) th = 1;
+    if (tw > sw && th > sh) { tw = sw; th = sh; }
+
+    int passes = (interlace != PNG_INTERLACE_NONE) ? png_set_interlace_handling(png) : 1;
+    png_read_update_info(png, info);
+
+    size_t rowbytes = png_get_rowbytes(png, info);
+    if (passes > 1 && (uint64_t) sw * (uint64_t) sh > 2500000u) {
+        /* Interlaced huge PNG would need full-frame buffer; reject safely. */
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return false;
+    }
+
+    out = (uint8_t *) malloc((size_t) tw * (size_t) th * 3u);
+    if (!out) {
+        png_destroy_read_struct(&png, &info, NULL);
+        fclose(f);
+        return false;
+    }
+
+    if (passes == 1) {
+        row = (uint8_t *) malloc(rowbytes);
+        acc = (uint32_t *) calloc((size_t) tw * 4u, sizeof(uint32_t));
+        if (!row || !acc) {
+            free(row); free(acc); free(out);
+            png_destroy_read_struct(&png, &info, NULL);
+            fclose(f);
+            return false;
+        }
+        int cur_ty = 0;
+        int next_y_end = (int) ((int64_t) 1 * sh / th);
+        if (next_y_end < 1) next_y_end = 1;
+
+        for (int sy = 0; sy < sh; sy++) {
+            png_read_row(png, row, NULL);
+            /* Accumulate horizontally into tw buckets. */
+            for (int tx = 0; tx < tw; tx++) {
+                int x0 = (int) ((int64_t) tx * sw / tw);
+                int x1 = (int) ((int64_t) (tx + 1) * sw / tw);
+                if (x1 <= x0) x1 = x0 + 1;
+                if (x1 > sw) x1 = sw;
+                int step = (x1 - x0) / 4;
+                if (step < 1) step = 1;
+                uint32_t sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (int sx = x0; sx < x1; sx += step) {
+                    const uint8_t * p = row + (size_t) sx * 4u;
+                    unsigned a = p[3];
+                    unsigned r = p[0], g = p[1], b = p[2];
+                    if (a < 255) {
+                        r = (r * a + 11u * (255u - a)) / 255u;
+                        g = (g * a + 16u * (255u - a)) / 255u;
+                        b = (b * a + 24u * (255u - a)) / 255u;
+                    }
+                    sr += r; sg += g; sb += b; cnt++;
+                }
+                acc[(size_t) tx * 4u + 0] += sr;
+                acc[(size_t) tx * 4u + 1] += sg;
+                acc[(size_t) tx * 4u + 2] += sb;
+                acc[(size_t) tx * 4u + 3] += cnt;
+            }
+            while (cur_ty < th && sy + 1 >= next_y_end) {
+                uint8_t * dst = out + (size_t) cur_ty * (size_t) tw * 3u;
+                for (int tx = 0; tx < tw; tx++) {
+                    uint32_t n = acc[(size_t) tx * 4u + 3];
+                    if (n == 0) n = 1;
+                    dst[(size_t) tx * 3u + 0] = (uint8_t) (acc[(size_t) tx * 4u + 0] / n);
+                    dst[(size_t) tx * 3u + 1] = (uint8_t) (acc[(size_t) tx * 4u + 1] / n);
+                    dst[(size_t) tx * 3u + 2] = (uint8_t) (acc[(size_t) tx * 4u + 2] / n);
+                }
+                cur_ty++;
+                if (cur_ty < th) {
+                    int ny = (int) ((int64_t) (cur_ty + 1) * sh / th);
+                    if (ny <= next_y_end) ny = next_y_end + 1;
+                    if (ny > sh) ny = sh;
+                    next_y_end = ny;
+                    memset(acc, 0, (size_t) tw * 4u * sizeof(uint32_t));
+                }
+            }
+        }
+    } else {
+        /* Small interlaced PNG: decode full RGBA then downsample. */
+        uint8_t * full = (uint8_t *) malloc(rowbytes * (size_t) sh);
+        png_bytep * ptrs = (png_bytep *) malloc((size_t) sh * sizeof(png_bytep));
+        if (!full || !ptrs) {
+            free(full); free(ptrs); free(out);
+            png_destroy_read_struct(&png, &info, NULL);
+            fclose(f);
+            return false;
+        }
+        for (int y = 0; y < sh; y++) ptrs[y] = full + (size_t) y * rowbytes;
+        png_read_image(png, ptrs);
+        for (int y = 0; y < th; y++) {
+            int sy = (int) ((int64_t) y * sh / th);
+            uint8_t * dst = out + (size_t) y * (size_t) tw * 3u;
+            const uint8_t * srow = full + (size_t) sy * rowbytes;
+            for (int x = 0; x < tw; x++) {
+                int sx = (int) ((int64_t) x * sw / tw);
+                const uint8_t * p = srow + (size_t) sx * 4u;
+                unsigned a = p[3];
+                dst[(size_t) x * 3u + 0] = (uint8_t) ((p[0] * a + 11u * (255u - a)) / 255u);
+                dst[(size_t) x * 3u + 1] = (uint8_t) ((p[1] * a + 16u * (255u - a)) / 255u);
+                dst[(size_t) x * 3u + 2] = (uint8_t) ((p[2] * a + 24u * (255u - a)) / 255u);
+            }
+        }
+        free(ptrs);
+        free(full);
+    }
+
+    png_read_end(png, NULL);
+    free(row);
+    free(acc);
+    png_destroy_read_struct(&png, &info, NULL);
+    fclose(f);
+    *out_rgb = out;
+    *out_w = tw;
+    *out_h = th;
+    return true;
+}
+
+static bool write_rgb24_png(const char * path, const uint8_t * rgb, int w, int h)
+{
+    FILE * f = fopen(path, "wb");
+    if (!f) return false;
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (!png) { fclose(f); return false; }
+    png_infop info = png_create_info_struct(png);
+    if (!info) { png_destroy_write_struct(&png, NULL); fclose(f); return false; }
+    if (setjmp(png_jmpbuf(png))) {
+        png_destroy_write_struct(&png, &info);
+        fclose(f);
+        return false;
+    }
+    png_init_io(png, f);
+    /* Fast zlib level 1: encodes 360x360 in ~15 ms on MIPS with ~90 KB output. */
+    png_set_compression_level(png, 1);
+    png_set_IHDR(png, info, (png_uint_32) w, (png_uint_32) h, 8,
+                 PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+                 PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+    png_write_info(png, info);
+    for (int y = 0; y < h; y++) {
+        png_write_row(png, (png_const_bytep) (rgb + (size_t) y * (size_t) w * 3u));
+    }
+    png_write_end(png, NULL);
+    png_destroy_write_struct(&png, &info);
+    return fclose(f) == 0;
+}
+#endif
+
+static uint8_t * resample_fit_rgb24(const uint8_t * src, int sw, int sh, int comp,
+                                    int orient, int box_w, int box_h,
+                                    int * out_w, int * out_h)
+{
+    int ow, oh;
+    oriented_dims(sw, sh, orient, &ow, &oh);
+    if (ow <= 0 || oh <= 0 || box_w <= 0 || box_h <= 0) return NULL;
+    int tw, th;
+    if ((int64_t) ow * box_h >= (int64_t) oh * box_w) {
+        tw = box_w;
+        th = (int) ((int64_t) oh * box_w / ow);
+    } else {
+        th = box_h;
+        tw = (int) ((int64_t) ow * box_h / oh);
+    }
+    if (tw < 1) tw = 1;
+    if (th < 1) th = 1;
+    if (tw > ow && th > oh) { tw = ow; th = oh; }
+    uint8_t * out = (uint8_t *) malloc((size_t) tw * (size_t) th * 3u);
+    if (!out) return NULL;
+
+    int step_x = (ow / tw) / 6;
+    int step_y = (oh / th) / 6;
+    if (step_x < 1) step_x = 1;
+    if (step_y < 1) step_y = 1;
+    for (int y = 0; y < th; y++) {
+        int oy0 = (int) ((int64_t) y * oh / th);
+        int oy1 = (int) ((int64_t) (y + 1) * oh / th);
+        if (oy1 <= oy0) oy1 = oy0 + 1;
+        if (oy1 > oh) oy1 = oh;
+        for (int x = 0; x < tw; x++) {
+            int ox0 = (int) ((int64_t) x * ow / tw);
+            int ox1 = (int) ((int64_t) (x + 1) * ow / tw);
+            if (ox1 <= ox0) ox1 = ox0 + 1;
+            if (ox1 > ow) ox1 = ow;
+            unsigned sum_r = 0, sum_g = 0, sum_b = 0, n = 0;
+            for (int oy = oy0; oy < oy1; oy += step_y) {
+                for (int ox = ox0; ox < ox1; ox += step_x) {
+                    int sx, sy;
+                    map_to_src(ox, oy, sw, sh, orient, &sx, &sy);
+                    if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
+                    const uint8_t * p = src + ((size_t) sy * (size_t) sw + (size_t) sx) * (size_t) comp;
+                    unsigned r = p[0], g = p[1], b = p[2];
+                    if (comp == 4) {
+                        unsigned a = p[3];
+                        r = (r * a + 11u * (255 - a)) / 255u;
+                        g = (g * a + 16u * (255 - a)) / 255u;
+                        b = (b * a + 24u * (255 - a)) / 255u;
+                    }
+                    sum_r += r; sum_g += g; sum_b += b; n++;
+                }
+            }
+            if (n == 0) n = 1;
+            uint8_t * dst = out + ((size_t) y * (size_t) tw + (size_t) x) * 3u;
+            dst[0] = (uint8_t) (sum_r / n);
+            dst[1] = (uint8_t) (sum_g / n);
+            dst[2] = (uint8_t) (sum_b / n);
+        }
+    }
+    *out_w = tw;
+    *out_h = th;
+    return out;
+}
+
+#ifndef SHELF_HAVE_LIBPNG
 static bool decode_png_rgb(const char * path, const shelf_image_info_t * info,
                            uint8_t ** out_rgb, int * out_w, int * out_h, int * out_comp,
                            lv_draw_buf_t ** out_buf)
@@ -615,6 +905,7 @@ static bool decode_png_rgb(const char * path, const shelf_image_info_t * info,
     *out_comp = comp;
     return true;
 }
+#endif
 
 bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
                             uint16_t ** pixels, int * out_w, int * out_h)
@@ -625,6 +916,27 @@ bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
     if (!pixels || !out_w || !out_h || box_w <= 0 || box_h <= 0) return false;
     shelf_image_info_t info;
     if (!shelf_image_probe(path, &info) || !info.supported) return false;
+
+#ifdef SHELF_HAVE_LIBPNG
+    if (info.format == SHELF_IMAGE_FMT_PNG) {
+        uint8_t * rgb = NULL;
+        int tw = 0, th = 0;
+        if (!decode_png_stream_fit_rgb24(path, box_w, box_h, &rgb, &tw, &th) || !rgb)
+            return false;
+        uint16_t * out = (uint16_t *) malloc((size_t) tw * (size_t) th * sizeof(uint16_t));
+        if (!out) { free(rgb); return false; }
+        size_t total = (size_t) tw * (size_t) th;
+        for (size_t i = 0; i < total; i++) {
+            const uint8_t * p = rgb + i * 3u;
+            out[i] = (uint16_t) (((p[0] >> 3) << 11) | ((p[1] >> 2) << 5) | (p[2] >> 3));
+        }
+        free(rgb);
+        *pixels = out;
+        *out_w = tw;
+        *out_h = th;
+        return true;
+    }
+#endif
 
     uint8_t * src = NULL;
     int sw = 0, sh = 0, comp = 3;
@@ -641,9 +953,13 @@ bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
             ok = decode_jpeg_rgb(path, box_w, box_h, &src, &sw, &sh);
         }
         comp = 3;
-    } else if (info.format == SHELF_IMAGE_FMT_PNG) {
+    }
+#ifndef SHELF_HAVE_LIBPNG
+    else if (info.format == SHELF_IMAGE_FMT_PNG) {
         ok = decode_png_rgb(path, &info, &src, &sw, &sh, &comp, &png_buf);
-    } else if (info.format == SHELF_IMAGE_FMT_BMP) {
+    }
+#endif
+    else if (info.format == SHELF_IMAGE_FMT_BMP) {
         ok = decode_bmp_rgb(path, &src, &sw, &sh);
         comp = 3;
     }
@@ -659,4 +975,55 @@ bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
     if (!out) return false;
     *pixels = out;
     return true;
+}
+
+bool shelf_image_downscale_to_png(const char * src_path, const char * dst_png_path,
+                                  int max_dim)
+{
+    if (!src_path || !src_path[0] || !dst_png_path || !dst_png_path[0] || max_dim <= 0)
+        return false;
+#ifndef SHELF_HAVE_LIBPNG
+    return false;
+#else
+    shelf_image_info_t info;
+    if (!shelf_image_probe(src_path, &info) || !info.supported) return false;
+
+    uint8_t * fitted = NULL;
+    int fw = 0, fh = 0;
+
+    if (info.format == SHELF_IMAGE_FMT_PNG) {
+        if (!decode_png_stream_fit_rgb24(src_path, max_dim, max_dim, &fitted, &fw, &fh))
+            return false;
+    } else {
+        uint8_t * src = NULL;
+        int sw = 0, sh = 0;
+        bool ok = false;
+        if (info.format == SHELF_IMAGE_FMT_JPEG) {
+            if (info.progressive) {
+#ifndef HOST_PREVIEW
+                ok = decode_jpeg_progressive(src_path, &src, &sw, &sh);
+#else
+                ok = false;
+#endif
+            } else {
+                ok = decode_jpeg_rgb(src_path, max_dim, max_dim, &src, &sw, &sh);
+            }
+        } else if (info.format == SHELF_IMAGE_FMT_BMP) {
+            ok = decode_bmp_rgb(src_path, &src, &sw, &sh);
+        }
+        if (!ok || !src) { free(src); return false; }
+        int orient = info.orientation >= 1 && info.orientation <= 8 ? info.orientation : 1;
+        fitted = resample_fit_rgb24(src, sw, sh, 3, orient, max_dim, max_dim, &fw, &fh);
+        free(src);
+        if (!fitted) return false;
+    }
+
+    char tmp[640];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", dst_png_path);
+    bool wrote = write_rgb24_png(tmp, fitted, fw, fh);
+    free(fitted);
+    if (!wrote) { remove(tmp); return false; }
+    if (rename(tmp, dst_png_path) != 0) { remove(tmp); return false; }
+    return true;
+#endif
 }

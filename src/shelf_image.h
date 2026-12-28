@@ -33,4 +33,10 @@ const char * shelf_image_format_name(shelf_image_fmt_t fmt);
 bool shelf_image_decode_fit(const char * path, int box_w, int box_h,
                             uint16_t ** pixels, int * out_w, int * out_h);
 
+/* Decodes any supported JPEG/PNG/BMP (including huge 2K-8K PNGs via streaming
+ * row-by-row libpng with minimal RAM), downscales to fit inside max_dim x max_dim,
+ * and writes a fast-compressed RGB24 PNG to dst_png_path. */
+bool shelf_image_downscale_to_png(const char * src_path, const char * dst_png_path,
+                                  int max_dim);
+
 #endif

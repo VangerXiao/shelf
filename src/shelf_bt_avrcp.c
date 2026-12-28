@@ -1529,15 +1529,20 @@ static bool send_register_player(bool reg)
 
 static bool bus_setup(void)
 {
+    static bool s_fail_logged = false;
     DBusError err;
     dbus_error_init(&err);
     g_conn = dbus_bus_get_private(DBUS_BUS_SYSTEM, &err);
     if (!g_conn) {
-        shelf_log("bt avrcp: cannot connect system bus: %s",
-                  err.message ? err.message : "unknown");
+        if (!s_fail_logged) {
+            shelf_log("bt avrcp: cannot connect system bus: %s",
+                      err.message ? err.message : "unknown");
+            s_fail_logged = true;
+        }
         dbus_error_free(&err);
         return false;
     }
+    s_fail_logged = false;
     dbus_error_free(&err);
     dbus_connection_set_exit_on_disconnect(g_conn, FALSE);
     dbus_bus_request_name(g_conn, AVRCP_BUS_NAME, DBUS_NAME_FLAG_DO_NOT_QUEUE, &err);
@@ -2312,7 +2317,7 @@ static void * avrcp_thread_main(void * arg)
     for (;;) {
         if (!g_conn) {
             if (!bus_setup()) {
-                usleep(600000);
+                usleep(2000000);
                 continue;
             }
             have_emit = false;

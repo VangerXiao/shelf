@@ -298,7 +298,10 @@ static void kb_custom_value_cb(lv_event_t * e)
         ime_pinyin_reset();
         lv_obj_t * ta = g_target;
         shelf_ime_hide();
-        if (ta && lv_obj_is_valid(ta)) lv_obj_clear_state(ta, LV_STATE_FOCUSED);
+        if (ta && lv_obj_is_valid(ta)) {
+            lv_obj_send_event(ta, LV_EVENT_READY, NULL);
+            lv_obj_clear_state(ta, LV_STATE_FOCUSED);
+        }
         return;
     }
 
