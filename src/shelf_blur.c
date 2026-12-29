@@ -66,14 +66,23 @@ static bool blur_plane(uint8_t * plane, uint8_t * tmp, int w, int h, int radius,
     return true;
 }
 
-uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
-                                    int radius, int passes, int darken_pct,
-                                    uint32_t tint_rgb, int tint_pct)
+static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int work_h,
+                                       int out_w, int out_h, int radius, int passes,
+                                       int darken_pct, uint32_t tint_rgb, int tint_pct)
 {
-    if (!source) source = lv_screen_active();
-    if (!source || out_w <= 0 || out_h <= 0) return NULL;
+    if (!snap) return NULL;
+    int src_w = (int) snap->header.w;
+    int src_h = (int) snap->header.h;
+    uint32_t src_stride = snap->header.stride;
+    if (src_w <= 0 || src_h <= 0 || src_stride < (uint32_t) src_w * 2 || !snap->data ||
+        work_w < 1 || work_h < 1 || out_w <= 0 || out_h <= 0) {
+        lv_draw_buf_destroy(snap);
+        return NULL;
+    }
+    if (work_w > 480) work_w = 480;
+    if (work_h > 800) work_h = 800;
     if (radius < 1) radius = 1;
-    if (radius > 32) radius = 32;
+    if (radius > 48) radius = 48;
     if (passes < 1) passes = 1;
     if (passes > 6) passes = 6;
     if (darken_pct < 0) darken_pct = 0;
@@ -81,18 +90,8 @@ uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
     if (tint_pct < 0) tint_pct = 0;
     if (tint_pct > 100) tint_pct = 100;
 
-    lv_draw_buf_t * snap = lv_snapshot_take(source, LV_COLOR_FORMAT_RGB565);
-    if (!snap) return NULL;
-    int src_w = (int) snap->header.w;
-    int src_h = (int) snap->header.h;
-    uint32_t src_stride = snap->header.stride;
-    if (src_w <= 0 || src_h <= 0 || src_stride < (uint32_t) src_w * 2 || !snap->data) {
-        lv_draw_buf_destroy(snap);
-        return NULL;
-    }
-
-    const int w = BLUR_WORK_W;
-    const int h = BLUR_WORK_H;
+    const int w = work_w;
+    const int h = work_h;
     size_t plane_bytes = (size_t) w * (size_t) h;
     uint8_t * planes = (uint8_t *) malloc(plane_bytes * 4);
     if (!planes) {
@@ -104,7 +103,7 @@ uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
     uint8_t * b = planes + plane_bytes * 2;
     uint8_t * tmp = planes + plane_bytes * 3;
 
-    int32_t x0[BLUR_WORK_W], x1[BLUR_WORK_W];
+    int32_t x0[480], x1[480];
     for (int x = 0; x < w; x++) {
         x0[x] = x * src_w / w;
         x1[x] = (x + 1) * src_w / w;
@@ -116,10 +115,10 @@ uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
         int sy1 = (y + 1) * src_h / h;
         if (sy1 <= sy0) sy1 = sy0 + 1;
         if (sy1 > src_h) sy1 = src_h;
-        uint32_t acc_r[BLUR_WORK_W], acc_g[BLUR_WORK_W], acc_b[BLUR_WORK_W];
-        memset(acc_r, 0, sizeof(acc_r));
-        memset(acc_g, 0, sizeof(acc_g));
-        memset(acc_b, 0, sizeof(acc_b));
+        uint32_t acc_r[480], acc_g[480], acc_b[480];
+        memset(acc_r, 0, sizeof(uint32_t) * (size_t) w);
+        memset(acc_g, 0, sizeof(uint32_t) * (size_t) w);
+        memset(acc_b, 0, sizeof(uint32_t) * (size_t) w);
         for (int sy = sy0; sy < sy1; sy++) {
             const uint16_t * row = (const uint16_t *) (snap->data + (size_t) sy * src_stride);
             for (int x = 0; x < w; x++) {
@@ -187,4 +186,31 @@ uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
     }
     free(planes);
     return out;
+}
+
+uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,
+                                    int radius, int passes, int darken_pct,
+                                    uint32_t tint_rgb, int tint_pct)
+{
+    if (!source) source = lv_screen_active();
+    if (!source || out_w <= 0 || out_h <= 0) return NULL;
+    lv_draw_buf_t * snap = lv_snapshot_take(source, LV_COLOR_FORMAT_RGB565);
+    if (!snap) return NULL;
+    return blur_snapshot_rgb565(snap, BLUR_WORK_W, BLUR_WORK_H, out_w, out_h,
+                                radius, passes, darken_pct, tint_rgb, tint_pct);
+}
+
+/* Same blur with a caller-chosen working resolution.  Desktop wallpaper blur
+ * uses a much larger work grid (240x400) than the backdrop blur (60x100) so
+ * small radii stay subtle and the strength slider has a usable range. */
+uint16_t * shelf_blur_screen_rgb565_res(lv_obj_t * source, int work_w, int work_h,
+                                        int out_w, int out_h, int radius, int passes,
+                                        int darken_pct, uint32_t tint_rgb, int tint_pct)
+{
+    if (!source) source = lv_screen_active();
+    if (!source || out_w <= 0 || out_h <= 0 || work_w <= 0 || work_h <= 0) return NULL;
+    lv_draw_buf_t * snap = lv_snapshot_take(source, LV_COLOR_FORMAT_RGB565);
+    if (!snap) return NULL;
+    return blur_snapshot_rgb565(snap, work_w, work_h, out_w, out_h,
+                                radius, passes, darken_pct, tint_rgb, tint_pct);
 }

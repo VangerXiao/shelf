@@ -2467,14 +2467,21 @@ void shelf_ui_refresh_wallpaper(void)
     lv_image_set_src(g_home_wallpaper, dsc);
     lv_obj_move_to_index(g_home_wallpaper, 0);
 
-    if (shelf_ui_desktop_opa_enabled()) {
+    if (shelf_ui_desktop_opa_enabled() && shelf_ui_desktop_blur() > 0) {
         int strength = shelf_ui_desktop_blur();
         if (strength < 0) strength = 0;
         if (strength > 100) strength = 100;
-        int radius = 1 + (strength * 23 + 50) / 100;
+        /* 240x400 work grid: 0..100 maps to a subtle-to-strong blur of
+         * 1..10 px at work resolution (2..20 px full-res), two passes; no
+         * darken/tint so the wallpaper keeps its original tone.  The old
+         * 60x100 grid made even radius 1 an 8 px wash and saturated the whole
+         * slider range. */
+        int radius = (strength * 10 + 50) / 100;
+        if (radius < 1) radius = 1;
         /* Snapshot the wallpaper object itself, never the icon/widget layer. */
-        uint16_t * px = shelf_blur_screen_rgb565(g_home_wallpaper, SHELF_W, SHELF_H,
-                                                 radius, 3, 8, 0, 0);
+        uint16_t * px = shelf_blur_screen_rgb565_res(g_home_wallpaper, 240, 400,
+                                                     SHELF_W, SHELF_H,
+                                                     radius, 2, 0, 0, 0);
         if (px) {
             g_home_blur_pixels = px;
             g_home_blur_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -2491,15 +2498,15 @@ void shelf_ui_refresh_wallpaper(void)
     }
 }
 
-void shelf_ui_refresh_desktop_icons(void)
+void shelf_ui_refresh_desktop_labels(void)
 {
-    bool show = shelf_ui_desktop_icons_enabled();
+    bool show = shelf_ui_desktop_labels_enabled();
     for (int p = 0; p < SHELF_MAX_PAGES; p++) {
         for (int i = 0; i < g_page_count_cells[p]; i++) {
             shelf_cell_t * c = g_page_cells[p][i];
-            if (!c || !c->obj) continue;
-            if (show) lv_obj_remove_flag(c->obj, LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_add_flag(c->obj, LV_OBJ_FLAG_HIDDEN);
+            if (!c || !c->label) continue;
+            if (show) lv_obj_remove_flag(c->label, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(c->label, LV_OBJ_FLAG_HIDDEN);
         }
     }
 }
@@ -2594,7 +2601,7 @@ void shelf_ui_init(lv_display_t * disp)
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_REFR_READY, NULL);
     build_home();
     shelf_ui_refresh_wallpaper();
-    shelf_ui_refresh_desktop_icons();
+    shelf_ui_refresh_desktop_labels();
     build_global_status();
     shelf_ime_init();
     shelf_battery_state_t bst;

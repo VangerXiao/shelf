@@ -126,6 +126,7 @@ static lv_obj_t * g_desktop_blur_value;
 static lv_obj_t * g_desktop_icons_track;
 static lv_obj_t * g_desktop_icons_knob;
 static bool g_more_ui_updating;
+static uint32_t g_blur_last_apply;
 static lv_obj_t * g_region_rows[24];
 static lv_obj_t * g_region_marks[24];
 static lv_obj_t * g_volume_max_value;
@@ -318,6 +319,7 @@ static void volume_ui_reset(void)
     g_more_ui_updating = false;
     memset(g_region_rows, 0, sizeof(g_region_rows));
     memset(g_region_marks, 0, sizeof(g_region_marks));
+    g_blur_last_apply = 0;
     g_volume_max_value = NULL;
     g_volume_boot_track = NULL;
     g_volume_boot_knob = NULL;
@@ -1657,7 +1659,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_MUSIC, "queue_music", "正在播放界面", "WPS 布局", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
     {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
     {SETTINGS_COLOR_SYSTEM, "my_location", "地区", "时区 / 系统时间", PAGE_REGION, "地区 时区 时间 中国台北 台北 香港 日本 美国 utc"},
-    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面效果 / 图标显示", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 桌面图标 显示图标"},
+    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面效果 / 应用名称", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 应用名称 名称 标签 显示图标"},
     {SETTINGS_COLOR_CONNECT, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
     {SETTINGS_COLOR_CONNECT, "wifi", "WLAN 设置", "记住状态 / GitHub 代理", PAGE_WIFI_SETTINGS, "wlan wifi 设置 记住 开机 github 代理 加速 镜像 gh-proxy"},
     {SETTINGS_COLOR_CONNECT, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
@@ -3960,7 +3962,7 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(m_t, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(m_t, 88, 28);
     lv_obj_t * m_s = lv_label_create(c_more);
-    lv_label_set_text(m_s, "桌面效果 / 图标显示");
+    lv_label_set_text(m_s, "桌面效果 / 应用名称");
     set_font(m_s, g_font_14 ? g_font_14 : g_font_12);
     lv_obj_set_style_text_color(m_s, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(m_s, 88, 64);
@@ -3977,9 +3979,9 @@ static void more_refresh_ui(bool animate)
     g_more_ui_updating = true;
     bool opa = shelf_ui_desktop_opa_enabled();
     int blur = shelf_ui_desktop_blur();
-    bool icons = shelf_ui_desktop_icons_enabled();
+    bool labels = shelf_ui_desktop_labels_enabled();
     m3_switch_set(g_desktop_opa_track, g_desktop_opa_knob, opa);
-    m3_switch_set(g_desktop_icons_track, g_desktop_icons_knob, icons);
+    m3_switch_set(g_desktop_icons_track, g_desktop_icons_knob, labels);
     if (g_desktop_blur_panel) m3_expand_animate(g_desktop_blur_panel, opa, 118, animate);
     if (g_desktop_blur_slider) lv_slider_set_value(g_desktop_blur_slider, blur, LV_ANIM_OFF);
     if (g_desktop_blur_value) {
@@ -4006,7 +4008,15 @@ static void more_blur_cb(lv_event_t * e)
     if (code == LV_EVENT_VALUE_CHANGED) {
         shelf_ui_set_desktop_blur((int) lv_slider_get_value(g_desktop_blur_slider));
         more_refresh_ui(false);
+        /* Recompute while dragging, throttled so blur snapshots do not make
+         * the slider lag; RELEASED always commits the final value. */
+        uint32_t now = lv_tick_get();
+        if (now - g_blur_last_apply >= 150u) {
+            g_blur_last_apply = now;
+            shelf_ui_refresh_wallpaper();
+        }
     } else if (code == LV_EVENT_RELEASED) {
+        g_blur_last_apply = lv_tick_get();
         shelf_ui_refresh_wallpaper();
     }
 }
@@ -4015,9 +4025,9 @@ static void more_icons_toggle_cb(lv_event_t * e)
 {
     (void) e;
     if (g_more_ui_updating) return;
-    shelf_ui_set_desktop_icons_enabled(!shelf_ui_desktop_icons_enabled());
+    shelf_ui_set_desktop_labels_enabled(!shelf_ui_desktop_labels_enabled());
     more_refresh_ui(true);
-    shelf_ui_refresh_desktop_icons();
+    shelf_ui_refresh_desktop_labels();
 }
 
 static void build_personalize_more_page(void)
@@ -4067,7 +4077,7 @@ static void build_personalize_more_page(void)
     lv_obj_set_style_pad_left(note, 6, 0);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
 
-    volume_section_build(col, "图标");
+    volume_section_build(col, "图标名称");
     lv_obj_t * icons = lv_obj_create(col);
     lv_obj_remove_style_all(icons);
     lv_obj_set_size(icons, 436, 74);
@@ -4076,14 +4086,14 @@ static void build_personalize_more_page(void)
     lv_obj_clear_flag(icons, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(icons, more_icons_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * i_title = lv_label_create(icons);
-    lv_label_set_text(i_title, "显示桌面图标");
+    lv_label_set_text(i_title, "显示应用名称");
     set_font(i_title, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(i_title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(i_title, 22, 21);
     m3_switch_create(icons, 362, 21, &g_desktop_icons_track, &g_desktop_icons_knob);
 
     lv_obj_t * inote = lv_label_create(col);
-    lv_label_set_text(inote, "隐藏桌面应用图标；底部 Dock 仍保留，方便继续打开应用。");
+    lv_label_set_text(inote, "隐藏桌面应用图标下方的名称，图标本身保留；底部 Dock 不变。");
     set_font(inote, g_font_12);
     lv_label_set_long_mode(inote, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(inote, 424);
