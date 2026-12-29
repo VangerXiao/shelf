@@ -1214,6 +1214,14 @@ static void group_row_cb(lv_event_t * e)
     request_page(PAGE_GROUP_AUDIO + group);
 }
 
+#ifdef HOST_PREVIEW
+static int g_volume_preview_max = -1;
+void shelf_settings_preview_volume(int max)
+{
+    g_volume_preview_max = max;
+}
+#endif
+
 static void volume_state_read(shelf_audioc_state_t * st)
 {
     memset(st, 0, sizeof(*st));
@@ -1223,6 +1231,12 @@ static void volume_state_read(shelf_audioc_state_t * st)
     st->gain_mode = SHELF_GAIN_STANDARD;
     st->volume_step = 5;
     if (!shelf_audioc_read_state(st)) st->volume = 60;
+#ifdef HOST_PREVIEW
+    if (g_volume_preview_max >= 0) {
+        st->max_volume = g_volume_preview_max;
+        if (st->volume > st->max_volume) st->volume = st->max_volume;
+    }
+#endif
     if (st->max_volume < 0) st->max_volume = 0;
     if (st->max_volume > 100) st->max_volume = 100;
     if (st->volume < 0) st->volume = 0;
@@ -8066,6 +8080,8 @@ void shelf_settings_preview_page(const char * name)
     if (!name) return;
     int target = PAGE_ROOT;
     if (strcmp(name, "personalize") == 0) target = PAGE_PERSONALIZE;
+    else if (strcmp(name, "personalize-more") == 0) target = PAGE_PERSONALIZE_MORE;
+    else if (strcmp(name, "region") == 0) target = PAGE_REGION;
     else if (strcmp(name, "lyrics") == 0) target = PAGE_LYRICS;
     else if (strcmp(name, "dev-cover") == 0) target = PAGE_DEV_COVER_LOAD;
     else if (strcmp(name, "dev-perf") == 0) target = PAGE_DEV_PERF;

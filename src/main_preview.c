@@ -23,6 +23,10 @@
 #include "shelf_vol_hud.h"
 
 void shelf_settings_preview_scroll(int y);
+void shelf_settings_preview_page(const char * name);
+#ifdef HOST_PREVIEW
+void shelf_settings_preview_volume(int max);
+#endif
 void shelf_preview_edit_mode(bool on);
 void shelf_preview_widget_picker(bool show);
 void shelf_preview_add_demo_widgets(void);
@@ -550,6 +554,41 @@ int main(int argc, char ** argv)
                    strcmp(only, "settings-display") == 0 ? "settings_display.raw" :
                    strcmp(only, "settings-display-scrolled") == 0 ? "settings_display_scrolled.raw" :
                                                                     "settings_display_smooth.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-region") == 0 ||
+        strcmp(only, "settings-personalize-more") == 0 ||
+        strcmp(only, "settings-personalize-more-open") == 0 ||
+        strcmp(only, "settings-volume-max80") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_settings_preview_volume(int max);
+        bool region = strcmp(only, "settings-region") == 0;
+        bool more = strncmp(only, "settings-personalize-more", 24) == 0;
+        bool more_open = strcmp(only, "settings-personalize-more-open") == 0;
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        if (region) {
+            shelf_settings_preview_page("region");
+            advance(700);
+            save(dir, "settings_region.raw");
+        } else if (more) {
+            shelf_settings_preview_page("personalize-more");
+            advance(500);
+            if (more_open) {
+                click_label("桌面添加不透明效果");
+                advance(700);
+            }
+            save(dir, more_open ? "settings_personalize_more_open.raw"
+                                : "settings_personalize_more.raw");
+        } else {
+            shelf_settings_preview_volume(80);
+            shelf_settings_preview_page("volume");
+            advance(700);
+            save(dir, "settings_volume_max80.raw");
+        }
         return 0;
     }
 

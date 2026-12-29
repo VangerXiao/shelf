@@ -195,6 +195,7 @@ static transition_t g_trans;
 static uint32_t g_frame_count;
 static uint32_t g_last_fps_tick;
 static int g_last_minute = -1;
+static int g_last_hour = -1;
 static int g_last_year = -1;
 static int g_last_otg_count = -1;
 static uint32_t g_last_net_audio_check;
@@ -677,16 +678,22 @@ static void ui_screen_set(bool on)
     bool was_on = shelf_power_screen_is_on();
     shelf_power_screen_set(on);
     if (!on) {
-        /* Opaque black must cover the screen before the lockscreen is hidden;
-         * otherwise a locked screen-off briefly reveals home/app content. */
+        if (shelf_drawer_is_open()) shelf_drawer_close();
+        /* Fade out whatever is currently on screen:
+         * - already locked: keep the lockscreen visible (hiding it exposed the
+         *   home/app underneath for a frame);
+         * - unlocked (home/app): do NOT pop the lockscreen up during the fade,
+         *   it will appear on wake once the session is locked.
+         * The transparent catcher sits on top purely to swallow touches. */
+        bool keep_lockscreen = was_on && shelf_lockscreen_enabled_get() &&
+                               shelf_lockscreen_is_locked();
+        if (was_on && shelf_lockscreen_enabled_get())
+            shelf_lockscreen_set_locked(true);
+        shelf_lockscreen_show(keep_lockscreen);
         if (g_screen_off_catcher) {
             lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(g_screen_off_catcher);
         }
-        if (was_on && shelf_lockscreen_enabled_get())
-            shelf_lockscreen_set_locked(true);
-        shelf_lockscreen_show(false);
-        if (shelf_drawer_is_open()) shelf_drawer_close();
     } else {
         shelf_lockscreen_show(shelf_lockscreen_is_locked());
         if (g_screen_off_catcher)
@@ -1061,8 +1068,6 @@ static void build_global_status(void)
     lv_obj_center(g_toast_label);
 
     g_screen_off_catcher = new_obj(lv_layer_top(), 0, 0, SHELF_W, SHELF_H);
-    lv_obj_set_style_bg_color(g_screen_off_catcher, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(g_screen_off_catcher, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_screen_off_catcher, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(g_screen_off_catcher, screen_catcher_cb, LV_EVENT_PRESSED, NULL);
@@ -1712,8 +1717,10 @@ static void update_clock(void)
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    if (tm.tm_year != g_last_year || tm.tm_min != g_last_minute) {
+    if (tm.tm_year != g_last_year || tm.tm_hour != g_last_hour ||
+        tm.tm_min != g_last_minute) {
         g_last_year = tm.tm_year;
+        g_last_hour = tm.tm_hour;
         g_last_minute = tm.tm_min;
         char buf[16];
         if (tm.tm_year + 1900 < 2020)
@@ -2343,6 +2350,7 @@ static void build_home(void)
     g_frame_count = 0;
     g_last_fps_tick = lv_tick_get();
     g_last_minute = -1;
+    g_last_hour = -1;
     g_last_year = -1;
 
     lv_obj_set_style_bg_color(g_scr, lv_color_hex(0x14203A), 0);
