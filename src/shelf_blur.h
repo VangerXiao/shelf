@@ -21,4 +21,11 @@ uint16_t * shelf_blur_screen_rgb565_res(lv_obj_t * source, int work_w, int work_
                                         int out_w, int out_h, int radius, int passes,
                                         int darken_pct, uint32_t tint_rgb, int tint_pct);
 
+/* Blur an existing RGB565 pixel buffer directly.  Cheaper than snapshotting an
+ * LVGL object when the source pixels (e.g. wallpaper) are already available. */
+uint16_t * shelf_blur_rgb565_res(const void * pixels, int src_w, int src_h, int src_stride,
+                                 int work_w, int work_h, int out_w, int out_h,
+                                 int radius, int passes, int darken_pct,
+                                 uint32_t tint_rgb, int tint_pct);
+
 #endif

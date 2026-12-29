@@ -126,7 +126,6 @@ static lv_obj_t * g_desktop_blur_value;
 static lv_obj_t * g_desktop_icons_track;
 static lv_obj_t * g_desktop_icons_knob;
 static bool g_more_ui_updating;
-static uint32_t g_blur_last_apply;
 static lv_obj_t * g_region_rows[24];
 static lv_obj_t * g_region_marks[24];
 static lv_obj_t * g_volume_max_value;
@@ -319,7 +318,6 @@ static void volume_ui_reset(void)
     g_more_ui_updating = false;
     memset(g_region_rows, 0, sizeof(g_region_rows));
     memset(g_region_marks, 0, sizeof(g_region_marks));
-    g_blur_last_apply = 0;
     g_volume_max_value = NULL;
     g_volume_boot_track = NULL;
     g_volume_boot_knob = NULL;
@@ -3998,26 +3996,27 @@ static void more_opa_toggle_cb(lv_event_t * e)
     if (g_more_ui_updating) return;
     shelf_ui_set_desktop_opa_enabled(!shelf_ui_desktop_opa_enabled());
     more_refresh_ui(true);
-    shelf_ui_refresh_wallpaper();
+    shelf_ui_request_wallpaper_refresh();
 }
 
 static void more_blur_cb(lv_event_t * e)
 {
     if (g_more_ui_updating || !g_desktop_blur_slider) return;
     lv_event_code_t code = lv_event_get_code(e);
+    int v = (int) lv_slider_get_value(g_desktop_blur_slider);
     if (code == LV_EVENT_VALUE_CHANGED) {
-        shelf_ui_set_desktop_blur((int) lv_slider_get_value(g_desktop_blur_slider));
-        more_refresh_ui(false);
-        /* Recompute while dragging, throttled so blur snapshots do not make
-         * the slider lag; RELEASED always commits the final value. */
-        uint32_t now = lv_tick_get();
-        if (now - g_blur_last_apply >= 150u) {
-            g_blur_last_apply = now;
-            shelf_ui_refresh_wallpaper();
+        /* Only update the in-memory value and label while dragging: no card
+         * write, no wallpaper blur, no full-screen invalidation. */
+        shelf_ui_set_desktop_blur_live(v);
+        if (g_desktop_blur_value) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d%%", v);
+            lv_label_set_text(g_desktop_blur_value, buf);
         }
     } else if (code == LV_EVENT_RELEASED) {
-        g_blur_last_apply = lv_tick_get();
-        shelf_ui_refresh_wallpaper();
+        shelf_ui_set_desktop_blur(v);
+        shelf_ui_request_wallpaper_refresh();
+        shelf_ui_toast("桌面背景模糊将在返回桌面时生效", 1400);
     }
 }
 

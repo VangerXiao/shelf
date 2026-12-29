@@ -80,7 +80,8 @@ void shelf_ui_set_bt_enabled_pref(bool on);
 bool shelf_ui_desktop_opa_enabled(void);
 void shelf_ui_set_desktop_opa_enabled(bool on);
 int shelf_ui_desktop_blur(void);                 /* 0..100 */
-void shelf_ui_set_desktop_blur(int percent);
+void shelf_ui_set_desktop_blur(int percent);     /* update + save */
+void shelf_ui_set_desktop_blur_live(int percent);/* update in memory only (while dragging) */
 bool shelf_ui_desktop_labels_enabled(void);
 void shelf_ui_set_desktop_labels_enabled(bool on);
 

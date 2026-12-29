@@ -579,9 +579,16 @@ void shelf_ui_set_desktop_blur(int percent)
     shelf_ui_config_load();
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
-    if (g_desktop_blur == percent) return;
     g_desktop_blur = percent;
     save_config();
+}
+
+void shelf_ui_set_desktop_blur_live(int percent)
+{
+    shelf_ui_config_load();
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    g_desktop_blur = percent;
 }
 
 bool shelf_ui_desktop_labels_enabled(void)

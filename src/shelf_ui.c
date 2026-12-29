@@ -96,6 +96,7 @@ static lv_obj_t * g_scr;
 static lv_obj_t * g_home_wallpaper;
 static uint16_t * g_home_blur_pixels;
 static lv_image_dsc_t g_home_blur_dsc;
+static bool g_wallpaper_refresh_pending;
 static lv_obj_t * g_tileview;
 static lv_obj_t * g_tiles[SHELF_MAX_PAGES];
 static int g_page_count;
@@ -571,6 +572,10 @@ static void start_close(void)
      * screen (the page holding the app icon) underneath it before shrinking,
      * instead of animating over the still-visible app view. */
     if (g_app_view) lv_obj_add_flag(g_app_view, LV_OBJ_FLAG_HIDDEN);
+    if (g_wallpaper_refresh_pending) {
+        g_wallpaper_refresh_pending = false;
+        shelf_ui_refresh_wallpaper();
+    }
     trans_start(false, g_open_cell, g_open_app, x0, y0);
 }
 
@@ -2471,17 +2476,18 @@ void shelf_ui_refresh_wallpaper(void)
         int strength = shelf_ui_desktop_blur();
         if (strength < 0) strength = 0;
         if (strength > 100) strength = 100;
-        /* 240x400 work grid: 0..100 maps to a subtle-to-strong blur of
-         * 1..10 px at work resolution (2..20 px full-res), two passes; no
-         * darken/tint so the wallpaper keeps its original tone.  The old
-         * 60x100 grid made even radius 1 an 8 px wash and saturated the whole
-         * slider range. */
+        /* 240x400 work grid (exact 2x nearest expand): 0..100 maps to a 1..10
+         * px work radius (~2..20 px full-res), two passes, no darken/tint.
+         * Blur directly from the wallpaper's RGB565 pixels: no LVGL snapshot,
+         * no per-output-pixel bilinear math. */
         int radius = (strength * 10 + 50) / 100;
         if (radius < 1) radius = 1;
-        /* Snapshot the wallpaper object itself, never the icon/widget layer. */
-        uint16_t * px = shelf_blur_screen_rgb565_res(g_home_wallpaper, 240, 400,
-                                                     SHELF_W, SHELF_H,
-                                                     radius, 2, 0, 0, 0);
+        uint32_t t0 = lv_tick_get();
+        uint16_t * px = shelf_blur_rgb565_res(dsc->data, dsc->header.w, dsc->header.h,
+                                              (int) dsc->header.stride,
+                                              240, 400, SHELF_W, SHELF_H,
+                                              radius, 2, 0, 0, 0);
+        uint32_t dt = lv_tick_get() - t0;
         if (px) {
             g_home_blur_pixels = px;
             g_home_blur_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -2492,10 +2498,17 @@ void shelf_ui_refresh_wallpaper(void)
             g_home_blur_dsc.data_size = SHELF_W * SHELF_H * 2;
             g_home_blur_dsc.data = (const uint8_t *) px;
             lv_image_set_src(g_home_wallpaper, &g_home_blur_dsc);
+            shelf_log("home: wallpaper blur strength=%d radius=%d in %ums",
+                      strength, radius, (unsigned) dt);
         } else {
             shelf_log("home: wallpaper blur failed (strength=%d)", strength);
         }
     }
+}
+
+void shelf_ui_request_wallpaper_refresh(void)
+{
+    g_wallpaper_refresh_pending = true;
 }
 
 void shelf_ui_refresh_desktop_labels(void)
@@ -2568,6 +2581,7 @@ void shelf_ui_init(lv_display_t * disp)
     g_refr_paused = false;
     g_refr_frame_flushed = false;
     g_resume_pending = false;
+    g_wallpaper_refresh_pending = false;
     log_input_devices();
 
     g_font_12 = load_font("/assets/fonts/ui.ttf", 12);
