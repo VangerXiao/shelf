@@ -79,9 +79,13 @@ typedef struct {
     uint64_t seek_ms;
     int * shuffle_order;
     int shuffle_pos;
+    int shuffle_len;
     int * queue;
     int queue_count;
     int qpos;
+    int * qshuffle_order;
+    int qshuffle_pos;
+    int qshuffle_len;
     bool played_this_boot;
     uint64_t position_ms;
     uint64_t duration_ms;
@@ -452,6 +456,7 @@ static bool shuffle_build(daemon_t * d)
     free(d->shuffle_order);
     d->shuffle_order = NULL;
     d->shuffle_pos = 0;
+    d->shuffle_len = 0;
     int n = d->total;
     if (n <= 0) return false;
     int * ord = (int *) malloc((size_t) n * sizeof(int));
@@ -464,6 +469,7 @@ static bool shuffle_build(daemon_t * d)
         ord[j] = t;
     }
     d->shuffle_order = ord;
+    d->shuffle_len = n;
     for (int i = 0; i < n; i++)
         if (ord[i] == d->track) { d->shuffle_pos = i; break; }
     return true;
@@ -472,7 +478,7 @@ static bool shuffle_build(daemon_t * d)
 /* Caller holds d->lock. */
 static void shuffle_sync(daemon_t * d)
 {
-    if (!d->shuffle_order || d->total <= 0) return;
+    if (!d->shuffle_order || d->shuffle_len != d->total || d->total <= 0) return;
     if (d->shuffle_pos >= 0 && d->shuffle_pos < d->total &&
         d->shuffle_order[d->shuffle_pos] == d->track)
         return;
@@ -480,21 +486,98 @@ static void shuffle_sync(daemon_t * d)
         if (d->shuffle_order[i] == d->track) { d->shuffle_pos = i; return; }
 }
 
+/* Caller holds d->lock. */
+static void qshuffle_drop(daemon_t * d)
+{
+    free(d->qshuffle_order);
+    d->qshuffle_order = NULL;
+    d->qshuffle_pos = 0;
+    d->qshuffle_len = 0;
+}
+
+/* Caller holds d->lock. */
+static bool qshuffle_build(daemon_t * d, int avoid_first_pos)
+{
+    qshuffle_drop(d);
+    int n = d->queue_count;
+    if (n <= 0 || !d->queue) return false;
+    int * ord = (int *) malloc((size_t) n * sizeof(int));
+    if (!ord) return false;
+    for (int i = 0; i < n; i++) ord[i] = i;
+    for (int i = n - 1; i > 0; i--) {
+        int j = rand() % (i + 1);
+        int t = ord[i];
+        ord[i] = ord[j];
+        ord[j] = t;
+    }
+    if (avoid_first_pos >= 0 && n > 1 && ord[0] == avoid_first_pos) {
+        int swap_i = 1 + (rand() % (n - 1));
+        int t = ord[0];
+        ord[0] = ord[swap_i];
+        ord[swap_i] = t;
+    }
+    d->qshuffle_order = ord;
+    d->qshuffle_len = n;
+    d->qshuffle_pos = 0;
+    if (avoid_first_pos < 0) {
+        int qp = d->qpos;
+        if (qp >= 0 && qp < n) {
+            for (int i = 0; i < n; i++)
+                if (ord[i] == qp) { d->qshuffle_pos = i; break; }
+        }
+    }
+    return true;
+}
+
+/* Caller holds d->lock. */
+static void qshuffle_sync(daemon_t * d)
+{
+    if (!d->qshuffle_order || d->qshuffle_len != d->queue_count || d->queue_count <= 0)
+        return;
+    if (d->qshuffle_pos >= 0 && d->qshuffle_pos < d->queue_count &&
+        d->qshuffle_order[d->qshuffle_pos] == d->qpos)
+        return;
+    for (int i = 0; i < d->queue_count; i++)
+        if (d->qshuffle_order[i] == d->qpos) { d->qshuffle_pos = i; return; }
+}
+
+/* Caller holds d->lock. Keep d->qpos aligned with track index if queue contains it. */
+static int queue_align_pos(daemon_t * d, int index)
+{
+    if (!d->queue || d->queue_count <= 0) return -1;
+    if (d->qpos >= 0 && d->qpos < d->queue_count && d->queue[d->qpos] == index)
+        return d->qpos;
+    for (int i = 0; i < d->queue_count; i++) {
+        if (d->queue[i] == index) {
+            d->qpos = i;
+            return i;
+        }
+    }
+    if (d->qpos < 0 || d->qpos >= d->queue_count) d->qpos = 0;
+    return d->qpos;
+}
+
 /* Next track after `index` finished naturally; -1 ends playback.
  * Caller holds d->lock. */
 static int natural_next(daemon_t * d, int index)
 {
     if (d->queue_count > 0 && d->queue) {
+        int pos = queue_align_pos(d, index);
         if (d->mode == MODE_REPEAT_ONE) return index;
-        int pos = d->qpos;
-        if (pos < 0 || pos >= d->queue_count) pos = 0;
         if (d->mode == MODE_SHUFFLE) {
-            int np = pos;
-            if (d->queue_count > 1) {
-                do { np = rand() % d->queue_count; } while (np == pos);
+            if ((!d->qshuffle_order || d->qshuffle_len != d->queue_count) &&
+                !qshuffle_build(d, -1))
+                return d->queue[(pos + 1) % d->queue_count];
+            qshuffle_sync(d);
+            int next_sp = d->qshuffle_pos + 1;
+            if (next_sp >= d->queue_count) {
+                if (!qshuffle_build(d, pos))
+                    return d->queue[(pos + 1) % d->queue_count];
+                next_sp = 0;
             }
-            d->qpos = np;
-            return d->queue[np];
+            d->qshuffle_pos = next_sp;
+            d->qpos = d->qshuffle_order[next_sp];
+            return d->queue[d->qpos];
         }
         int np = pos + 1;
         if (np >= d->queue_count) {
@@ -507,10 +590,22 @@ static int natural_next(daemon_t * d, int index)
     if (d->total <= 0) return -1;
     if (d->mode == MODE_REPEAT_ONE) return index;
     if (d->mode == MODE_SHUFFLE) {
-        if (!d->shuffle_order && !shuffle_build(d))
+        if ((!d->shuffle_order || d->shuffle_len != d->total) && !shuffle_build(d))
             return (index + 1) % d->total;
         shuffle_sync(d);
-        d->shuffle_pos = (d->shuffle_pos + 1) % d->total;
+        int next_sp = d->shuffle_pos + 1;
+        if (next_sp >= d->total) {
+            if (!shuffle_build(d))
+                return (index + 1) % d->total;
+            if (d->total > 1 && d->shuffle_order[0] == index) {
+                int sw = 1 + (rand() % (d->total - 1));
+                int t = d->shuffle_order[0];
+                d->shuffle_order[0] = d->shuffle_order[sw];
+                d->shuffle_order[sw] = t;
+            }
+            next_sp = 0;
+        }
+        d->shuffle_pos = next_sp;
         return d->shuffle_order[d->shuffle_pos];
     }
     if (index + 1 < d->total) return index + 1;
@@ -518,13 +613,28 @@ static int natural_next(daemon_t * d, int index)
     return 0;
 }
 
-/* Manual next/prev step; repeat_one behaves like repeat_all here.
+/* Manual next/prev step; repeat_one behaves like repeat_all here,
+ * while shuffle respects the active shuffle permutation in both queue and library modes.
  * Caller holds d->lock. */
 static int manual_step(daemon_t * d, int delta)
 {
     if (d->queue_count > 0 && d->queue) {
-        int pos = d->qpos;
-        if (pos < 0 || pos >= d->queue_count) pos = 0;
+        int pos = queue_align_pos(d, d->track);
+        if (d->mode == MODE_SHUFFLE) {
+            if ((!d->qshuffle_order || d->qshuffle_len != d->queue_count) &&
+                !qshuffle_build(d, -1)) {
+                int np = (pos + delta) % d->queue_count;
+                if (np < 0) np += d->queue_count;
+                d->qpos = np;
+                return d->queue[np];
+            }
+            qshuffle_sync(d);
+            int sp = (d->qshuffle_pos + delta) % d->queue_count;
+            if (sp < 0) sp += d->queue_count;
+            d->qshuffle_pos = sp;
+            d->qpos = d->qshuffle_order[sp];
+            return d->queue[d->qpos];
+        }
         int np = (pos + delta) % d->queue_count;
         if (np < 0) np += d->queue_count;
         d->qpos = np;
@@ -532,7 +642,7 @@ static int manual_step(daemon_t * d, int delta)
     }
     if (d->total <= 0) return 0;
     if (d->mode == MODE_SHUFFLE) {
-        if (!d->shuffle_order && !shuffle_build(d))
+        if ((!d->shuffle_order || d->shuffle_len != d->total) && !shuffle_build(d))
             return (d->track + delta + d->total) % d->total;
         shuffle_sync(d);
         d->shuffle_pos = (d->shuffle_pos + delta + d->total) % d->total;
@@ -1484,6 +1594,8 @@ static int play_from(daemon_t * d, int index, int generation)
             pthread_mutex_unlock(&d->lock);
 
             if (next < 0) {
+                write_state(d);
+                save_config(d);
                 result = TRACK_ENDED;
                 break;
             }
@@ -1554,6 +1666,7 @@ static int play_from(daemon_t * d, int index, int generation)
                 gain_q16 = gain_q16_from_db(gain_db);
             }
             pthread_mutex_unlock(&d->lock);
+            write_state(d);
             shelf_log("play [%d/%d] %s (%uHz, %u ch, %llu ms)%s",
                       index + 1, d->total, d->tracks[index].tags.title, dec.rate, dec.channels,
                       (unsigned long long) ndur, same_rate ? " (gapless)" : "");
@@ -1824,6 +1937,7 @@ static void queue_drop_locked(daemon_t * d)
     d->queue = NULL;
     d->queue_count = 0;
     d->qpos = 0;
+    qshuffle_drop(d);
 }
 
 /* Caller holds d->lock. */
@@ -1861,6 +1975,8 @@ static bool queue_load_file_locked(daemon_t * d)
     }
     int pos = queue_find_locked(d, d->track);
     d->qpos = pos >= 0 ? pos : 0;
+    if (d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
+    else qshuffle_drop(d);
     return true;
 }
 
@@ -1914,6 +2030,8 @@ static bool queue_load_saved_locked(daemon_t * d)
     d->queue_count = n;
     int pos = queue_find_locked(d, d->track);
     d->qpos = pos >= 0 ? pos : 0;
+    if (d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
+    else qshuffle_drop(d);
     return true;
 }
 
@@ -2014,7 +2132,10 @@ static void handle_command(daemon_t * d, char * line)
             d->position_ms = 0;
             d->duration_ms = d->tracks[index].tags.duration_ms;
             snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
-            if (d->mode == MODE_SHUFFLE) shuffle_sync(d);
+            if (d->mode == MODE_SHUFFLE) {
+                shuffle_sync(d);
+                if (d->queue_count > 0) qshuffle_sync(d);
+            }
             save = true;
         } else {
             snprintf(d->error, sizeof(d->error), "bad track index");
@@ -2095,7 +2216,10 @@ static void handle_command(daemon_t * d, char * line)
                 d->position_ms = 0;
                 d->duration_ms = d->tracks[index].tags.duration_ms;
                 snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
-                if (d->mode == MODE_SHUFFLE) shuffle_sync(d);
+                if (d->mode == MODE_SHUFFLE) {
+                    shuffle_sync(d);
+                    qshuffle_sync(d);
+                }
                 save = true;
             }
         } else {
@@ -2131,6 +2255,7 @@ static void handle_command(daemon_t * d, char * line)
                     snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
                 }
             }
+            if (d->queue_count > 0 && d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
             save = true;
             save_queue = true;
         }
@@ -2222,10 +2347,13 @@ static void handle_command(daemon_t * d, char * line)
             d->mode = m;
             if (m == MODE_SHUFFLE) {
                 shuffle_build(d);
+                if (d->queue_count > 0) qshuffle_build(d, -1);
             } else {
                 free(d->shuffle_order);
                 d->shuffle_order = NULL;
                 d->shuffle_pos = 0;
+                d->shuffle_len = 0;
+                qshuffle_drop(d);
             }
             d->error[0] = '\0';
             save = true;
@@ -2414,6 +2542,7 @@ int main(void)
     close(fifo);
     unlink(SHELFD_FIFO);
     free(d.shuffle_order);
+    free(d.qshuffle_order);
     free(d.queue);
     shelf_library_free(&library);
     shelf_log("shelf-musicd exited");

@@ -26,8 +26,8 @@ static bool g_bt_show_unnamed = false;
 static bool g_bt_dac_pref = false;
 static bool g_bt_enabled_pref = false;
 static bool g_desktop_opa = false;
-static int g_desktop_blur = 35;
-static bool g_desktop_labels = true;
+static int g_desktop_blur = 45;
+static bool g_desktop_icons = true;
 static int g_lyrics_size = 2;
 static bool g_lyrics_split_trans = true;
 static bool g_lyrics_smart_split = true;
@@ -93,7 +93,7 @@ static void save_config(void)
     fprintf(f, "bt_enabled_pref=%d\n", g_bt_enabled_pref ? 1 : 0);
     fprintf(f, "desktop_opa=%d\n", g_desktop_opa ? 1 : 0);
     fprintf(f, "desktop_blur=%d\n", g_desktop_blur);
-    fprintf(f, "desktop_labels=%d\n", g_desktop_labels ? 1 : 0);
+    fprintf(f, "desktop_icons=%d\n", g_desktop_icons ? 1 : 0);
     fprintf(f, "lyrics_size=%d\n", g_lyrics_size);
     fprintf(f, "lyrics_split_trans=%d\n", g_lyrics_split_trans ? 1 : 0);
     fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
@@ -202,8 +202,8 @@ void shelf_ui_config_load(void)
             if (v < 0) v = 0;
             if (v > 100) v = 100;
             g_desktop_blur = v;
-        } else if (strncmp(line, "desktop_labels=", 15) == 0) {
-            g_desktop_labels = atoi(line + 15) != 0;
+        } else if (strncmp(line, "desktop_icons=", 14) == 0) {
+            g_desktop_icons = atoi(line + 14) != 0;
         } else if (strncmp(line, "lyrics_size=", 12) == 0) {
             int v = atoi(line + 12);
             if (v < 0) v = 0;
@@ -579,29 +579,22 @@ void shelf_ui_set_desktop_blur(int percent)
     shelf_ui_config_load();
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
+    if (g_desktop_blur == percent) return;
     g_desktop_blur = percent;
     save_config();
 }
 
-void shelf_ui_set_desktop_blur_live(int percent)
+bool shelf_ui_desktop_icons_enabled(void)
 {
     shelf_ui_config_load();
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    g_desktop_blur = percent;
+    return g_desktop_icons;
 }
 
-bool shelf_ui_desktop_labels_enabled(void)
+void shelf_ui_set_desktop_icons_enabled(bool on)
 {
     shelf_ui_config_load();
-    return g_desktop_labels;
-}
-
-void shelf_ui_set_desktop_labels_enabled(bool on)
-{
-    shelf_ui_config_load();
-    if (g_desktop_labels == on) return;
-    g_desktop_labels = on;
+    if (g_desktop_icons == on) return;
+    g_desktop_icons = on;
     save_config();
 }
 

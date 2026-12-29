@@ -80,10 +80,9 @@ void shelf_ui_set_bt_enabled_pref(bool on);
 bool shelf_ui_desktop_opa_enabled(void);
 void shelf_ui_set_desktop_opa_enabled(bool on);
 int shelf_ui_desktop_blur(void);                 /* 0..100 */
-void shelf_ui_set_desktop_blur(int percent);     /* update + save */
-void shelf_ui_set_desktop_blur_live(int percent);/* update in memory only (while dragging) */
-bool shelf_ui_desktop_labels_enabled(void);
-void shelf_ui_set_desktop_labels_enabled(bool on);
+void shelf_ui_set_desktop_blur(int percent);
+bool shelf_ui_desktop_icons_enabled(void);
+void shelf_ui_set_desktop_icons_enabled(bool on);
 
 /* Lyrics display & multi-language splitting settings (Personalize > 歌词). */
 int shelf_ui_lyrics_size(void);                  /* 0..4 (default 2 = 标准) */

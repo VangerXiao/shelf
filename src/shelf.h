@@ -14,7 +14,7 @@
 #define SHELF_GRID_COLS 4
 #define SHELF_GRID_ROWS 4
 #define SHELF_PAGE_SIZE (SHELF_GRID_COLS * SHELF_GRID_ROWS)
-#define SHELF_MAX_PAGES 4
+#define SHELF_MAX_PAGES 12
 
 #define SHELF_APP_TYPE_BUILTIN 0
 #define SHELF_APP_TYPE_EXTERNAL 1
@@ -73,11 +73,8 @@ void shelf_ui_app_gesture(lv_dir_t dir);
 bool shelf_ui_is_closing(void);
 void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);
-/* Mark the home wallpaper dirty; the blur is recomputed once when the app view
- * closes and home becomes visible again (avoids lag while dragging sliders). */
-void shelf_ui_request_wallpaper_refresh(void);
 void shelf_ui_refresh_icons(void);
-void shelf_ui_refresh_desktop_labels(void);
+void shelf_ui_refresh_desktop_icons(void);
 void shelf_ui_reload_apps(void);
 void shelf_ui_toast(const char * text, uint32_t ms);
 

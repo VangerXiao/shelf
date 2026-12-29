@@ -75,6 +75,8 @@ enum {
     PAGE_PERSONALIZE,
     PAGE_PERSONALIZE_MORE,
     PAGE_REGION,
+    PAGE_TIME_MANUAL,
+    PAGE_TIMEZONE_LIST,
     PAGE_LYRICS,
     PAGE_EQ_MENU,
     PAGE_FX_MENU,
@@ -126,8 +128,22 @@ static lv_obj_t * g_desktop_blur_value;
 static lv_obj_t * g_desktop_icons_track;
 static lv_obj_t * g_desktop_icons_knob;
 static bool g_more_ui_updating;
-static lv_obj_t * g_region_rows[24];
-static lv_obj_t * g_region_marks[24];
+static lv_obj_t * g_region_rows[32];
+static lv_obj_t * g_region_marks[32];
+static lv_obj_t * g_time_hero_clock;
+static lv_obj_t * g_time_hero_date;
+static lv_obj_t * g_ntp_auto_track;
+static lv_obj_t * g_ntp_auto_knob;
+static lv_obj_t * g_ntp_sync_panel;
+static lv_obj_t * g_ntp_status_lbl;
+static lv_obj_t * g_ntp_spinner;
+static lv_obj_t * g_ntp_btn_pill;
+static lv_obj_t * g_time_manual_sub;
+static lv_obj_t * g_time_zone_sub;
+static lv_obj_t * g_tman_preview_lbl;
+static lv_obj_t * g_tman_val_lbls[5];
+static int g_tman_vals[5]; /* year, mon, mday, hour, min */
+static bool g_ntp_was_syncing;
 static lv_obj_t * g_volume_max_value;
 static lv_obj_t * g_volume_boot_track;
 static lv_obj_t * g_volume_boot_knob;
@@ -318,6 +334,18 @@ static void volume_ui_reset(void)
     g_more_ui_updating = false;
     memset(g_region_rows, 0, sizeof(g_region_rows));
     memset(g_region_marks, 0, sizeof(g_region_marks));
+    g_time_hero_clock = NULL;
+    g_time_hero_date = NULL;
+    g_ntp_auto_track = NULL;
+    g_ntp_auto_knob = NULL;
+    g_ntp_sync_panel = NULL;
+    g_ntp_status_lbl = NULL;
+    g_ntp_spinner = NULL;
+    g_ntp_btn_pill = NULL;
+    g_time_manual_sub = NULL;
+    g_time_zone_sub = NULL;
+    g_tman_preview_lbl = NULL;
+    memset(g_tman_val_lbls, 0, sizeof(g_tman_val_lbls));
     g_volume_max_value = NULL;
     g_volume_boot_track = NULL;
     g_volume_boot_knob = NULL;
@@ -394,6 +422,8 @@ static void build_lock_page(void);
 static void build_personalize_page(void);
 static void build_personalize_more_page(void);
 static void build_region_page(void);
+static void build_time_manual_page(void);
+static void build_timezone_list_page(void);
 static void build_lyrics_page(void);
 static void build_persist_page(void);
 static void build_persist_app_page(void);
@@ -1123,6 +1153,8 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_PERSONALIZE) build_personalize_page();
     else if (g_page == PAGE_PERSONALIZE_MORE) build_personalize_more_page();
     else if (g_page == PAGE_REGION) build_region_page();
+    else if (g_page == PAGE_TIME_MANUAL) build_time_manual_page();
+    else if (g_page == PAGE_TIMEZONE_LIST) build_timezone_list_page();
     else if (g_page == PAGE_LYRICS) build_lyrics_page();
     else if (g_page == PAGE_EQ_MENU) build_eq_menu_page();
     else if (g_page == PAGE_FX_MENU) build_fx_menu_page();
@@ -1214,14 +1246,6 @@ static void group_row_cb(lv_event_t * e)
     request_page(PAGE_GROUP_AUDIO + group);
 }
 
-#ifdef HOST_PREVIEW
-static int g_volume_preview_max = -1;
-void shelf_settings_preview_volume(int max)
-{
-    g_volume_preview_max = max;
-}
-#endif
-
 static void volume_state_read(shelf_audioc_state_t * st)
 {
     memset(st, 0, sizeof(*st));
@@ -1231,12 +1255,6 @@ static void volume_state_read(shelf_audioc_state_t * st)
     st->gain_mode = SHELF_GAIN_STANDARD;
     st->volume_step = 5;
     if (!shelf_audioc_read_state(st)) st->volume = 60;
-#ifdef HOST_PREVIEW
-    if (g_volume_preview_max >= 0) {
-        st->max_volume = g_volume_preview_max;
-        if (st->volume > st->max_volume) st->volume = st->max_volume;
-    }
-#endif
     if (st->max_volume < 0) st->max_volume = 0;
     if (st->max_volume > 100) st->max_volume = 100;
     if (st->volume < 0) st->volume = 0;
@@ -1656,8 +1674,9 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_MUSIC, "description", "歌词", "大小 / 翻译分行", PAGE_LYRICS, "歌词 翻译 分行 智能分行 字体 大小 主语言 副语言"},
     {SETTINGS_COLOR_MUSIC, "queue_music", "正在播放界面", "WPS 布局", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
     {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
-    {SETTINGS_COLOR_SYSTEM, "my_location", "地区", "时区 / 系统时间", PAGE_REGION, "地区 时区 时间 中国台北 台北 香港 日本 美国 utc"},
-    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面效果 / 应用名称", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 应用名称 名称 标签 显示图标"},
+    {SETTINGS_COLOR_SYSTEM, "calendar_month", "日期与时间", "自动校时 / 时间 / 时区", PAGE_REGION, "日期 时间 地区 时区 ntp 自动校时 手动时间 中国台北 台北 香港 日本 美国 utc"},
+    {SETTINGS_COLOR_SYSTEM, "my_location", "选择时区", "全球 24 个常用时区", PAGE_TIMEZONE_LIST, "时区 地区 北京 上海 香港 台北 东京 纽约 伦敦 utc"},
+    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面效果 / 图标显示", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 桌面图标 显示图标"},
     {SETTINGS_COLOR_CONNECT, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
     {SETTINGS_COLOR_CONNECT, "wifi", "WLAN 设置", "记住状态 / GitHub 代理", PAGE_WIFI_SETTINGS, "wlan wifi 设置 记住 开机 github 代理 加速 镜像 gh-proxy"},
     {SETTINGS_COLOR_CONNECT, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
@@ -2006,7 +2025,7 @@ static void build_root_page(void)
                    SETTINGS_COLOR_DB, PAGE_DISPLAY, false);
     build_main_row(b4, 168, "数据持久化", "应用缓存与存储", "folder",
                    SETTINGS_COLOR_DB, PAGE_PERSIST, false);
-    build_main_row(b4, 252, "地区", "时区 / 系统时间", "my_location",
+    build_main_row(b4, 252, "日期与时间", "自动校时 / 时区", "calendar_month",
                    SETTINGS_COLOR_DB, PAGE_REGION, false);
     build_main_row(b4, 336, "开发者选项", "", "settings",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
@@ -3960,7 +3979,7 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(m_t, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(m_t, 88, 28);
     lv_obj_t * m_s = lv_label_create(c_more);
-    lv_label_set_text(m_s, "桌面效果 / 应用名称");
+    lv_label_set_text(m_s, "桌面效果 / 图标显示");
     set_font(m_s, g_font_14 ? g_font_14 : g_font_12);
     lv_obj_set_style_text_color(m_s, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(m_s, 88, 64);
@@ -3977,9 +3996,9 @@ static void more_refresh_ui(bool animate)
     g_more_ui_updating = true;
     bool opa = shelf_ui_desktop_opa_enabled();
     int blur = shelf_ui_desktop_blur();
-    bool labels = shelf_ui_desktop_labels_enabled();
+    bool icons = shelf_ui_desktop_icons_enabled();
     m3_switch_set(g_desktop_opa_track, g_desktop_opa_knob, opa);
-    m3_switch_set(g_desktop_icons_track, g_desktop_icons_knob, labels);
+    m3_switch_set(g_desktop_icons_track, g_desktop_icons_knob, icons);
     if (g_desktop_blur_panel) m3_expand_animate(g_desktop_blur_panel, opa, 118, animate);
     if (g_desktop_blur_slider) lv_slider_set_value(g_desktop_blur_slider, blur, LV_ANIM_OFF);
     if (g_desktop_blur_value) {
@@ -3996,27 +4015,18 @@ static void more_opa_toggle_cb(lv_event_t * e)
     if (g_more_ui_updating) return;
     shelf_ui_set_desktop_opa_enabled(!shelf_ui_desktop_opa_enabled());
     more_refresh_ui(true);
-    shelf_ui_request_wallpaper_refresh();
+    shelf_ui_refresh_wallpaper();
 }
 
 static void more_blur_cb(lv_event_t * e)
 {
     if (g_more_ui_updating || !g_desktop_blur_slider) return;
     lv_event_code_t code = lv_event_get_code(e);
-    int v = (int) lv_slider_get_value(g_desktop_blur_slider);
     if (code == LV_EVENT_VALUE_CHANGED) {
-        /* Only update the in-memory value and label while dragging: no card
-         * write, no wallpaper blur, no full-screen invalidation. */
-        shelf_ui_set_desktop_blur_live(v);
-        if (g_desktop_blur_value) {
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%d%%", v);
-            lv_label_set_text(g_desktop_blur_value, buf);
-        }
+        shelf_ui_set_desktop_blur((int) lv_slider_get_value(g_desktop_blur_slider));
+        more_refresh_ui(false);
     } else if (code == LV_EVENT_RELEASED) {
-        shelf_ui_set_desktop_blur(v);
-        shelf_ui_request_wallpaper_refresh();
-        shelf_ui_toast("桌面背景模糊将在返回桌面时生效", 1400);
+        shelf_ui_refresh_wallpaper();
     }
 }
 
@@ -4024,9 +4034,9 @@ static void more_icons_toggle_cb(lv_event_t * e)
 {
     (void) e;
     if (g_more_ui_updating) return;
-    shelf_ui_set_desktop_labels_enabled(!shelf_ui_desktop_labels_enabled());
+    shelf_ui_set_desktop_icons_enabled(!shelf_ui_desktop_icons_enabled());
     more_refresh_ui(true);
-    shelf_ui_refresh_desktop_labels();
+    shelf_ui_refresh_desktop_icons();
 }
 
 static void build_personalize_more_page(void)
@@ -4076,7 +4086,7 @@ static void build_personalize_more_page(void)
     lv_obj_set_style_pad_left(note, 6, 0);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
 
-    volume_section_build(col, "图标名称");
+    volume_section_build(col, "图标");
     lv_obj_t * icons = lv_obj_create(col);
     lv_obj_remove_style_all(icons);
     lv_obj_set_size(icons, 436, 74);
@@ -4085,14 +4095,14 @@ static void build_personalize_more_page(void)
     lv_obj_clear_flag(icons, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(icons, more_icons_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * i_title = lv_label_create(icons);
-    lv_label_set_text(i_title, "显示应用名称");
+    lv_label_set_text(i_title, "显示桌面图标");
     set_font(i_title, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(i_title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(i_title, 22, 21);
     m3_switch_create(icons, 362, 21, &g_desktop_icons_track, &g_desktop_icons_knob);
 
     lv_obj_t * inote = lv_label_create(col);
-    lv_label_set_text(inote, "隐藏桌面应用图标下方的名称，图标本身保留；底部 Dock 不变。");
+    lv_label_set_text(inote, "隐藏桌面应用图标；底部 Dock 仍保留，方便继续打开应用。");
     set_font(inote, g_font_12);
     lv_label_set_long_mode(inote, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(inote, 424);
@@ -4106,7 +4116,7 @@ static void region_refresh(void)
 {
     int cur = shelf_region_current();
     int count = shelf_region_count();
-    if (count > 24) count = 24;
+    if (count > 32) count = 32;
     for (int i = 0; i < count; i++) {
         if (g_region_rows[i]) {
             lv_obj_set_style_bg_color(g_region_rows[i],
@@ -4134,9 +4144,329 @@ static void region_row_cb(lv_event_t * e)
     }
 }
 
+static void time_page_refresh(bool animate)
+{
+    static const char * const wdays[7] = {
+        "周日", "周一", "周二", "周三", "周四", "周五", "周六"
+    };
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    const shelf_region_t * r = shelf_region_at(shelf_region_current());
+
+    if (g_time_hero_clock) {
+        char cbuf[32];
+        if (tm.tm_year + 1900 < 2020)
+            snprintf(cbuf, sizeof(cbuf), "--:--:--");
+        else
+            snprintf(cbuf, sizeof(cbuf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        lv_label_set_text(g_time_hero_clock, cbuf);
+    }
+    if (g_time_hero_date) {
+        char dbuf[128];
+        if (tm.tm_year + 1900 < 2020) {
+            snprintf(dbuf, sizeof(dbuf), "等待校准时间 · %s", r ? r->offset : "UTC+8");
+        } else {
+            snprintf(dbuf, sizeof(dbuf), "%04d年%d月%d日 %s · %s",
+                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                     wdays[tm.tm_wday % 7], r ? r->offset : "UTC+8");
+        }
+        lv_label_set_text(g_time_hero_date, dbuf);
+    }
+
+    shelf_ntp_state_t ns;
+    shelf_time_get_ntp_state(&ns);
+    m3_switch_set(g_ntp_auto_track, g_ntp_auto_knob, ns.auto_enabled);
+    if (g_ntp_sync_panel)
+        m3_expand_animate(g_ntp_sync_panel, ns.auto_enabled, 82, animate);
+    if (g_ntp_status_lbl)
+        lv_label_set_text(g_ntp_status_lbl, ns.status_msg[0] ? ns.status_msg : "尚未进行网络校时");
+    if (g_ntp_spinner && g_ntp_btn_pill) {
+        if (ns.syncing) {
+            lv_obj_remove_flag(g_ntp_spinner, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(g_ntp_btn_pill, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(g_ntp_spinner, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(g_ntp_btn_pill, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (g_ntp_was_syncing && !ns.syncing) {
+        shelf_ui_toast(ns.synced_ok ? "网络校时成功" : "网络校时失败，请检查 WLAN", 1800);
+    }
+    g_ntp_was_syncing = ns.syncing;
+
+    if (g_time_manual_sub) {
+        char mbuf[64];
+        if (tm.tm_year + 1900 < 2020)
+            snprintf(mbuf, sizeof(mbuf), "点击手动设定系统日期与时间");
+        else
+            snprintf(mbuf, sizeof(mbuf), "当前 %04d-%02d-%02d %02d:%02d",
+                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+        lv_label_set_text(g_time_manual_sub, mbuf);
+    }
+    if (g_time_zone_sub && r) {
+        char zbuf[128];
+        snprintf(zbuf, sizeof(zbuf), "%s · %s", r->label, r->offset);
+        lv_label_set_text(g_time_zone_sub, zbuf);
+    }
+}
+
+static void ntp_auto_toggle_cb(lv_event_t * e)
+{
+    (void) e;
+    bool next = !shelf_time_auto_ntp_get();
+    shelf_time_auto_ntp_set(next);
+    time_page_refresh(true);
+}
+
+static void ntp_sync_now_cb(lv_event_t * e)
+{
+    (void) e;
+    shelf_time_sync_now();
+    time_page_refresh(false);
+}
+
+static void open_time_manual_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_TIME_MANUAL);
+}
+
+static void open_timezone_list_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_TIMEZONE_LIST);
+}
+
 static void build_region_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("地区");
+    lv_obj_t * sc = build_db_scroll_page("日期与时间");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 220);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Live Digital Clock Hero Card */
+    lv_obj_t * hero = lv_obj_create(col);
+    lv_obj_remove_style_all(hero);
+    lv_obj_set_size(hero, 436, 114);
+    light_surface(hero, 0xEFEBF8, 28);
+    lv_obj_set_style_border_width(hero, 1, 0);
+    lv_obj_set_style_border_color(hero, lv_color_hex(0xDFD6F0), 0);
+
+    g_time_hero_clock = lv_label_create(hero);
+    set_font(g_time_hero_clock, g_font_40 ? g_font_40 : (g_font_30 ? g_font_30 : g_font_24));
+    lv_obj_set_style_text_color(g_time_hero_clock, lv_color_hex(0x2B1E4E), 0);
+    lv_obj_set_style_text_align(g_time_hero_clock, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(g_time_hero_clock, 0, 18);
+    lv_obj_set_width(g_time_hero_clock, 436);
+
+    g_time_hero_date = lv_label_create(hero);
+    set_font(g_time_hero_date, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(g_time_hero_date, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_align(g_time_hero_date, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(g_time_hero_date, 0, 76);
+    lv_obj_set_width(g_time_hero_date, 436);
+
+    /* Network Auto Time Sync (NTP) */
+    volume_section_build(col, "网络自动校时");
+
+    lv_obj_t * auto_row = lv_obj_create(col);
+    lv_obj_remove_style_all(auto_row);
+    lv_obj_set_size(auto_row, 436, 74);
+    light_surface(auto_row, 0xFAF9FC, 24);
+    lv_obj_add_flag(auto_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(auto_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(auto_row, ntp_auto_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * at_lbl = lv_label_create(auto_row);
+    lv_label_set_text(at_lbl, "自动网络校时");
+    set_font(at_lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(at_lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(at_lbl, 22, 21);
+    m3_switch_create(auto_row, 362, 21, &g_ntp_auto_track, &g_ntp_auto_knob);
+
+    g_ntp_sync_panel = lv_obj_create(col);
+    lv_obj_remove_style_all(g_ntp_sync_panel);
+    lv_obj_set_size(g_ntp_sync_panel, 436, 82);
+    light_surface(g_ntp_sync_panel, 0xFAF9FC, 24);
+    lv_obj_set_style_clip_corner(g_ntp_sync_panel, true, 0);
+    lv_obj_add_flag(g_ntp_sync_panel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_ntp_sync_panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_clear_flag(g_ntp_sync_panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(g_ntp_sync_panel, ntp_sync_now_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * st_lbl = lv_label_create(g_ntp_sync_panel);
+    lv_label_set_text(st_lbl, "立即网络校时");
+    set_font(st_lbl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(st_lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(st_lbl, 22, 16);
+
+    g_ntp_status_lbl = lv_label_create(g_ntp_sync_panel);
+    set_font(g_ntp_status_lbl, g_font_12);
+    lv_obj_set_style_text_color(g_ntp_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_label_set_long_mode(g_ntp_status_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(g_ntp_status_lbl, 22, 46);
+    lv_obj_set_width(g_ntp_status_lbl, 310);
+
+    g_ntp_btn_pill = ui_obj(g_ntp_sync_panel, 344, 24, 72, 34);
+    lv_obj_clear_flag(g_ntp_btn_pill, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(g_ntp_btn_pill, LIGHT_SELECTED, 17);
+    lv_obj_t * bp_l = lv_label_create(g_ntp_btn_pill);
+    lv_label_set_text(bp_l, "校准");
+    set_font(bp_l, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(bp_l, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_center(bp_l);
+
+    g_ntp_spinner = lv_spinner_create(g_ntp_sync_panel);
+    lv_spinner_set_anim_params(g_ntp_spinner, 900, 220);
+    lv_obj_set_pos(g_ntp_spinner, 368, 25);
+    lv_obj_set_size(g_ntp_spinner, 32, 32);
+    lv_obj_set_style_arc_width(g_ntp_spinner, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(g_ntp_spinner, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(g_ntp_spinner, lv_color_hex(0xE2DAEE), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(g_ntp_spinner, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+    lv_obj_add_flag(g_ntp_spinner, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t * ntp_note = lv_label_create(col);
+    lv_label_set_text(ntp_note, "连接 WLAN 后自动通过 NTP 服务器校准时间，并同步写入设备硬件时钟。");
+    set_font(ntp_note, g_font_12);
+    lv_label_set_long_mode(ntp_note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(ntp_note, 424);
+    lv_obj_set_style_pad_left(ntp_note, 6, 0);
+    lv_obj_set_style_text_color(ntp_note, lv_color_hex(LIGHT_MUTED), 0);
+
+    /* Manual Date/Time & Timezone Sub-pages */
+    volume_section_build(col, "时间与时区");
+
+    lv_obj_t * man_row = lv_obj_create(col);
+    lv_obj_remove_style_all(man_row);
+    lv_obj_set_size(man_row, 436, 76);
+    light_surface(man_row, 0xFAF9FC, 24);
+    lv_obj_add_flag(man_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(man_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(man_row, open_time_manual_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * m_t = lv_label_create(man_row);
+    lv_label_set_text(m_t, "手动设置日期与时间");
+    set_font(m_t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(m_t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(m_t, 22, 14);
+    g_time_manual_sub = lv_label_create(man_row);
+    set_font(g_time_manual_sub, g_font_12);
+    lv_obj_set_style_text_color(g_time_manual_sub, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g_time_manual_sub, 22, 44);
+    lv_obj_set_width(g_time_manual_sub, 352);
+    lv_obj_t * m_ch = shelf_icon_create(man_row, "chevron_right", 394, 26, 24);
+    lv_obj_set_style_image_recolor(m_ch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(m_ch, LV_OPA_COVER, 0);
+
+    lv_obj_t * tz_row = lv_obj_create(col);
+    lv_obj_remove_style_all(tz_row);
+    lv_obj_set_size(tz_row, 436, 76);
+    light_surface(tz_row, 0xFAF9FC, 24);
+    lv_obj_add_flag(tz_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(tz_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(tz_row, open_timezone_list_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * z_t = lv_label_create(tz_row);
+    lv_label_set_text(z_t, "选择时区");
+    set_font(z_t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(z_t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(z_t, 22, 14);
+    g_time_zone_sub = lv_label_create(tz_row);
+    set_font(g_time_zone_sub, g_font_12);
+    lv_obj_set_style_text_color(g_time_zone_sub, lv_color_hex(LIGHT_MUTED), 0);
+    lv_label_set_long_mode(g_time_zone_sub, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(g_time_zone_sub, 22, 44);
+    lv_obj_set_width(g_time_zone_sub, 352);
+    lv_obj_t * z_ch = shelf_icon_create(tz_row, "chevron_right", 394, 26, 24);
+    lv_obj_set_style_image_recolor(z_ch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(z_ch, LV_OPA_COVER, 0);
+
+    g_ntp_was_syncing = false;
+    time_page_refresh(false);
+}
+
+static int days_in_month_calc(int y, int m)
+{
+    static const int md[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    if (m < 1 || m > 12) return 31;
+    int d = md[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) d = 29;
+    return d;
+}
+
+static void tman_refresh_labels(void)
+{
+    int maxd = days_in_month_calc(g_tman_vals[0], g_tman_vals[1]);
+    if (g_tman_vals[2] > maxd) g_tman_vals[2] = maxd;
+    if (g_tman_vals[2] < 1) g_tman_vals[2] = 1;
+
+    if (g_tman_preview_lbl) {
+        char pbuf[64];
+        snprintf(pbuf, sizeof(pbuf), "%04d年%02d月%02d日  %02d:%02d",
+                 g_tman_vals[0], g_tman_vals[1], g_tman_vals[2],
+                 g_tman_vals[3], g_tman_vals[4]);
+        lv_label_set_text(g_tman_preview_lbl, pbuf);
+    }
+    static const char * const fmts[5] = { "%04d", "%02d", "%02d", "%02d", "%02d" };
+    for (int i = 0; i < 5; i++) {
+        if (!g_tman_val_lbls[i]) continue;
+        char vb[16];
+        snprintf(vb, sizeof(vb), fmts[i], g_tman_vals[i]);
+        lv_label_set_text(g_tman_val_lbls[i], vb);
+    }
+}
+
+static void tman_step_cb(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+    int packed = (int) (intptr_t) lv_event_get_user_data(e);
+    int field = packed >> 2;
+    int delta = (packed & 1) ? 1 : -1;
+    if (field < 0 || field >= 5) return;
+
+    if (field == 0) {
+        g_tman_vals[0] += delta;
+        if (g_tman_vals[0] < 2020) g_tman_vals[0] = 2020;
+        if (g_tman_vals[0] > 2099) g_tman_vals[0] = 2099;
+    } else if (field == 1) {
+        g_tman_vals[1] = ((g_tman_vals[1] - 1 + delta + 12) % 12) + 1;
+    } else if (field == 2) {
+        int maxd = days_in_month_calc(g_tman_vals[0], g_tman_vals[1]);
+        g_tman_vals[2] = ((g_tman_vals[2] - 1 + delta + maxd) % maxd) + 1;
+    } else if (field == 3) {
+        g_tman_vals[3] = (g_tman_vals[3] + delta + 24) % 24;
+    } else {
+        g_tman_vals[4] = (g_tman_vals[4] + delta + 60) % 60;
+    }
+    tman_refresh_labels();
+}
+
+static void tman_save_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (shelf_time_set_manual(g_tman_vals[0], g_tman_vals[1], g_tman_vals[2],
+                              g_tman_vals[3], g_tman_vals[4])) {
+        if (shelf_time_auto_ntp_get()) shelf_time_auto_ntp_set(false);
+        shelf_ui_toast("系统时间已保存", 1600);
+        g_nav_reverse = true;
+        request_page(nav_pop(PAGE_REGION));
+    } else {
+        shelf_ui_toast("设置时间失败", 1600);
+    }
+}
+
+static void build_time_manual_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("设置日期与时间");
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
     lv_obj_set_pos(col, 22, 220);
@@ -4146,21 +4476,128 @@ static void build_region_page(void)
     lv_obj_set_style_pad_bottom(col, 64, 0);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    int y = tm.tm_year + 1900;
+    if (y < 2020 || y > 2099) {
+        g_tman_vals[0] = 2026; g_tman_vals[1] = 1; g_tman_vals[2] = 1;
+        g_tman_vals[3] = 12; g_tman_vals[4] = 0;
+    } else {
+        g_tman_vals[0] = y;
+        g_tman_vals[1] = tm.tm_mon + 1;
+        g_tman_vals[2] = tm.tm_mday;
+        g_tman_vals[3] = tm.tm_hour;
+        g_tman_vals[4] = tm.tm_min;
+    }
+
+    lv_obj_t * prev = lv_obj_create(col);
+    lv_obj_remove_style_all(prev);
+    lv_obj_set_size(prev, 436, 76);
+    light_surface(prev, 0xEFEBF8, 24);
+    g_tman_preview_lbl = lv_label_create(prev);
+    set_font(g_tman_preview_lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(g_tman_preview_lbl, lv_color_hex(0x2B1E4E), 0);
+    lv_obj_center(g_tman_preview_lbl);
+
+    static const char * const names[5] = { "年份", "月份", "日期", "小时", "分钟" };
+    for (int i = 0; i < 5; i++) {
+        lv_obj_t * row = lv_obj_create(col);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 436, 66);
+        light_surface(row, 0xFAF9FC, 22);
+
+        lv_obj_t * nl = lv_label_create(row);
+        lv_label_set_text(nl, names[i]);
+        set_font(nl, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(nl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(nl, 22, 20);
+
+        lv_obj_t * minus = ui_obj(row, 210, 11, 52, 44);
+        light_surface(minus, LIGHT_SELECTED, 16);
+        lv_obj_add_flag(minus, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(minus, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_ext_click_area(minus, 8);
+        lv_obj_add_event_cb(minus, tman_step_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) ((i << 2) | 0));
+        lv_obj_add_event_cb(minus, tman_step_cb, LV_EVENT_LONG_PRESSED_REPEAT,
+                            (void *) (intptr_t) ((i << 2) | 0));
+        lv_obj_t * ml = lv_label_create(minus);
+        lv_label_set_text(ml, "−");
+        set_font(ml, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(ml, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_center(ml);
+
+        g_tman_val_lbls[i] = lv_label_create(row);
+        set_font(g_tman_val_lbls[i], g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(g_tman_val_lbls[i], lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_style_text_align(g_tman_val_lbls[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(g_tman_val_lbls[i], 268, 18);
+        lv_obj_set_width(g_tman_val_lbls[i], 96);
+
+        lv_obj_t * plus = ui_obj(row, 368, 11, 52, 44);
+        light_surface(plus, LIGHT_SELECTED, 16);
+        lv_obj_add_flag(plus, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(plus, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_ext_click_area(plus, 8);
+        lv_obj_add_event_cb(plus, tman_step_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) ((i << 2) | 1));
+        lv_obj_add_event_cb(plus, tman_step_cb, LV_EVENT_LONG_PRESSED_REPEAT,
+                            (void *) (intptr_t) ((i << 2) | 1));
+        lv_obj_t * pl = lv_label_create(plus);
+        lv_label_set_text(pl, "+");
+        set_font(pl, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(pl, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_center(pl);
+    }
+
+    lv_obj_t * save_btn = lv_obj_create(col);
+    lv_obj_remove_style_all(save_btn);
+    lv_obj_set_size(save_btn, 436, 56);
+    light_surface(save_btn, LIGHT_PRIMARY, 28);
+    lv_obj_set_style_margin_top(save_btn, 8, 0);
+    lv_obj_add_flag(save_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(save_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(save_btn, tman_save_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * sl = lv_label_create(save_btn);
+    lv_label_set_text(sl, "保存并应用");
+    set_font(sl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(sl, lv_color_white(), 0);
+    lv_obj_center(sl);
+
     lv_obj_t * note = lv_label_create(col);
-    lv_label_set_text(note, "选择地区后，系统时区与时间显示会自动更新。");
-    set_font(note, g_font_14 ? g_font_14 : g_font_12);
+    lv_label_set_text(note, "提示：长按 + / − 可快速调整数值；保存手动时间将自动关闭网络自动校时。");
+    set_font(note, g_font_12);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(note, 424);
     lv_obj_set_style_pad_left(note, 6, 0);
-    lv_obj_set_style_pad_top(note, 2, 0);
-    lv_obj_set_style_pad_bottom(note, 6, 0);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
 
+    tman_refresh_labels();
+}
+
+static void build_timezone_list_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("选择时区");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 220);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
     int count = shelf_region_count();
-    if (count > 24) count = 24;
+    if (count > 32) count = 32;
+    const char * last_group = "";
     for (int i = 0; i < count; i++) {
         const shelf_region_t * r = shelf_region_at(i);
         if (!r) continue;
+        if (r->group && strcmp(r->group, last_group) != 0) {
+            last_group = r->group;
+            volume_section_build(col, r->group);
+        }
         lv_obj_t * row = lv_obj_create(col);
         lv_obj_remove_style_all(row);
         lv_obj_set_size(row, 436, 72);
@@ -4173,19 +4610,26 @@ static void build_region_page(void)
         lv_label_set_text(title, r->label);
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(title, 20, 12);
+        lv_obj_set_width(title, 356);
         char sub[96];
         snprintf(sub, sizeof(sub), "%s · %s", r->offset, r->zone);
         lv_obj_t * sub_l = lv_label_create(row);
         lv_label_set_text(sub_l, sub);
         set_font(sub_l, g_font_12);
         lv_label_set_long_mode(sub_l, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_width(sub_l, 350);
+        lv_obj_set_width(sub_l, 356);
         lv_obj_set_style_text_color(sub_l, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(sub_l, 20, 40);
-        lv_obj_t * mark = shelf_icon_create(row, "check_circle_fill", 388, 24, 24);
-        lv_obj_set_style_image_recolor(mark, lv_color_hex(LIGHT_PRIMARY), 0);
-        lv_obj_set_style_image_recolor_opa(mark, LV_OPA_COVER, 0);
+        lv_obj_set_pos(sub_l, 20, 42);
+
+        /* Pure-LVGL purple circular check badge (no missing asset risk). */
+        lv_obj_t * mark = ui_obj(row, 392, 24, 24, 24);
+        light_surface(mark, LIGHT_PRIMARY, 12);
+        lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t * dot = ui_obj(mark, 7, 7, 10, 10);
+        light_surface(dot, 0xFFFFFF, 5);
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
         g_region_rows[i] = row;
         g_region_marks[i] = mark;
@@ -8046,6 +8490,14 @@ static void app_settings_tick(void)
         }
         return;
     }
+    if (g_page == PAGE_REGION) {
+        uint32_t now = lv_tick_get();
+        if (now - g_last_refresh >= 500) {
+            g_last_refresh = now;
+            time_page_refresh(false);
+        }
+        return;
+    }
     if (g_page == PAGE_VOLUME) {
         uint32_t now = lv_tick_get();
         if (now - g_last_refresh >= 250) {
@@ -8089,8 +8541,6 @@ void shelf_settings_preview_page(const char * name)
     if (!name) return;
     int target = PAGE_ROOT;
     if (strcmp(name, "personalize") == 0) target = PAGE_PERSONALIZE;
-    else if (strcmp(name, "personalize-more") == 0) target = PAGE_PERSONALIZE_MORE;
-    else if (strcmp(name, "region") == 0) target = PAGE_REGION;
     else if (strcmp(name, "lyrics") == 0) target = PAGE_LYRICS;
     else if (strcmp(name, "dev-cover") == 0) target = PAGE_DEV_COVER_LOAD;
     else if (strcmp(name, "dev-perf") == 0) target = PAGE_DEV_PERF;
@@ -8115,6 +8565,10 @@ void shelf_settings_preview_page(const char * name)
     else if (strcmp(name, "gain") == 0) target = PAGE_GAIN_MODE;
     else if (strcmp(name, "display") == 0) target = PAGE_DISPLAY;
     else if (strcmp(name, "eq-menu") == 0) target = PAGE_EQ_MENU;
+    else if (strcmp(name, "region") == 0 || strcmp(name, "time") == 0) target = PAGE_REGION;
+    else if (strcmp(name, "time-manual") == 0) target = PAGE_TIME_MANUAL;
+    else if (strcmp(name, "timezones") == 0) target = PAGE_TIMEZONE_LIST;
+    else if (strcmp(name, "personalize-more") == 0) target = PAGE_PERSONALIZE_MORE;
     g_nav_reverse = false;
     if (g_page == target) g_page = -1;
     request_page(target);

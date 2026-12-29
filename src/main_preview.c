@@ -23,13 +23,10 @@
 #include "shelf_vol_hud.h"
 
 void shelf_settings_preview_scroll(int y);
-void shelf_settings_preview_page(const char * name);
-#ifdef HOST_PREVIEW
-void shelf_settings_preview_volume(int max);
-#endif
 void shelf_preview_edit_mode(bool on);
 void shelf_preview_widget_picker(bool show);
 void shelf_preview_add_demo_widgets(void);
+void shelf_preview_add_r23_widgets(void);
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -299,6 +296,60 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "round3-settings") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+
+        shelf_settings_preview_page("region");
+        advance(650);
+        save(dir, "r3_time_main.raw");
+
+        shelf_settings_preview_page("time-manual");
+        advance(650);
+        save(dir, "r3_time_manual.raw");
+
+        shelf_settings_preview_page("timezones");
+        advance(650);
+        save(dir, "r3_timezones.raw");
+
+        shelf_ui_set_desktop_opa_enabled(true);
+        shelf_settings_preview_page("personalize-more");
+        advance(650);
+        save(dir, "r3_personalize_more.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "desktop-widgets") == 0) {
+        write_fake_playing_state();
+        shelf_preview_add_r23_widgets();
+        shelf_preview_show_page(1);
+        advance(600);
+        save(dir, "r23_widgets_p1.raw");
+        shelf_preview_show_page(2);
+        advance(400);
+        save(dir, "r23_widgets_p2.raw");
+        shelf_preview_show_page(3);
+        advance(400);
+        save(dir, "r23_widgets_p3.raw");
+
+        shelf_preview_edit_mode(true);
+        advance(300);
+        shelf_preview_show_page(-1);
+        advance(300);
+        save(dir, "r23_edit_ghost_left.raw");
+
+        shelf_preview_show_page(4);
+        advance(300);
+        save(dir, "r23_edit_empty_del.raw");
+
+        shelf_preview_widget_picker(true);
+        advance(400);
+        save(dir, "r23_widget_picker.raw");
+        return 0;
+    }
+
     if (strcmp(only, "home-widgets-page") == 0) {
         shelf_preview_add_demo_widgets();
         shelf_preview_show_page(1);
@@ -554,41 +605,6 @@ int main(int argc, char ** argv)
                    strcmp(only, "settings-display") == 0 ? "settings_display.raw" :
                    strcmp(only, "settings-display-scrolled") == 0 ? "settings_display_scrolled.raw" :
                                                                     "settings_display_smooth.raw");
-        return 0;
-    }
-
-    if (strcmp(only, "settings-region") == 0 ||
-        strcmp(only, "settings-personalize-more") == 0 ||
-        strcmp(only, "settings-personalize-more-open") == 0 ||
-        strcmp(only, "settings-volume-max80") == 0) {
-        extern void shelf_settings_preview_page(const char * name);
-        extern void shelf_settings_preview_volume(int max);
-        bool region = strcmp(only, "settings-region") == 0;
-        bool more = strncmp(only, "settings-personalize-more", 24) == 0;
-        bool more_open = strcmp(only, "settings-personalize-more-open") == 0;
-        shelf_preview_show_page(0);
-        advance(200);
-        shelf_preview_open_app("settings");
-        advance(800);
-        if (region) {
-            shelf_settings_preview_page("region");
-            advance(700);
-            save(dir, "settings_region.raw");
-        } else if (more) {
-            shelf_settings_preview_page("personalize-more");
-            advance(500);
-            if (more_open) {
-                click_label("桌面添加不透明效果");
-                advance(700);
-            }
-            save(dir, more_open ? "settings_personalize_more_open.raw"
-                                : "settings_personalize_more.raw");
-        } else {
-            shelf_settings_preview_volume(80);
-            shelf_settings_preview_page("volume");
-            advance(700);
-            save(dir, "settings_volume_max80.raw");
-        }
         return 0;
     }
 
@@ -2159,6 +2175,48 @@ int main(int argc, char ** argv)
                                        art ? art : "", 92000, 261000);
         advance(750);
         save(dir, "r18_airplay_wps.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-polish") == 0) {
+        extern void shelf_music_ui_preview_col(int mode, int scroll_y);
+        extern void shelf_music_ui_preview_locate(void);
+
+        /* Write a 12-track list + playing state on track #0 so we can inspect
+         * active playing badge, search top-left button, and morphing locator! */
+        FILE * lf = fopen("/tmp/shelfd.list", "w");
+        if (lf) {
+            for (int i = 0; i < 12; i++) {
+                fprintf(lf, "/music/track_%02d.flac\t曲目 %02d - 夜空下的旋律\t歌手 %c\t专辑 %c\t240000\tflac\t%d\t歌手 %c\t1\t96000\t2024\n",
+                        i + 1, i + 1, 'A' + (i / 3), 'A' + (i / 3), i + 1, 'A' + (i / 3));
+            }
+            fclose(lf);
+        }
+        FILE * sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=playing\ntrack=0\ntotal=12\nscanning=0\nposition_ms=42000\nduration_ms=240000\ntitle=曲目 01 - 夜空下的旋律\nerror=\nmode=shuffle\nrgain=off\nqueue=12\nqpos=0\nplayed=1\n");
+            fclose(sf);
+        }
+
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(450);
+
+        /* 1. Song list at y=0 (active track #0 in view -> locator morphs to purple EQ pill) */
+        shelf_music_ui_preview_col(2, 0);
+        advance(250);
+        save(dir, "r22_music_library_playing.raw");
+
+        /* 2. Song list scrolled down (active track #0 off screen -> locator shows my_location) */
+        shelf_music_ui_preview_col(2, 620);
+        advance(250);
+        save(dir, "r22_music_library_scrolled.raw");
+
+        /* 3. Albums grid (active album shows purple EQ pill on cover bottom-right) */
+        shelf_music_ui_preview_col(3, 0);
+        advance(250);
+        save(dir, "r22_music_albums_playing.raw");
         return 0;
     }
 
