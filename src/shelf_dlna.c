@@ -7,6 +7,7 @@
 #include "shelf_bt.h"
 #include "shelf_http.h"
 #include "shelf_image.h"
+#include "shelf_media.h"
 #include "shelf_wifi.h"
 
 #include <arpa/inet.h>
@@ -678,6 +679,7 @@ static void dlna_stream_on_ready(const char * content_type, uint64_t content_len
 
     shelf_bt_dac_suspend_audio();
     shelf_airplay_suspend_audio();
+    shelf_media_suspend_audio();
     if (shelf_audio_command("play_stream %s|%s|%llu",
                             ctx->stream_path, ctx->done_path,
                             (unsigned long long) content_length) == 0) {
@@ -805,6 +807,7 @@ static void dlna_handle_play(void)
     if (can_resume) {
         shelf_bt_dac_suspend_audio();
         shelf_airplay_suspend_audio();
+        shelf_media_suspend_audio();
         shelf_audio_command("resume");
         dmr_control_send("play");
         shelf_log("dlna: resumed paused cast");
@@ -856,9 +859,10 @@ static void dlna_handle_play(void)
     g_last_pos_sec = -1;
     g_last_dur_sec = -1;
 
-    /* Preempt BT DAC, AirPlay, and local music without destroying local queue. */
+    /* Preempt BT DAC, AirPlay, MediaSession, and local music without destroying local queue. */
     shelf_bt_dac_suspend_audio();
     shelf_airplay_suspend_audio();
+    shelf_media_suspend_audio();
     shelf_audio_command("stop");
 
     dlna_spawn_thread(dlna_download_thread, job);

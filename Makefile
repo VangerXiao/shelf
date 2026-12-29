@@ -164,12 +164,12 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c src/shelf_wallpaper.c \
 	src/shelf_lockscreen.c \
 	src/shelf_net.c src/shelf_wifi.c src/shelf_bt.c src/shelf_otg.c \
-	src/shelf_http.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_mtp.c src/shelf_usb_dac.c src/shelf_usb_hid.c src/shelf_dlna_media.c \
+	src/shelf_http.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_media.c src/shelf_miniapp.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_mtp.c src/shelf_usb_dac.c src/shelf_usb_hid.c src/shelf_timezone.c src/shelf_dlna_media.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c src/shelf_icon.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
 	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c \
-	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c src/app_netsurf.c src/app_web.c
+	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c src/app_netsurf.c src/app_web.c src/app_store.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 
@@ -375,8 +375,16 @@ $(BUILD_TARGET)/shelf_image.o: src/shelf_image.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -DSHELF_HAVE_LIBPNG -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
 
+$(BUILD_HOST)/shelf_miniapp.o: src/shelf_miniapp.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(NS_DEPS_HOST)/include -MMD -MP -c $< -o $@
+
+$(BUILD_TARGET)/shelf_miniapp.o: src/shelf_miniapp.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
+
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_LV_XML_OBJS) $(HOST_CJSON)
-	$(HOST_CC) -o $@ $^ -L$(NS_DEPS_HOST)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(HOST_LDFLAGS)
+	$(HOST_CC) -o $@ $^ -L$(NS_DEPS_HOST)/lib -lqjs -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(HOST_LDFLAGS)
 
 $(BUILD_HOST)/shelf-audiod: $(HOST_AUDIOD_OBJS)
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
@@ -385,7 +393,7 @@ $(BUILD_HOST)/shelf-musicd: $(HOST_MUSICD_OBJS) $(STB_VORBIS_OBJ_HOST) $(HOST_AL
 	$(HOST_CC) -o $@ $^ $(HOST_LDFLAGS)
 
 $(BUILD_TARGET)/shelf: $(TARGET_UI_OBJS) $(TARGET_LVGL_OBJS) $(TARGET_LV_XML_OBJS) $(TARGET_CJSON) $(TARGET_DBUS_OBJS) $(TARGET_JPEG_OBJS)
-	$(TARGET_CC) -o $@ $^ -L$(NS_DEPS_MIPS)/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(TARGET_LDFLAGS)
+	$(TARGET_CC) -o $@ $^ -L$(NS_DEPS_MIPS)/lib -lqjs -latomic -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(TARGET_LDFLAGS)
 
 $(BUILD_TARGET)/shelf-audiod: $(TARGET_AUDIOD_OBJS) $(TARGET_TINYALSA_OBJS)
 	$(TARGET_CC) -o $@ $^ $(TARGET_LDFLAGS)

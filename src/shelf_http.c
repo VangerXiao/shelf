@@ -777,6 +777,160 @@ bool shelf_http_stream_to_file(const char * url, const char * dest_path,
     if (!s.ready_fired) unlink(dest_path);
     return false;
 }
+
+typedef struct {
+    char * data;
+    size_t len;
+    size_t cap;
+    size_t max_bytes;
+    bool overflow;
+} curl_mem_buf_t;
+
+static size_t curl_mem_write_cb(char * ptr, size_t size, size_t nmemb, void * ud)
+{
+    curl_mem_buf_t * b = (curl_mem_buf_t *) ud;
+    size_t n = size * nmemb;
+    if (n == 0) return 0;
+    if (b->len + n > b->max_bytes) {
+        b->overflow = true;
+        return 0;
+    }
+    if (b->len + n + 1 > b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 8192;
+        while (ncap < b->len + n + 1) ncap *= 2;
+        if (ncap > b->max_bytes + 1) ncap = b->max_bytes + 1;
+        char * grown = (char *) realloc(b->data, ncap);
+        if (!grown) { b->overflow = true; return 0; }
+        b->data = grown;
+        b->cap = ncap;
+    }
+    memcpy(b->data + b->len, ptr, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return n;
+}
+
+typedef struct {
+    char * out;
+    size_t cap;
+} curl_cookie_ctx_t;
+
+static size_t curl_cookie_hdr_cb(char * buf, size_t size, size_t nitems, void * ud)
+{
+    size_t n = size * nitems;
+    curl_cookie_ctx_t * cc = (curl_cookie_ctx_t *) ud;
+    if (!cc || !cc->out || cc->cap < 4) return n;
+    if (n > 11 && strncasecmp(buf, "Set-Cookie:", 11) == 0) {
+        const char * p = buf + 11;
+        const char * end = buf + n;
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        const char * semi = p;
+        while (semi < end && *semi != ';' && *semi != '\r' && *semi != '\n') semi++;
+        size_t kvlen = (size_t) (semi - p);
+        if (kvlen > 0) {
+            size_t cur = strlen(cc->out);
+            if (cur > 0 && cur + 2 < cc->cap) {
+                cc->out[cur++] = ';';
+                cc->out[cur++] = ' ';
+                cc->out[cur] = '\0';
+            }
+            if (cur + kvlen < cc->cap) {
+                memcpy(cc->out + cur, p, kvlen);
+                cc->out[cur + kvlen] = '\0';
+            }
+        }
+    }
+    return n;
+}
+
+bool shelf_http_call(const char * method,
+                     const char * url,
+                     const char * const * headers,
+                     const void * body,
+                     size_t body_len,
+                     int timeout_ms,
+                     size_t max_resp_bytes,
+                     int * out_status,
+                     char ** out_body,
+                     size_t * out_body_len,
+                     char * out_cookies,
+                     size_t out_cookies_cap)
+{
+    if (out_status) *out_status = 0;
+    if (out_body) *out_body = NULL;
+    if (out_body_len) *out_body_len = 0;
+    if (out_cookies && out_cookies_cap) out_cookies[0] = '\0';
+    if (!url || !url[0]) return false;
+
+    curl_ensure_init();
+    CURL * curl = curl_easy_init();
+    if (!curl) return false;
+
+    curl_mem_buf_t mb;
+    memset(&mb, 0, sizeof(mb));
+    mb.max_bytes = max_resp_bytes ? max_resp_bytes : (2u * 1024u * 1024u);
+
+    curl_cookie_ctx_t cc = { .out = out_cookies, .cap = out_cookies_cap };
+    struct curl_slist * hdrs = NULL;
+    if (headers) {
+        for (size_t i = 0; headers[i]; i++)
+            hdrs = curl_slist_append(hdrs, headers[i]);
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT,
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 6L);
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    long to_sec = timeout_ms > 0 ? (long) ((timeout_ms + 999) / 1000) : 15L;
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, to_sec < 10 ? to_sec : 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, to_sec);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 32768L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_mem_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &mb);
+    if (out_cookies && out_cookies_cap > 0) {
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_cookie_hdr_cb);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &cc);
+    }
+    if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+
+    if (method && strcasecmp(method, "POST") == 0) {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body ? (const char *) body : "");
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long) body_len);
+    } else if (method && strcasecmp(method, "GET") != 0) {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
+        if (body && body_len > 0) {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, (const char *) body);
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long) body_len);
+        }
+    }
+    curl_apply_tls_opts(curl, url);
+
+    CURLcode rc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (hdrs) curl_slist_free_all(hdrs);
+    curl_easy_cleanup(curl);
+
+    if (rc != CURLE_OK || mb.overflow) {
+        free(mb.data);
+        shelf_log("http_call: failed rc=%d (%s) url=%.100s",
+                  (int) rc, curl_easy_strerror(rc), url);
+        return false;
+    }
+    if (!mb.data) {
+        mb.data = (char *) calloc(1, 1);
+    }
+    if (out_status) *out_status = (int) status;
+    if (out_body) *out_body = mb.data;
+    else free(mb.data);
+    if (out_body_len) *out_body_len = mb.len;
+    return true;
+}
 #endif
 
 bool shelf_http_download(const char * url, const char * dest_path,

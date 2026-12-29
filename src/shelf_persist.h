@@ -39,6 +39,19 @@ void shelf_persist_register_app(const shelf_persist_app_t * app);
 int shelf_persist_app_count(void);
 const shelf_persist_app_t * shelf_persist_app_get(int index);
 
+/* Dynamic registration helper for Mini-Apps and third-party apps: registers a
+ * directory-backed cache item that appears automatically in Settings -> 数据持久化. */
+bool shelf_persist_register_dir_cache(const char * app_id,
+                                      const char * app_name,
+                                      const char * item_id,
+                                      const char * title,
+                                      const char * dir_path,
+                                      int limit_min,
+                                      int limit_max,
+                                      int default_limit,
+                                      const char * unit,
+                                      const char * note);
+
 #define SHELF_PERSIST_REGISTER(app_desc) \
     static void __attribute__((constructor)) _shelf_persist_reg_##app_desc(void) \
     { \

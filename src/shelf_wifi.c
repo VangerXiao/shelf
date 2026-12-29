@@ -2,6 +2,7 @@
 #include "shelf_wifi.h"
 #include "shelf.h"
 #include "shelf_net.h"
+#include "shelf_ui_config.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -621,6 +622,10 @@ void shelf_wifi_init(void)
             pthread_detach(th);
             g_poll_thread_started = true;
         }
+    }
+    if (shelf_ui_wifi_remember_state() && shelf_ui_wifi_enabled_pref()) {
+        shelf_log("wifi: restoring enabled state on boot");
+        shelf_wifi_set_enabled(true);
     }
 #endif
 }
@@ -1286,6 +1291,7 @@ static void * wifi_forget_thread(void * arg)
 
 void shelf_wifi_set_enabled(bool enabled)
 {
+    shelf_ui_set_wifi_enabled_pref(enabled);
     wifi_spawn_action(wifi_set_enabled_thread, enabled ? (void *) 1 : NULL,
                       "wifi toggle");
 }

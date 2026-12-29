@@ -114,12 +114,21 @@ static bool load_app(const char * apps_dir, const char * id, shelf_app_t * out, 
         snprintf(out->version, sizeof(out->version), "%s", item->valuestring);
 
     item = cJSON_GetObjectItemCaseSensitive(root, "type");
-    if (cJSON_IsString(item) && strcmp(item->valuestring, "external") == 0)
-        out->type = SHELF_APP_TYPE_EXTERNAL;
+    if (cJSON_IsString(item)) {
+        if (strcmp(item->valuestring, "external") == 0)
+            out->type = SHELF_APP_TYPE_EXTERNAL;
+        else if (strcmp(item->valuestring, "miniapp") == 0 ||
+                 strcmp(item->valuestring, "js") == 0)
+            out->type = SHELF_APP_TYPE_MINIAPP;
+    }
 
     item = cJSON_GetObjectItemCaseSensitive(root, "exec");
+    if (!cJSON_IsString(item))
+        item = cJSON_GetObjectItemCaseSensitive(root, "entry");
     if (cJSON_IsString(item) && safe_relpath(item->valuestring))
         snprintf(out->exec, sizeof(out->exec), "%s", item->valuestring);
+    else if (out->type == SHELF_APP_TYPE_MINIAPP)
+        snprintf(out->exec, sizeof(out->exec), "main.js");
 
     item = cJSON_GetObjectItemCaseSensitive(root, "permissions");
     if (cJSON_IsArray(item)) {

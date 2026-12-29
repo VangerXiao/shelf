@@ -15,6 +15,8 @@
 #include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
+#include "shelf_media.h"
+#include "shelf_miniapp.h"
 #include "shelf_mass_storage.h"
 #include "shelf_mtp.h"
 #include "shelf_usb_hid.h"
@@ -22,6 +24,7 @@
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
 #include "shelf_wallpaper.h"
+#include "shelf_timezone.h"
 #include "shelf_icon.h"
 #include "shelf_ui_config.h"
 #include "shelf_vol_hud.h"
@@ -91,6 +94,8 @@ typedef struct {
 
 static lv_obj_t * g_scr;
 static lv_obj_t * g_home_wallpaper;
+static uint16_t * g_home_blur_pixels;
+static lv_image_dsc_t g_home_blur_dsc;
 static lv_obj_t * g_tileview;
 static lv_obj_t * g_tiles[SHELF_MAX_PAGES];
 static int g_page_count;
@@ -446,6 +451,7 @@ static void trans_complete_cb(lv_anim_t * a)
         g_busy = false;
     } else {
         if (g_app_view) {
+            shelf_wps_overlay_destroy();
             if (g_current_ops && g_current_ops->destroy)
                 g_current_ops->destroy();
             g_current_ops = NULL;
@@ -671,20 +677,20 @@ static void ui_screen_set(bool on)
     bool was_on = shelf_power_screen_is_on();
     shelf_power_screen_set(on);
     if (!on) {
+        /* Opaque black must cover the screen before the lockscreen is hidden;
+         * otherwise a locked screen-off briefly reveals home/app content. */
+        if (g_screen_off_catcher) {
+            lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(g_screen_off_catcher);
+        }
         if (was_on && shelf_lockscreen_enabled_get())
             shelf_lockscreen_set_locked(true);
         shelf_lockscreen_show(false);
         if (shelf_drawer_is_open()) shelf_drawer_close();
     } else {
         shelf_lockscreen_show(shelf_lockscreen_is_locked());
-    }
-    if (g_screen_off_catcher) {
-        if (on) {
+        if (g_screen_off_catcher)
             lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_move_foreground(g_screen_off_catcher);
-        }
     }
     if (!on) {
         g_resume_pending = false;
@@ -770,9 +776,19 @@ static void ui_key_event_cb(const shelf_key_event_t * ev, void * user)
             shelf_bt_post_avrcp_action(mapped);
             break;
         }
+        if (shelf_media_is_active()) {
+            if (ev->action == SHELF_ACT_PLAY_PAUSE) shelf_media_toggle_pause();
+            else if (ev->action == SHELF_ACT_NEXT) shelf_media_next();
+            else shelf_media_prev();
+            break;
+        }
+        if (shelf_dlna_is_playing()) {
+            if (ev->action == SHELF_ACT_PLAY_PAUSE) shelf_dlna_toggle_pause();
+            break;
+        }
         shelf_bt_state_t st;
         shelf_bt_get_state(&st);
-        if (st.dac_mode) {
+        if (st.dac_mode && !st.dac_audio_suspended) {
             int dir = ev->action == SHELF_ACT_PLAY_PAUSE ? 0 :
                       ev->action == SHELF_ACT_NEXT ? 1 : -1;
             shelf_bt_dac_control(dir);
@@ -1045,6 +1061,8 @@ static void build_global_status(void)
     lv_obj_center(g_toast_label);
 
     g_screen_off_catcher = new_obj(lv_layer_top(), 0, 0, SHELF_W, SHELF_H);
+    lv_obj_set_style_bg_color(g_screen_off_catcher, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(g_screen_off_catcher, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_screen_off_catcher, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(g_screen_off_catcher, screen_catcher_cb, LV_EVENT_PRESSED, NULL);
@@ -1053,6 +1071,7 @@ static void build_global_status(void)
 
 static void show_app_view(int app_index)
 {
+    shelf_wps_overlay_destroy();
     if (g_current_ops && g_current_ops->destroy)
         g_current_ops->destroy();
     g_current_ops = NULL;
@@ -1077,6 +1096,9 @@ static void show_app_view(int app_index)
     lv_obj_add_event_cb(g_app_view, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
 
     const shelf_app_ops_t * ops = shelf_app_ops_find(app->id);
+    if (!ops && app->type == SHELF_APP_TYPE_MINIAPP) ops = shelf_miniapp_ops();
+    if (!ops && app->type == SHELF_APP_TYPE_EXTERNAL && app->exec[0])
+        ops = shelf_external_app_ops();
     if (ops) {
         g_current_ops = ops;
         ops->create(g_app_view, app);
@@ -1725,6 +1747,7 @@ static void ui_timer_cb(lv_timer_t * t)
     if (shelf_power_take_screen_off_request()) ui_screen_set(false);
     shelf_dlna_poll();
     shelf_airplay_poll();
+    shelf_media_poll();
     shelf_bt_poll();
     shelf_otg_state_t ost;
     shelf_otg_get_state(&ost);
@@ -1801,6 +1824,8 @@ static void ui_timer_cb(lv_timer_t * t)
     shelf_drawer_update();
     if (!g_busy && g_app_view && g_current_ops && g_current_ops->tick)
         g_current_ops->tick();
+    if (!g_busy && shelf_wps_overlay_is_open())
+        shelf_wps_overlay_tick();
     if (!g_app_view || !g_current_ops || strcmp(g_current_ops->id, "music") != 0)
         shelf_music_ui_bt_lyrics_bg_tick();
     uint32_t now = lv_tick_get();
@@ -2402,6 +2427,7 @@ static void build_home(void)
     lv_obj_center(plus);
 
     update_clock();
+    shelf_media_init();
     lv_timer_create(ui_timer_cb, 250, NULL);
     lv_timer_create(power_timer_cb, 16, NULL);
     shelf_log("home built: %d apps, %d pages, dock=%d", g_app_count, g_page_count, g_dock_count);
@@ -2414,6 +2440,12 @@ void shelf_ui_refresh_wallpaper(void)
         lv_obj_delete(g_home_wallpaper);
         g_home_wallpaper = NULL;
     }
+    if (g_home_blur_pixels) {
+        lv_image_cache_drop(&g_home_blur_dsc);
+        free(g_home_blur_pixels);
+        g_home_blur_pixels = NULL;
+    }
+    memset(&g_home_blur_dsc, 0, sizeof(g_home_blur_dsc));
     const lv_image_dsc_t * dsc = shelf_wallpaper_get(SHELF_WALLPAPER_HOME);
     if (!dsc) {
         if (g_bg_glow1) lv_obj_remove_flag(g_bg_glow1, LV_OBJ_FLAG_HIDDEN);
@@ -2426,6 +2458,42 @@ void shelf_ui_refresh_wallpaper(void)
     lv_obj_set_size(g_home_wallpaper, SHELF_W, SHELF_H);
     lv_image_set_src(g_home_wallpaper, dsc);
     lv_obj_move_to_index(g_home_wallpaper, 0);
+
+    if (shelf_ui_desktop_opa_enabled()) {
+        int strength = shelf_ui_desktop_blur();
+        if (strength < 0) strength = 0;
+        if (strength > 100) strength = 100;
+        int radius = 1 + (strength * 23 + 50) / 100;
+        /* Snapshot the wallpaper object itself, never the icon/widget layer. */
+        uint16_t * px = shelf_blur_screen_rgb565(g_home_wallpaper, SHELF_W, SHELF_H,
+                                                 radius, 3, 8, 0, 0);
+        if (px) {
+            g_home_blur_pixels = px;
+            g_home_blur_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+            g_home_blur_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+            g_home_blur_dsc.header.w = SHELF_W;
+            g_home_blur_dsc.header.h = SHELF_H;
+            g_home_blur_dsc.header.stride = SHELF_W * 2;
+            g_home_blur_dsc.data_size = SHELF_W * SHELF_H * 2;
+            g_home_blur_dsc.data = (const uint8_t *) px;
+            lv_image_set_src(g_home_wallpaper, &g_home_blur_dsc);
+        } else {
+            shelf_log("home: wallpaper blur failed (strength=%d)", strength);
+        }
+    }
+}
+
+void shelf_ui_refresh_desktop_icons(void)
+{
+    bool show = shelf_ui_desktop_icons_enabled();
+    for (int p = 0; p < SHELF_MAX_PAGES; p++) {
+        for (int i = 0; i < g_page_count_cells[p]; i++) {
+            shelf_cell_t * c = g_page_cells[p][i];
+            if (!c || !c->obj) continue;
+            if (show) lv_obj_remove_flag(c->obj, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(c->obj, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
 }
 
 void shelf_ui_refresh_icons(void)
@@ -2503,6 +2571,7 @@ void shelf_ui_init(lv_display_t * disp)
         lv_indev_add_event_cb(indev, input_activity_cb, LV_EVENT_ALL, NULL);
     shelf_battery_init();
     shelf_keys_init();
+    shelf_timezone_init();
     shelf_clock_init();
     shelf_wifi_init();
     shelf_bt_init();
@@ -2517,6 +2586,7 @@ void shelf_ui_init(lv_display_t * disp)
     lv_display_add_event_cb(disp, display_event_cb, LV_EVENT_REFR_READY, NULL);
     build_home();
     shelf_ui_refresh_wallpaper();
+    shelf_ui_refresh_desktop_icons();
     build_global_status();
     shelf_ime_init();
     shelf_battery_state_t bst;
@@ -2529,6 +2599,43 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_lockscreen_init();
     shelf_lockscreen_update(&bst);
     lv_timer_create(keys_timer_cb, 20, NULL);
+}
+
+void shelf_ui_switch_app(const char * id)
+{
+    if (!id || !id[0]) return;
+    int idx = shelf_app_find(id);
+    if (idx < 0) return;
+    g_open_app = idx;
+    g_busy = false;
+    g_closing = false;
+    show_app_view(idx);
+}
+
+void shelf_ui_open_wps_overlay(void)
+{
+    if (g_busy || g_closing) return;
+    shelf_wps_overlay_open(g_app_view ? g_app_view : g_scr);
+}
+
+void shelf_ui_reload_apps(void)
+{
+    char cur_id[33] = "";
+    if (g_open_app >= 0 && g_open_app < g_app_count)
+        snprintf(cur_id, sizeof(cur_id), "%s", g_apps[g_open_app].id);
+    lv_image_cache_drop(NULL);
+    shelf_apps_scan();
+    home_layout_load();
+    rebuild_home_pages(g_active_page < g_page_count ? g_active_page : 0);
+    rebuild_dock();
+    if (cur_id[0]) {
+        int ni = shelf_app_find(cur_id);
+        g_open_app = ni;
+        g_open_cell = NULL;
+    }
+    if (g_app_view) lv_obj_move_foreground(g_app_view);
+    shelf_ui_raise_home_bar();
+    shelf_log("ui: reloaded apps (%d total)", g_app_count);
 }
 
 #ifdef HOST_PREVIEW

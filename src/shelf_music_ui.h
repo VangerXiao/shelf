@@ -8,6 +8,15 @@ void shelf_music_ui_build(lv_obj_t * parent, const shelf_app_t * app);
 void shelf_music_ui_update(void);
 void shelf_music_ui_reset(void);
 void shelf_music_ui_bt_lyrics_bg_tick(void);
+void shelf_music_ui_request_open_wps(void);
+
+/* Decoupled system-level Now Playing (WPS) overlay: mounts directly over any
+ * foreground app (NetEase, future 3rd-party Mini-Apps, etc.) without launching
+ * Music App, and dismisses cleanly back to the exact caller state on Back. */
+void shelf_wps_overlay_open(lv_obj_t * host_parent);
+void shelf_wps_overlay_tick(void);
+bool shelf_wps_overlay_is_open(void);
+void shelf_wps_overlay_destroy(void);
 
 #ifdef HOST_PREVIEW
 void shelf_music_ui_preview_scroll(int y);

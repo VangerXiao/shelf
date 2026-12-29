@@ -1,0 +1,1527 @@
+/* NetEase Cloud Music — Official R1 Shelf Mini-App Demo
+ * Custom NetEase Dark Charcoal + Crimson brand theme (non-M3)
+ * Features:
+ *   - Generous thumb-friendly touch targets for 480x800 handheld screens
+ *   - Full-card tap-to-play & dedicated bottom mini-bar tap-to-open-WPS
+ *   - In-place spinner feedback on "刷新" & "加载更多歌曲" (preserves scroll!)
+ *   - Hot Charts + Cloud Search + QR Code Login + Personal Playlists
+ *   - Synced Bilingual Lyrics & Background Playback via shelf.media + WPS
+ *   - Cache Registration under Settings > 数据持久化
+ */
+
+(function () {
+  var ui = shelf.ui;
+  var root = ui.root();
+
+  /* Register cover thumbnail cache into Settings > 数据持久化 */
+  shelf.persist.registerCache({
+    id: "netease_cover_cache",
+    title: "网易云封面缓存",
+    limitMin: 30,
+    limitMax: 500,
+    defaultLimit: 150,
+    unit: "张",
+    note: "缓存网易云歌单与歌曲封面缩略图，加快离线浏览与翻页速度。"
+  });
+
+  /* Brand Palette: NetEase Dark Charcoal + Crimson */
+  var C = {
+    bg: "#121218",
+    surface: "#1B1B24",
+    surfaceAlt: "#242432",
+    surfaceHover: "#2D2D3D",
+    border: "#2B2B38",
+    red: "#EC4141",
+    redSoft: "#381B20",
+    text: "#F5F5FA",
+    sub: "#9898AA",
+    muted: "#707086",
+    white: "#FFFFFF"
+  };
+
+  var CHARTS = [
+    { id: "3778678", name: "热歌榜" },
+    { id: "19723756", name: "飙升榜" },
+    { id: "3779629", name: "新歌榜" },
+    { id: "2884035", name: "原创榜" },
+    { id: "991319590", name: "说唱榜" }
+  ];
+
+  var HOT_KEYWORDS = ["周杰伦", "陈奕迅", "YOASOBI", "林俊杰", "告五人", "米津玄师"];
+
+  var state = {
+    tab: 0,
+    cookie: shelf.storage.get("cookie") || "",
+    nickname: shelf.storage.get("nickname") || "",
+    uid: shelf.storage.get("uid") || "",
+    quality: shelf.storage.get("quality") || "exhigh",
+    apiBase: shelf.storage.get("api_base") || "",
+    chartId: CHARTS[0].id,
+    chartName: CHARTS[0].name,
+    discoverTracks: [],
+    discoverTrackIds: [],
+    discoverLoading: false,
+    discoverMoreLoading: false,
+    discoverError: "",
+    discoverReqSeq: 0,
+    searchQuery: "",
+    searchTracks: [],
+    searchLoading: false,
+    searchError: "",
+    myPlaylists: [],
+    myPlaylistsLoading: false,
+    qrActive: false,
+    qrKey: "",
+    qrStatus: "",
+    qrTimer: 0,
+    mediaPlaying: false
+  };
+
+  /* ---------------- Helpers ---------------- */
+
+  function trimStr(s) {
+    return s ? String(s).replace(/^\s+|\s+$/g, "") : "";
+  }
+
+  function cleanApiBase() {
+    var b = trimStr(state.apiBase);
+    while (b.length > 0 && b.charAt(b.length - 1) === "/") {
+      b = b.slice(0, -1);
+    }
+    return b;
+  }
+
+  function fmtDur(ms) {
+    var sec = Math.floor((ms || 0) / 1000);
+    if (sec <= 0) return "--:--";
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function buildHeaders() {
+    var ck = "os=pc; appver=2.9.7";
+    if (state.cookie) {
+      ck = state.cookie + "; " + ck;
+    }
+    return {
+      "Referer": "https://music.163.com/",
+      "Origin": "https://music.163.com",
+      "Cookie": ck
+    };
+  }
+
+  function ncmRequest(directPath, customPath, cb) {
+    var base = cleanApiBase();
+    var url = base ? (base + customPath) : ("https://music.163.com" + directPath);
+    if (base && state.cookie) {
+      url += (url.indexOf("?") >= 0 ? "&" : "?") + "cookie=" + encodeURIComponent(state.cookie);
+    }
+    shelf.http.request({
+      method: "GET",
+      url: url,
+      headers: buildHeaders(),
+      timeout: 12000
+    }, function (res) {
+      if (!res || !res.ok || !res.body) {
+        cb(null, res, "网络请求失败");
+        return;
+      }
+      try {
+        var data = JSON.parse(res.body);
+        cb(data, res, "");
+      } catch (e) {
+        cb(null, res, "数据解析失败");
+      }
+    });
+  }
+
+  function mapTrack(raw) {
+    if (!raw || !raw.id) return null;
+    var artists = [];
+    var ar = raw.ar || raw.artists || [];
+    for (var i = 0; i < ar.length; i++) {
+      if (ar[i] && ar[i].name) artists.push(ar[i].name);
+    }
+    var al = raw.al || raw.album || {};
+    var pic = al.picUrl || "";
+    if (pic.indexOf("http://") === 0) {
+      pic = "https://" + pic.slice(7);
+    }
+    return {
+      id: String(raw.id),
+      title: raw.name || "未知曲目",
+      artist: artists.length ? artists.join(" / ") : "未知歌手",
+      album: al.name || "",
+      durationMs: raw.dt || raw.duration || 0,
+      coverUrl: pic,
+      streamUrl: "netease://" + String(raw.id),
+      format: state.quality === "lossless" ? "FLAC" : (state.quality === "exhigh" ? "HQ" : "MP3")
+    };
+  }
+
+  function extractMusicU(cookieHeader) {
+    if (!cookieHeader) return "";
+    var parts = String(cookieHeader).split(/[;\r\n]+/);
+    var kept = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = trimStr(parts[i]);
+      if (p.indexOf("MUSIC_U=") === 0 || p.indexOf("__csrf=") === 0) {
+        kept.push(p);
+      }
+    }
+    return kept.join("; ");
+  }
+
+  function stopQrPoll() {
+    if (state.qrTimer) {
+      clearInterval(state.qrTimer);
+      state.qrTimer = 0;
+    }
+  }
+
+  function playTracks(list, index) {
+    if (!list || !list.length) return;
+    var ok = shelf.media.playQueue(list, index, {
+      badge: "网易云",
+      badgeColor: C.red,
+      cookie: state.cookie,
+      apiBase: cleanApiBase(),
+      quality: state.quality
+    });
+    if (ok) {
+      ui.toast("正在播放: " + list[index].title, 1500);
+      syncMiniPlayer();
+    } else {
+      ui.toast("播放启动失败", 1800);
+    }
+  }
+
+  /* ---------------- Root Frame ---------------- */
+
+  ui.setStyle(root, {
+    bg: C.bg,
+    flex: "column",
+    padTop: 40,
+    padBottom: 18
+  });
+
+  /* Top Brand Bar */
+  var header = ui.box(root, {
+    w: "full",
+    h: 62,
+    padX: 16,
+    flex: "row",
+    justify: "between",
+    alignItems: "center"
+  });
+
+  var brandLeft = ui.box(header, {
+    w: "auto",
+    h: "auto",
+    flex: "row",
+    alignItems: "center",
+    gap: 10
+  });
+
+  var discBadge = ui.box(brandLeft, {
+    w: 38,
+    h: 38,
+    radius: 19,
+    bg: C.red,
+    flex: "row",
+    justify: "center",
+    alignItems: "center"
+  });
+  ui.image(discBadge, {
+    src: "icon:music_note",
+    w: 22,
+    h: 22,
+    tint: C.white
+  });
+
+  ui.label(brandLeft, {
+    text: "网易云音乐",
+    fontSize: 24,
+    color: C.text
+  });
+
+  var accountPill = ui.button(header, {
+    h: 40,
+    radius: 20,
+    bg: C.surfaceAlt,
+    color: C.text,
+    fontSize: 16,
+    padX: 16,
+    padY: 6,
+    text: state.nickname ? state.nickname : "扫码登录",
+    onClick: function () {
+      switchTab(2);
+    }
+  });
+
+  /* Main Body Container */
+  var body = ui.box(root, {
+    w: "full",
+    grow: 1,
+    flex: "column",
+    clip: true
+  });
+
+  /* Persistent Mini-Player Bar (shown when shelf.media is active)
+   * Left/Middle zone opens full-screen Shelf WPS; Right buttons are separate
+   * generous touch targets for Play/Pause and Next. */
+  var miniBar = ui.box(root, {
+    w: "full",
+    h: 74,
+    bg: "#1F1D28",
+    borderW: 1,
+    borderColor: "#332F42",
+    padX: 12,
+    flex: "row",
+    alignItems: "center",
+    gap: 10,
+    hidden: true
+  });
+
+  var miniOpenZone = ui.box(miniBar, {
+    grow: 1,
+    h: "full",
+    flex: "row",
+    alignItems: "center",
+    gap: 12,
+    onClick: function () {
+      shelf.media.openWps();
+    }
+  });
+
+  var miniDisc = ui.box(miniOpenZone, {
+    w: 46,
+    h: 46,
+    radius: 23,
+    bg: C.red,
+    flex: "row",
+    justify: "center",
+    alignItems: "center"
+  });
+  ui.image(miniDisc, {
+    src: "icon:album",
+    w: 24,
+    h: 24,
+    tint: C.white
+  });
+
+  var miniMeta = ui.box(miniOpenZone, {
+    grow: 1,
+    h: "auto",
+    flex: "column",
+    gap: 3
+  });
+  var miniTitle = ui.label(miniMeta, {
+    w: "full",
+    text: "未播放",
+    fontSize: 18,
+    color: C.text,
+    mode: "dots"
+  });
+  var miniSub = ui.label(miniMeta, {
+    w: "full",
+    text: "点击进入正在播放",
+    fontSize: 14,
+    color: C.sub,
+    mode: "dots"
+  });
+
+  var miniPlayBtn = ui.box(miniBar, {
+    w: 48,
+    h: 48,
+    radius: 24,
+    bg: C.red,
+    flex: "row",
+    justify: "center",
+    alignItems: "center",
+    onClick: function () {
+      shelf.media.toggle();
+      setTimeout(syncMiniPlayer, 120);
+    }
+  });
+  var miniPlayIcon = ui.image(miniPlayBtn, {
+    src: "icon:play_arrow_fill",
+    w: 24,
+    h: 24,
+    tint: C.white
+  });
+
+  var miniNextBtn = ui.box(miniBar, {
+    w: 46,
+    h: 46,
+    radius: 23,
+    bg: C.surfaceHover,
+    flex: "row",
+    justify: "center",
+    alignItems: "center",
+    onClick: function () {
+      shelf.media.next();
+      setTimeout(syncMiniPlayer, 180);
+    }
+  });
+  ui.image(miniNextBtn, {
+    src: "icon:skip_next_fill",
+    w: 24,
+    h: 24,
+    tint: C.text
+  });
+
+  /* Bottom Navigation Bar */
+  var navBar = ui.box(root, {
+    w: "full",
+    h: 62,
+    bg: "#16161F",
+    borderW: 1,
+    borderColor: "#262634",
+    flex: "row",
+    justify: "around",
+    alignItems: "center"
+  });
+
+  var NAV_ITEMS = [
+    { label: "发现", icon: "icon:explore" },
+    { label: "搜索", icon: "icon:search" },
+    { label: "我的", icon: "icon:library_music" }
+  ];
+  var navRefs = [];
+
+  for (var ni = 0; ni < NAV_ITEMS.length; ni++) {
+    (function (idx) {
+      var item = ui.box(navBar, {
+        w: 138,
+        h: 50,
+        radius: 16,
+        flex: "row",
+        justify: "center",
+        alignItems: "center",
+        gap: 8,
+        onClick: function () {
+          switchTab(idx);
+        }
+      });
+      var ico = ui.image(item, {
+        src: NAV_ITEMS[idx].icon,
+        w: 22,
+        h: 22,
+        tint: idx === 0 ? C.red : C.sub
+      });
+      var lbl = ui.label(item, {
+        text: NAV_ITEMS[idx].label,
+        fontSize: 18,
+        color: idx === 0 ? C.red : C.sub
+      });
+      navRefs.push({ box: item, ico: ico, lbl: lbl });
+    })(ni);
+  }
+
+  function refreshNavHighlight() {
+    for (var i = 0; i < navRefs.length; i++) {
+      var active = (i === state.tab);
+      ui.setStyle(navRefs[i].box, {
+        bg: active ? C.redSoft : "#16161F",
+        bgOpa: active ? 255 : 0
+      });
+      ui.setStyle(navRefs[i].lbl, { color: active ? C.red : C.sub });
+      ui.setStyle(navRefs[i].ico, { tint: active ? C.red : C.sub, opa: active ? 255 : 190 });
+    }
+    ui.setText(accountPill, state.nickname ? state.nickname : "扫码登录");
+  }
+
+  /* ---------------- Shared Track Card Builder ---------------- */
+
+  function appendTrackCard(container, tracks, idx, showRank) {
+    var tr = tracks[idx];
+    var card = ui.box(container, {
+      w: "full",
+      h: 82,
+      bg: C.surface,
+      radius: 16,
+      padX: 12,
+      flex: "row",
+      alignItems: "center",
+      gap: 12,
+      onClick: function () {
+        playTracks(tracks, idx);
+      }
+    });
+
+    if (showRank) {
+      ui.label(card, {
+        w: 28,
+        text: String(idx + 1),
+        fontSize: 18,
+        color: idx < 3 ? C.red : C.muted,
+        align: "center"
+      });
+    }
+
+    ui.image(card, {
+      w: 58,
+      h: 58,
+      radius: 12,
+      src: tr.coverUrl,
+      thumbSize: 64
+    });
+
+    var meta = ui.box(card, {
+      grow: 1,
+      h: "auto",
+      flex: "column",
+      gap: 4
+    });
+    ui.label(meta, {
+      w: "full",
+      text: tr.title,
+      fontSize: 18,
+      color: C.text,
+      mode: "dots"
+    });
+    var subText = tr.artist + (tr.album ? (" · " + tr.album) : "");
+    ui.label(meta, {
+      w: "full",
+      text: subText,
+      fontSize: 14,
+      color: C.sub,
+      mode: "dots"
+    });
+
+    ui.label(card, {
+      w: 48,
+      text: fmtDur(tr.durationMs),
+      fontSize: 14,
+      color: C.muted,
+      align: "right"
+    });
+  }
+
+  function renderTrackRows(container, tracks, showRank) {
+    ui.clear(container);
+    if (!tracks || !tracks.length) {
+      var empty = ui.box(container, {
+        w: "full",
+        h: 160,
+        flex: "column",
+        justify: "center",
+        alignItems: "center"
+      });
+      ui.label(empty, {
+        text: "暂无曲目",
+        fontSize: 18,
+        color: C.sub
+      });
+      return;
+    }
+
+    var maxRender = Math.min(tracks.length, 100);
+    for (var i = 0; i < maxRender; i++) {
+      appendTrackCard(container, tracks, i, showRank);
+    }
+  }
+
+  /* ---------------- Tab 0: Discover (Charts & Playlist) ---------------- */
+
+  var discoverPillBar = -1;
+  var discoverPillRefs = [];
+  var discoverCustomPill = -1;
+  var discoverContent = -1;
+  var discoverListBox = -1;
+  var discoverBannerLbl = -1;
+  var discoverMoreWrap = -1;
+
+  function discoverBannerText() {
+    if (!state.discoverTracks.length) return state.chartName;
+    if (state.discoverTrackIds.length > state.discoverTracks.length) {
+      return state.chartName + " · " + state.discoverTracks.length + "/" + state.discoverTrackIds.length + " 首";
+    }
+    return state.chartName + " · " + state.discoverTracks.length + " 首";
+  }
+
+  function updateDiscoverPillStyles() {
+    var inCharts = false;
+    for (var i = 0; i < discoverPillRefs.length; i++) {
+      var ref = discoverPillRefs[i];
+      var active = (ref.id === state.chartId);
+      if (active) inCharts = true;
+      ui.setStyle(ref.btn, {
+        bg: active ? C.red : C.surfaceAlt,
+        color: active ? C.white : C.sub
+      });
+    }
+    if (discoverCustomPill >= 0) {
+      if (!inCharts && state.chartName) {
+        ui.setText(discoverCustomPill, state.chartName);
+        ui.setStyle(discoverCustomPill, { hidden: false, bg: C.red, color: C.white });
+      } else {
+        ui.setStyle(discoverCustomPill, { hidden: true });
+      }
+    }
+  }
+
+  function renderMoreFooter(loading) {
+    if (discoverListBox < 0) return;
+    if (discoverMoreWrap >= 0) {
+      ui.remove(discoverMoreWrap);
+      discoverMoreWrap = -1;
+    }
+    var hasMore = state.discoverTracks.length > 0 &&
+                  state.discoverTracks.length < state.discoverTrackIds.length &&
+                  state.discoverTracks.length < 100;
+    if (!hasMore) return;
+
+    discoverMoreWrap = ui.box(discoverListBox, {
+      w: "full",
+      h: 64,
+      flex: "row",
+      justify: "center",
+      alignItems: "center",
+      gap: 10
+    });
+    if (loading) {
+      ui.spinner(discoverMoreWrap, { size: 32, color: C.red });
+      ui.label(discoverMoreWrap, {
+        text: "正在加载更多歌曲…",
+        fontSize: 16,
+        color: C.sub
+      });
+    } else {
+      ui.button(discoverMoreWrap, {
+        w: 240,
+        h: 46,
+        radius: 23,
+        bg: C.surfaceAlt,
+        borderW: 1,
+        borderColor: C.border,
+        color: C.text,
+        fontSize: 16,
+        text: "加载更多歌曲",
+        onClick: loadMorePlaylistTracks
+      });
+    }
+  }
+
+  function loadPlaylist(pid, pname) {
+    state.chartId = String(pid);
+    state.chartName = pname;
+    state.discoverLoading = true;
+    state.discoverMoreLoading = false;
+    state.discoverError = "";
+    state.discoverTracks = [];
+    state.discoverTrackIds = [];
+    var seq = ++state.discoverReqSeq;
+    if (state.tab === 0) {
+      if (discoverContent >= 0) {
+        updateDiscoverPillStyles();
+        renderDiscoverContent();
+      } else {
+        renderDiscover();
+      }
+    }
+
+    var direct = "/api/v6/playlist/detail?id=" + encodeURIComponent(pid) + "&n=20&s=0";
+    var custom = "/playlist/detail?id=" + encodeURIComponent(pid);
+    ncmRequest(direct, custom, function (data, res, err) {
+      if (seq !== state.discoverReqSeq) return;
+      state.discoverLoading = false;
+      if (!data || !data.playlist) {
+        state.discoverError = err || "歌单加载失败（请检查网络）";
+        state.discoverTracks = [];
+        state.discoverTrackIds = [];
+      } else {
+        var pl = data.playlist;
+        if (pl.name) state.chartName = pl.name;
+        var raw = pl.tracks || [];
+        var out = [];
+        for (var i = 0; i < raw.length && out.length < 20; i++) {
+          var t = mapTrack(raw[i]);
+          if (t) out.push(t);
+        }
+        state.discoverTracks = out;
+        var tids = pl.trackIds || [];
+        var allIds = [];
+        for (var j = 0; j < tids.length && allIds.length < 200; j++) {
+          if (tids[j] && tids[j].id) allIds.push(String(tids[j].id));
+        }
+        state.discoverTrackIds = allIds;
+        if (out.length === 0 && allIds.length > 0) {
+          if (state.tab === 0) {
+            if (discoverContent >= 0) { updateDiscoverPillStyles(); renderDiscoverContent(); }
+            else renderDiscover();
+          }
+          loadMorePlaylistTracks();
+          return;
+        }
+      }
+      if (state.tab === 0) {
+        if (discoverContent >= 0) {
+          updateDiscoverPillStyles();
+          renderDiscoverContent();
+        } else {
+          renderDiscover();
+        }
+      }
+    });
+  }
+
+  function loadMorePlaylistTracks() {
+    if (state.discoverMoreLoading) return;
+    var start = state.discoverTracks.length;
+    if (start >= state.discoverTrackIds.length) return;
+    var slice = state.discoverTrackIds.slice(start, start + 20);
+    if (!slice.length) return;
+
+    state.discoverMoreLoading = true;
+    var seq = state.discoverReqSeq;
+
+    /* Instant in-place spinner replacement without rebuilding or jumping scroll! */
+    if (state.tab === 0 && discoverMoreWrap >= 0) {
+      ui.clear(discoverMoreWrap);
+      ui.spinner(discoverMoreWrap, { size: 32, color: C.red });
+      ui.label(discoverMoreWrap, {
+        text: "正在加载更多歌曲…",
+        fontSize: 16,
+        color: C.sub
+      });
+    }
+
+    var cArr = [];
+    for (var i = 0; i < slice.length; i++) {
+      cArr.push('{"id":' + slice[i] + "}");
+    }
+    var direct = "/api/v3/song/detail?c=" + encodeURIComponent("[" + cArr.join(",") + "]");
+    var custom = "/song/detail?ids=" + encodeURIComponent(slice.join(","));
+    ncmRequest(direct, custom, function (data) {
+      if (seq !== state.discoverReqSeq) return;
+      state.discoverMoreLoading = false;
+      var prevCount = state.discoverTracks.length;
+      var raw = data && data.songs ? data.songs : [];
+      for (var k = 0; k < raw.length; k++) {
+        var t = mapTrack(raw[k]);
+        if (t) state.discoverTracks.push(t);
+      }
+      if (state.tab !== 0) return;
+
+      /* Append newly fetched tracks in-place to preserve scroll position */
+      if (discoverListBox >= 0 && prevCount > 0) {
+        if (discoverMoreWrap >= 0) {
+          ui.remove(discoverMoreWrap);
+          discoverMoreWrap = -1;
+        }
+        for (var m = prevCount; m < state.discoverTracks.length; m++) {
+          appendTrackCard(discoverListBox, state.discoverTracks, m, true);
+        }
+        if (discoverBannerLbl >= 0) ui.setText(discoverBannerLbl, discoverBannerText());
+        renderMoreFooter(false);
+      } else {
+        renderDiscover();
+      }
+    });
+  }
+
+  function renderDiscoverContent() {
+    if (discoverContent < 0) {
+      renderDiscover();
+      return;
+    }
+    ui.clear(discoverContent);
+    discoverListBox = -1;
+    discoverBannerLbl = -1;
+    discoverMoreWrap = -1;
+
+    /* Playlist Banner Row */
+    var banner = ui.box(discoverContent, {
+      w: "full",
+      h: 52,
+      padX: 16,
+      flex: "row",
+      justify: "between",
+      alignItems: "center",
+      gap: 8
+    });
+    discoverBannerLbl = ui.label(banner, {
+      grow: 1,
+      text: discoverBannerText(),
+      fontSize: 16,
+      color: C.sub,
+      mode: "dots"
+    });
+    if (state.discoverTracks.length > 0) {
+      ui.button(banner, {
+        h: 40,
+        radius: 20,
+        bg: C.red,
+        color: C.white,
+        fontSize: 16,
+        padX: 18,
+        padY: 6,
+        text: "全部播放",
+        onClick: function () {
+          playTracks(state.discoverTracks, 0);
+        }
+      });
+    }
+
+    /* Scrollable Track List */
+    discoverListBox = ui.box(discoverContent, {
+      w: "full",
+      grow: 1,
+      scroll: true,
+      flex: "column",
+      padX: 14,
+      padBottom: 14,
+      gap: 10
+    });
+
+    if (state.discoverLoading) {
+      var loadBox = ui.box(discoverListBox, {
+        w: "full",
+        h: 220,
+        flex: "column",
+        justify: "center",
+        alignItems: "center",
+        gap: 14
+      });
+      ui.spinner(loadBox, { size: 42, color: C.red });
+      ui.label(loadBox, { text: "正在加载 " + state.chartName + "…", fontSize: 16, color: C.sub });
+    } else if (state.discoverError) {
+      var errBox = ui.box(discoverListBox, {
+        w: "full",
+        h: 220,
+        flex: "column",
+        justify: "center",
+        alignItems: "center",
+        gap: 14
+      });
+      ui.label(errBox, { text: state.discoverError, fontSize: 16, color: C.sub });
+      ui.button(errBox, {
+        h: 44,
+        radius: 22,
+        bg: C.red,
+        color: C.white,
+        fontSize: 16,
+        padX: 28,
+        text: "重试",
+        onClick: function () {
+          loadPlaylist(state.chartId, state.chartName);
+        }
+      });
+    } else {
+      renderTrackRows(discoverListBox, state.discoverTracks, true);
+      renderMoreFooter(state.discoverMoreLoading);
+    }
+  }
+
+  function renderDiscover() {
+    ui.clear(body);
+    discoverPillBar = -1;
+    discoverPillRefs = [];
+    discoverCustomPill = -1;
+    discoverContent = -1;
+    discoverListBox = -1;
+    discoverBannerLbl = -1;
+    discoverMoreWrap = -1;
+
+    /* Persistent Horizontal Chart Pills (preserves scrollX when switching charts!) */
+    discoverPillBar = ui.box(body, {
+      w: "full",
+      h: 56,
+      padX: 14,
+      flex: "row",
+      alignItems: "center",
+      gap: 10,
+      scrollX: true
+    });
+
+    var hasCurrentInCharts = false;
+    for (var i = 0; i < CHARTS.length; i++) {
+      if (CHARTS[i].id === state.chartId) hasCurrentInCharts = true;
+      (function (ch) {
+        var active = (ch.id === state.chartId);
+        var btn = ui.button(discoverPillBar, {
+          h: 42,
+          radius: 21,
+          bg: active ? C.red : C.surfaceAlt,
+          color: active ? C.white : C.sub,
+          fontSize: 16,
+          padX: 18,
+          padY: 6,
+          text: ch.name,
+          onClick: function () {
+            loadPlaylist(ch.id, ch.name);
+          }
+        });
+        discoverPillRefs.push({ id: ch.id, btn: btn });
+      })(CHARTS[i]);
+    }
+    discoverCustomPill = ui.button(discoverPillBar, {
+      h: 42,
+      radius: 21,
+      bg: C.red,
+      color: C.white,
+      fontSize: 16,
+      padX: 18,
+      padY: 6,
+      text: !hasCurrentInCharts && state.chartName ? state.chartName : "",
+      hidden: hasCurrentInCharts || !state.chartName
+    });
+
+    discoverContent = ui.box(body, {
+      w: "full",
+      grow: 1,
+      flex: "column",
+      clip: true
+    });
+
+    renderDiscoverContent();
+  }
+
+  /* ---------------- Tab 1: Search ---------------- */
+
+  var searchInputId = -1;
+
+  function doSearch(keyword) {
+    var q = trimStr(keyword !== undefined ? keyword : ui.getText(searchInputId));
+    if (!q) {
+      ui.toast("请输入关键词", 1400);
+      return;
+    }
+    state.searchQuery = q;
+    state.searchLoading = true;
+    state.searchError = "";
+    if (state.tab === 1) renderSearch();
+
+    var enc = encodeURIComponent(q);
+    var direct = "/api/cloudsearch/pc?s=" + enc + "&type=1&limit=25";
+    var custom = "/cloudsearch?keywords=" + enc + "&type=1&limit=25";
+    ncmRequest(direct, custom, function (data, res, err) {
+      state.searchLoading = false;
+      var raw = data && data.result && data.result.songs ? data.result.songs : null;
+      if (!raw) {
+        state.searchError = err || "未找到相关曲目";
+        state.searchTracks = [];
+      } else {
+        var out = [];
+        for (var i = 0; i < raw.length; i++) {
+          var t = mapTrack(raw[i]);
+          if (t) out.push(t);
+        }
+        state.searchTracks = out;
+      }
+      if (state.tab === 1) renderSearch();
+    });
+  }
+
+  function renderSearch() {
+    ui.clear(body);
+    discoverPillBar = -1;
+    discoverContent = -1;
+    discoverListBox = -1;
+
+    var bar = ui.box(body, {
+      w: "full",
+      h: 64,
+      padX: 14,
+      padY: 6,
+      flex: "row",
+      alignItems: "center",
+      gap: 10
+    });
+
+    searchInputId = ui.input(bar, {
+      grow: 1,
+      h: 50,
+      bg: C.surfaceAlt,
+      color: C.text,
+      radius: 25,
+      placeholder: "搜索歌曲、歌手或专辑",
+      text: state.searchQuery,
+      onSubmit: function (txt) {
+        doSearch(txt);
+      }
+    });
+
+    ui.button(bar, {
+      h: 50,
+      radius: 25,
+      bg: C.red,
+      color: C.white,
+      fontSize: 18,
+      padX: 22,
+      text: "搜索",
+      onClick: function () {
+        doSearch();
+      }
+    });
+
+    /* Hot Keywords Row */
+    var chips = ui.box(body, {
+      w: "full",
+      h: 48,
+      padX: 14,
+      flex: "row",
+      alignItems: "center",
+      gap: 10,
+      scrollX: true
+    });
+    for (var i = 0; i < HOT_KEYWORDS.length; i++) {
+      (function (kw) {
+        ui.button(chips, {
+          h: 38,
+          radius: 19,
+          bg: C.surface,
+          borderW: 1,
+          borderColor: C.border,
+          color: C.sub,
+          fontSize: 15,
+          padX: 16,
+          padY: 4,
+          text: kw,
+          onClick: function () {
+            doSearch(kw);
+          }
+        });
+      })(HOT_KEYWORDS[i]);
+    }
+
+    var listBox = ui.box(body, {
+      w: "full",
+      grow: 1,
+      scroll: true,
+      flex: "column",
+      padX: 14,
+      padTop: 8,
+      padBottom: 14,
+      gap: 10
+    });
+
+    if (state.searchLoading) {
+      var ld = ui.box(listBox, {
+        w: "full",
+        h: 200,
+        flex: "column",
+        justify: "center",
+        alignItems: "center",
+        gap: 14
+      });
+      ui.spinner(ld, { size: 40, color: C.red });
+      ui.label(ld, { text: "正在搜索 “" + state.searchQuery + "”…", fontSize: 16, color: C.sub });
+    } else if (state.searchError) {
+      ui.label(listBox, {
+        w: "full",
+        padY: 40,
+        text: state.searchError,
+        fontSize: 18,
+        color: C.sub,
+        align: "center"
+      });
+    } else if (state.searchTracks.length > 0) {
+      renderTrackRows(listBox, state.searchTracks, false);
+    } else {
+      ui.label(listBox, {
+        w: "full",
+        padY: 50,
+        text: "输入关键词或点击上方热门歌手开始搜索",
+        fontSize: 16,
+        color: C.muted,
+        align: "center"
+      });
+    }
+  }
+
+  /* ---------------- Tab 2: Mine (QR Login + Playlists + Settings) ---------------- */
+
+  var qrStatusLbl = -1;
+  var apiInputId = -1;
+  var refreshBtnWrap = -1;
+
+  function fetchAccountAndPlaylists() {
+    if (!state.cookie || state.myPlaylistsLoading) return;
+    state.myPlaylistsLoading = true;
+
+    /* Instant in-place spinner on the Refresh button without jarring redraw */
+    if (state.tab === 2 && refreshBtnWrap >= 0) {
+      ui.clear(refreshBtnWrap);
+      ui.spinner(refreshBtnWrap, { size: 28, color: C.red });
+    }
+
+    ncmRequest("/api/nuser/account/get", "/user/account", function (data) {
+      if (data && data.profile && data.profile.userId) {
+        state.uid = String(data.profile.userId);
+        state.nickname = data.profile.nickname || ("用户" + state.uid);
+        shelf.storage.set("uid", state.uid);
+        shelf.storage.set("nickname", state.nickname);
+        refreshNavHighlight();
+        ncmRequest(
+          "/api/user/playlist?uid=" + encodeURIComponent(state.uid) + "&limit=24",
+          "/user/playlist?uid=" + encodeURIComponent(state.uid) + "&limit=24",
+          function (plData) {
+            state.myPlaylistsLoading = false;
+            state.myPlaylists = (plData && plData.playlist) ? plData.playlist : [];
+            if (state.tab === 2) renderMine();
+          }
+        );
+      } else {
+        state.myPlaylistsLoading = false;
+        if (state.tab === 2) renderMine();
+      }
+    });
+  }
+
+  function startQrLogin() {
+    stopQrPoll();
+    state.qrActive = true;
+    state.qrKey = "";
+    state.qrStatus = "正在获取登录二维码…";
+    if (state.tab === 2) renderMine();
+
+    var ts = Date.now();
+    ncmRequest(
+      "/api/login/qrcode/unikey?type=1&t=" + ts,
+      "/login/qr/key?timestamp=" + ts,
+      function (data, res, err) {
+        var key = (data && data.unikey) || (data && data.data && data.data.unikey) || "";
+        if (!key) {
+          state.qrStatus = err || "获取二维码失败，请重试";
+          if (state.tab === 2) renderMine();
+          return;
+        }
+        state.qrKey = key;
+        state.qrStatus = "请使用手机网易云音乐 App 扫码登录";
+        if (state.tab === 2) renderMine();
+
+        state.qrTimer = setInterval(function () {
+          if (!state.qrActive || !state.qrKey) {
+            stopQrPoll();
+            return;
+          }
+          var t2 = Date.now();
+          ncmRequest(
+            "/api/login/qrcode/client/login?key=" + encodeURIComponent(state.qrKey) + "&type=1&t=" + t2,
+            "/login/qr/check?key=" + encodeURIComponent(state.qrKey) + "&timestamp=" + t2,
+            function (st, r2) {
+              if (!st) return;
+              var code = st.code;
+              if (code === 800) {
+                state.qrStatus = "二维码已过期，请重新生成";
+                stopQrPoll();
+                if (qrStatusLbl >= 0) ui.setText(qrStatusLbl, state.qrStatus);
+              } else if (code === 801) {
+                state.qrStatus = "等待扫码…";
+                if (qrStatusLbl >= 0) ui.setText(qrStatusLbl, state.qrStatus);
+              } else if (code === 802) {
+                state.qrStatus = "已扫码，请在手机端点击确认";
+                if (qrStatusLbl >= 0) ui.setText(qrStatusLbl, state.qrStatus);
+              } else if (code === 803) {
+                stopQrPoll();
+                var ck = extractMusicU(st.cookie || (r2 ? r2.cookies : ""));
+                if (ck) {
+                  state.cookie = ck;
+                  shelf.storage.set("cookie", ck);
+                }
+                state.qrActive = false;
+                state.qrKey = "";
+                ui.toast("登录成功，正在同步歌单", 2000);
+                fetchAccountAndPlaylists();
+                if (state.tab === 2) renderMine();
+              }
+            }
+          );
+        }, 2500);
+      }
+    );
+  }
+
+  function logout() {
+    stopQrPoll();
+    state.cookie = "";
+    state.nickname = "";
+    state.uid = "";
+    state.myPlaylists = [];
+    state.qrActive = false;
+    shelf.storage.remove("cookie");
+    shelf.storage.remove("nickname");
+    shelf.storage.remove("uid");
+    refreshNavHighlight();
+    ui.toast("已退出登录", 1500);
+    renderMine();
+  }
+
+  function renderMine() {
+    ui.clear(body);
+    discoverPillBar = -1;
+    discoverContent = -1;
+    discoverListBox = -1;
+    qrStatusLbl = -1;
+    refreshBtnWrap = -1;
+
+    var sc = ui.box(body, {
+      w: "full",
+      grow: 1,
+      scroll: true,
+      flex: "column",
+      padX: 16,
+      padY: 10,
+      gap: 14
+    });
+
+    /* Account / QR Card */
+    var accCard = ui.box(sc, {
+      w: "full",
+      h: "auto",
+      bg: C.surface,
+      radius: 18,
+      pad: 18,
+      flex: "column",
+      gap: 14
+    });
+
+    if (state.cookie) {
+      var accTop = ui.box(accCard, {
+        w: "full",
+        h: "auto",
+        flex: "row",
+        justify: "between",
+        alignItems: "center",
+        gap: 10
+      });
+      var accInfo = ui.box(accTop, {
+        grow: 1,
+        h: "auto",
+        flex: "column",
+        gap: 4
+      });
+      ui.label(accInfo, {
+        text: state.nickname || "已登录网易云账号",
+        fontSize: 22,
+        color: C.text
+      });
+      ui.label(accInfo, {
+        text: state.uid ? ("UID: " + state.uid) : "已保存登录凭证",
+        fontSize: 14,
+        color: C.sub
+      });
+      ui.button(accTop, {
+        h: 42,
+        radius: 21,
+        bg: C.surfaceHover,
+        color: C.text,
+        fontSize: 16,
+        padX: 18,
+        text: "退出",
+        onClick: logout
+      });
+    } else if (state.qrActive) {
+      ui.label(accCard, {
+        w: "full",
+        text: "网易云 App 扫码登录",
+        fontSize: 20,
+        color: C.text,
+        align: "center"
+      });
+
+      var qrCenter = ui.box(accCard, {
+        w: "full",
+        h: "auto",
+        flex: "row",
+        justify: "center",
+        alignItems: "center"
+      });
+
+      if (state.qrKey) {
+        var qrFrame = ui.box(qrCenter, {
+          w: "auto",
+          h: "auto",
+          bg: C.white,
+          radius: 16,
+          pad: 14
+        });
+        ui.qrcode(qrFrame, {
+          size: 204,
+          darkColor: "#14141A",
+          lightColor: "#FFFFFF",
+          data: "https://music.163.com/login?codekey=" + state.qrKey
+        });
+      } else {
+        ui.spinner(qrCenter, { size: 44, color: C.red });
+      }
+
+      qrStatusLbl = ui.label(accCard, {
+        w: "full",
+        text: state.qrStatus,
+        fontSize: 15,
+        color: C.sub,
+        align: "center"
+      });
+
+      var qrBtns = ui.box(accCard, {
+        w: "full",
+        h: "auto",
+        flex: "row",
+        justify: "center",
+        gap: 12
+      });
+      ui.button(qrBtns, {
+        h: 44,
+        radius: 22,
+        bg: C.red,
+        color: C.white,
+        fontSize: 16,
+        padX: 20,
+        text: "刷新二维码",
+        onClick: startQrLogin
+      });
+      ui.button(qrBtns, {
+        h: 44,
+        radius: 22,
+        bg: C.surfaceHover,
+        color: C.text,
+        fontSize: 16,
+        padX: 22,
+        text: "取消",
+        onClick: function () {
+          stopQrPoll();
+          state.qrActive = false;
+          renderMine();
+        }
+      });
+    } else {
+      ui.label(accCard, {
+        text: "登录网易云音乐",
+        fontSize: 22,
+        color: C.text
+      });
+      ui.label(accCard, {
+        w: "full",
+        text: "支持扫码登录同步个人歌单、红心收藏与高音质权益，凭证仅保存在本地设备。",
+        fontSize: 15,
+        color: C.sub,
+        mode: "wrap"
+      });
+      ui.button(accCard, {
+        w: "full",
+        h: 50,
+        radius: 25,
+        bg: C.red,
+        color: C.white,
+        fontSize: 18,
+        text: "生成扫码登录二维码",
+        onClick: startQrLogin
+      });
+    }
+
+    /* User Playlists (when logged in) */
+    if (state.cookie) {
+      var plHeader = ui.box(sc, {
+        w: "full",
+        h: 44,
+        flex: "row",
+        justify: "between",
+        alignItems: "center",
+        padX: 4
+      });
+      ui.label(plHeader, { text: "我的歌单", fontSize: 20, color: C.text });
+
+      refreshBtnWrap = ui.box(plHeader, {
+        w: "auto",
+        h: 42,
+        flex: "row",
+        justify: "end",
+        alignItems: "center"
+      });
+      if (state.myPlaylistsLoading) {
+        ui.spinner(refreshBtnWrap, { size: 28, color: C.red });
+      } else {
+        ui.button(refreshBtnWrap, {
+          w: "auto",
+          h: 38,
+          radius: 19,
+          bg: C.surfaceAlt,
+          color: C.text,
+          fontSize: 16,
+          padX: 20,
+          padY: 4,
+          text: "刷新",
+          onClick: fetchAccountAndPlaylists
+        });
+      }
+
+      if (state.myPlaylistsLoading && !state.myPlaylists.length) {
+        var plLoad = ui.box(sc, {
+          w: "full",
+          h: 90,
+          flex: "row",
+          justify: "center",
+          alignItems: "center",
+          gap: 10
+        });
+        ui.spinner(plLoad, { size: 34, color: C.red });
+        ui.label(plLoad, { text: "正在同步歌单…", fontSize: 15, color: C.sub });
+      } else if (state.myPlaylists.length > 0) {
+        for (var p = 0; p < Math.min(state.myPlaylists.length, 16); p++) {
+          (function (pl) {
+            var cov = pl.coverImgUrl || "";
+            if (cov.indexOf("http://") === 0) cov = "https://" + cov.slice(7);
+            var row = ui.box(sc, {
+              w: "full",
+              h: 78,
+              bg: C.surface,
+              radius: 16,
+              padX: 12,
+              flex: "row",
+              alignItems: "center",
+              gap: 12,
+              onClick: function () {
+                state.tab = 0;
+                refreshNavHighlight();
+                loadPlaylist(pl.id, pl.name || "我的歌单");
+              }
+            });
+            ui.image(row, { w: 56, h: 56, radius: 12, src: cov, thumbSize: 64 });
+            var pm = ui.box(row, { grow: 1, h: "auto", flex: "column", gap: 4 });
+            ui.label(pm, { w: "full", text: pl.name || "未命名歌单", fontSize: 18, color: C.text, mode: "dots" });
+            ui.label(pm, { w: "full", text: (pl.trackCount || 0) + " 首歌曲", fontSize: 14, color: C.sub });
+            ui.image(row, { src: "icon:chevron_right", w: 22, h: 22, tint: C.muted });
+          })(state.myPlaylists[p]);
+        }
+      }
+    }
+
+    /* Quality Selector Card */
+    var qCard = ui.box(sc, {
+      w: "full",
+      h: "auto",
+      bg: C.surface,
+      radius: 18,
+      pad: 16,
+      flex: "column",
+      gap: 12
+    });
+    ui.label(qCard, { text: "流媒体音质偏好", fontSize: 18, color: C.text });
+    var qRow = ui.box(qCard, {
+      w: "full",
+      h: "auto",
+      flex: "row",
+      gap: 10
+    });
+    var QUALITIES = [
+      { id: "standard", label: "标准 128k" },
+      { id: "exhigh", label: "极高 320k" },
+      { id: "lossless", label: "无损 FLAC" }
+    ];
+    for (var qi = 0; qi < QUALITIES.length; qi++) {
+      (function (q) {
+        var act = (state.quality === q.id);
+        ui.button(qRow, {
+          grow: 1,
+          h: 44,
+          radius: 22,
+          bg: act ? C.red : C.surfaceAlt,
+          color: act ? C.white : C.sub,
+          fontSize: 15,
+          padX: 6,
+          text: q.label,
+          onClick: function () {
+            state.quality = q.id;
+            shelf.storage.set("quality", q.id);
+            ui.toast("音质已切换: " + q.label, 1400);
+            renderMine();
+          }
+        });
+      })(QUALITIES[qi]);
+    }
+
+    /* Custom API Server Card */
+    var apiCard = ui.box(sc, {
+      w: "full",
+      h: "auto",
+      bg: C.surface,
+      radius: 18,
+      pad: 16,
+      flex: "column",
+      gap: 10
+    });
+    ui.label(apiCard, { text: "自建 API 地址（可选）", fontSize: 18, color: C.text });
+    ui.label(apiCard, {
+      w: "full",
+      text: "留空时直连网易云官方接口；也可填写自建 NeteaseCloudMusicApi 服务地址。",
+      fontSize: 14,
+      color: C.sub,
+      mode: "wrap"
+    });
+    var apiRow = ui.box(apiCard, {
+      w: "full",
+      h: "auto",
+      flex: "row",
+      alignItems: "center",
+      gap: 10
+    });
+    apiInputId = ui.input(apiRow, {
+      grow: 1,
+      h: 48,
+      bg: C.surfaceAlt,
+      color: C.text,
+      radius: 16,
+      placeholder: "https://api.example.com",
+      text: state.apiBase
+    });
+    ui.button(apiRow, {
+      h: 48,
+      radius: 16,
+      bg: C.red,
+      color: C.white,
+      fontSize: 16,
+      padX: 20,
+      text: "保存",
+      onClick: function () {
+        state.apiBase = trimStr(ui.getText(apiInputId));
+        shelf.storage.set("api_base", state.apiBase);
+        ui.toast(state.apiBase ? "已保存自定义 API 地址" : "已恢复官方直连模式", 1600);
+      }
+    });
+  }
+
+  /* ---------------- Tab Switching & Mini-Player Sync ---------------- */
+
+  function switchTab(idx) {
+    if (idx !== 2) stopQrPoll();
+    state.tab = idx;
+    refreshNavHighlight();
+    if (idx === 0) renderDiscover();
+    else if (idx === 1) renderSearch();
+    else renderMine();
+  }
+
+  function syncMiniPlayer() {
+    var st = shelf.media.getState();
+    if (!st || !st.active) {
+      ui.setStyle(miniBar, { hidden: true });
+      return;
+    }
+    ui.setStyle(miniBar, { hidden: false });
+    ui.setText(miniTitle, st.title || "正在播放");
+    var sub = st.artist || "网易云音乐";
+    if (st.buffering) sub = "正在缓冲… · " + sub;
+    else if (st.paused) sub = "已暂停 · 点击查看歌词与播放页";
+    else sub = sub + " · 点击进入播放页";
+    ui.setText(miniSub, sub);
+    if (st.playing !== state.mediaPlaying) {
+      state.mediaPlaying = !!st.playing;
+      ui.setSrc(miniPlayIcon, state.mediaPlaying ? "icon:pause_fill" : "icon:play_arrow_fill");
+    }
+  }
+
+  setInterval(syncMiniPlayer, 700);
+
+  /* Boot */
+  refreshNavHighlight();
+  syncMiniPlayer();
+  if (state.cookie && !state.myPlaylists.length) {
+    fetchAccountAndPlaylists();
+  }
+  loadPlaylist(CHARTS[0].id, CHARTS[0].name);
+})();

@@ -1,0 +1,11 @@
+{
+  "id": "netease",
+  "name": "网易云音乐",
+  "version": "1.0",
+  "type": "miniapp",
+  "entry": "main.js",
+  "icon": "icon.png",
+  "color": "#EC4141",
+  "order": 15,
+  "permissions": ["network", "audio", "background", "storage"]
+}

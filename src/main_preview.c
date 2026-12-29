@@ -2123,6 +2123,130 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "store-wifi") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_store_preview_load_local(const char * json_path);
+
+        /* 1. Wi-Fi page with top-right gear button */
+        shelf_wifi_state_t ws;
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.105");
+        ws.signal = 4;
+        ws.ap_count = 2;
+        snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "Home-5G");
+        ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true;
+        snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "iPhone_Hotspot");
+        ws.aps[1].signal = 3; ws.aps[1].secured = true;
+        shelf_wifi_preview_set(&ws);
+
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(400);
+        shelf_settings_preview_page("wifi");
+        advance(500);
+        save(dir, "r21_wifi_page.raw");
+
+        /* 2. WLAN Settings (GitHub Proxy OFF -> collapsed) */
+        shelf_ui_set_gh_proxy_enabled(false);
+        shelf_settings_preview_page("wifi-settings");
+        advance(500);
+        save(dir, "r21_wifi_settings_off.raw");
+
+        /* 3. WLAN Settings (GitHub Proxy ON -> expanded) */
+        shelf_ui_set_gh_proxy_enabled(true);
+        shelf_ui_set_gh_proxy_mode(SHELF_GH_PROXY_GHPROXY_COM);
+        shelf_settings_preview_page("wifi-settings");
+        advance(500);
+        save(dir, "r21_wifi_settings_on.raw");
+
+        /* 4. App Store showing NetEase card (installed state) */
+        shelf_preview_open_app("store");
+        advance(350);
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(350);
+        save(dir, "r21_store.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "netease") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("netease");
+        /* Let live HTTP worker thread fetch hot chart + thumbnails */
+        for (int i = 0; i < 65; i++) {
+            usleep(60000);
+            advance(48);
+        }
+        save(dir, "r19_netease_discover.raw");
+
+        /* Switch to Search tab and tap hot keyword */
+        click_label("搜索");
+        advance(250);
+        click_label("周杰伦");
+        for (int i = 0; i < 55; i++) {
+            usleep(60000);
+            advance(48);
+        }
+        save(dir, "r19_netease_search.raw");
+
+        /* Switch to Mine tab and open live QR code login */
+        click_label("我的");
+        advance(250);
+        click_label("生成扫码登录二维码");
+        for (int i = 0; i < 35; i++) {
+            usleep(60000);
+            advance(48);
+        }
+        save(dir, "r19_netease_qr.raw");
+
+        /* Tap track #2 right in the middle of its card (has synced lyrics!) */
+        click_label("发现");
+        advance(250);
+        if (!click_at(220, 345)) click_label("全部播放");
+        for (int i = 0; i < 65; i++) {
+            usleep(60000);
+            advance(48);
+        }
+        save(dir, "r19_netease_minibar.raw");
+
+        /* Test clicking Pause right on miniPlayBtn (must NOT crash!) */
+        click_at(386, 683);
+        advance(450);
+        save(dir, "r19_netease_paused.raw");
+
+        /* Resume, then click miniOpenZone on bottom bar to open decoupled WPS overlay! */
+        click_at(386, 683);
+        advance(250);
+        click_at(170, 683);
+        advance(800);
+        save(dir, "r20_wps_overlay.raw");
+
+        /* Open Queue sheet inside WPS overlay (shows NetEase queue!) */
+        click_at(438, 52);
+        advance(350);
+        save(dir, "r20_wps_queue.raw");
+
+        /* Close Queue sheet and tap Back arrow in WPS -> returns directly to NetEase! */
+        click_at(308, 184);
+        advance(200);
+        click_at(40, 52);
+        advance(500);
+        save(dir, "r20_back_to_netease.raw");
+
+        /* Check Settings > 数据持久化 shows 网易云音乐 */
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("persist");
+        advance(500);
+        save(dir, "r19_persist.raw");
+        return 0;
+    }
+
     if (strcmp(only, "ons") == 0 || strcmp(only, "pymo") == 0) {
         shelf_preview_show_page(0);
         advance(200);

@@ -6,6 +6,7 @@
 #include "shelf_bt.h"
 #include "shelf_dlna.h"
 #include "shelf_image.h"
+#include "shelf_media.h"
 #include "shelf_net.h"
 
 #include <dirent.h>
@@ -338,9 +339,10 @@ static void * airplay_bridge_thread(void * arg)
             pthread_mutex_unlock(&g_audio_lock);
 
             if (afd < 0) {
-                /* Preempt BT DAC, DLNA, and local playback (preserving queue). */
+                /* Preempt BT DAC, DLNA, MediaSession, and local playback (preserving queue). */
                 shelf_bt_dac_suspend_audio();
                 shelf_dlna_suspend_audio();
+                shelf_media_suspend_audio();
                 shelf_audio_command("stop");
                 usleep(120000);
                 if (atomic_load(&g_stop) || atomic_load(&g_suspended)) continue;

@@ -3,6 +3,7 @@
 #include "shelf_bt.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
+#include "shelf_media.h"
 #include "shelf_cover.h"
 #include "shelf_icon.h"
 #include "shelf_ui_config.h"
@@ -176,6 +177,7 @@ static bool ls_bt_active(shelf_bt_state_t * out_bt)
 static void ls_prev_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_media_is_active()) { shelf_media_prev(); return; }
     if (shelf_airplay_is_streaming() || shelf_dlna_is_playing()) return;
     shelf_bt_state_t bt;
     if (ls_bt_active(&bt)) shelf_bt_dac_control(-1);
@@ -185,6 +187,7 @@ static void ls_prev_cb(lv_event_t * e)
 static void ls_play_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_media_is_active()) { shelf_media_toggle_pause(); return; }
     if (shelf_airplay_is_streaming()) return;
     if (shelf_dlna_is_playing()) { shelf_dlna_toggle_pause(); return; }
     shelf_bt_state_t bt;
@@ -195,6 +198,7 @@ static void ls_play_cb(lv_event_t * e)
 static void ls_next_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (shelf_media_is_active()) { shelf_media_next(); return; }
     if (shelf_airplay_is_streaming() || shelf_dlna_is_playing()) return;
     shelf_bt_state_t bt;
     if (ls_bt_active(&bt)) shelf_bt_dac_control(1);
@@ -606,21 +610,25 @@ static void update_labels(void)
     if (!g_ls_mcard || g_ls_built_mstyle != g_ls_music_style) rebuild_music_card();
     if (!g_ls_mcard) return;
 
+    shelf_media_state_t ms;
+    shelf_media_get_state(&ms);
+    bool ms_np = ms.active;
+
     shelf_airplay_state_t ap;
     shelf_dlna_state_t dl;
     shelf_airplay_get_state(&ap);
     shelf_dlna_get_state(&dl);
-    bool ap_np = ap.streaming;
-    bool dl_np = !ap_np && dl.playing;
+    bool ap_np = !ms_np && ap.streaming;
+    bool dl_np = !ms_np && !ap_np && dl.playing;
 
     shelf_bt_state_t bt;
-    bool bt_np = !ap_np && !dl_np && ls_bt_active(&bt);
+    bool bt_np = !ms_np && !ap_np && !dl_np && ls_bt_active(&bt);
     shelf_audio_state_t st;
     memset(&st, 0, sizeof(st));
-    bool local_np = !ap_np && !dl_np && !bt_np && shelf_audio_read_state(&st) &&
+    bool local_np = !ms_np && !ap_np && !dl_np && !bt_np && shelf_audio_read_state(&st) &&
                     (st.state == SHELF_AUDIO_PLAYING || st.state == SHELF_AUDIO_PAUSED) &&
                     st.title[0];
-    if (!ap_np && !dl_np && !bt_np && !local_np) {
+    if (!ms_np && !ap_np && !dl_np && !bt_np && !local_np) {
         lv_obj_add_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -634,7 +642,15 @@ static void update_labels(void)
     const char * ext_cover = NULL;
     bool is_ext = false;
 
-    if (ap_np) {
+    if (ms_np) {
+        title = ms.title[0] ? ms.title : "在线音频";
+        artist = ms.artist[0] ? ms.artist : (ms.badge[0] ? ms.badge : "在线播放");
+        playing = ms.playing;
+        dur = ms.duration_ms;
+        pos = ms.position_ms;
+        ext_cover = ms.cover_path;
+        is_ext = true;
+    } else if (ap_np) {
         title = ap.title[0] ? ap.title : "AirPlay 音频";
         artist = ap.artist[0] ? ap.artist : "隔空投送";
         playing = true;

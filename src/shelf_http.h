@@ -86,4 +86,21 @@ bool shelf_http_stream_to_file(const char * url, const char * dest_path,
                                void * user,
                                volatile bool * cancel);
 
+/* General-purpose HTTP/HTTPS request (GET/POST/PUT/DELETE) using libcurl +
+ * mbedTLS. headers is a NULL-terminated array of "Name: value" strings.
+ * Caller frees *out_body. If out_cookies != NULL, concatenated "name=val; "
+ * from Set-Cookie response headers is written there. */
+bool shelf_http_call(const char * method,
+                     const char * url,
+                     const char * const * headers,
+                     const void * body,
+                     size_t body_len,
+                     int timeout_ms,
+                     size_t max_resp_bytes,
+                     int * out_status,
+                     char ** out_body,
+                     size_t * out_body_len,
+                     char * out_cookies,
+                     size_t out_cookies_cap);
+
 #endif

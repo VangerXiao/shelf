@@ -1,0 +1,8 @@
+{
+  "id": "store",
+  "name": "应用市场",
+  "exec": "store",
+  "icon": "icon.png",
+  "order": 14,
+  "color": "#6750A4"
+}

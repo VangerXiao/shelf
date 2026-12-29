@@ -151,7 +151,7 @@
 
 /* Remote Control screen (gui_network.c): renders the device's own address
  * as a QR code so a phone can connect without typing it. */
-#define LV_USE_QRCODE 0
+#define LV_USE_QRCODE 1
 
 /* LVGL's general-purpose image cache (decoded bitmaps, keyed by source
  * path) is compiled out entirely below this being 0 (confirmed by reading

@@ -2,6 +2,7 @@
 #define SHELF_UI_CONFIG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /* Page transition style shared by Settings and Gallery.
  * 0 = horizontal (new page slides in from the right)
@@ -75,6 +76,14 @@ void shelf_ui_set_bt_dac_pref(bool on);
 bool shelf_ui_bt_enabled_pref(void);
 void shelf_ui_set_bt_enabled_pref(bool on);
 
+/* Desktop appearance (Personalize > More). */
+bool shelf_ui_desktop_opa_enabled(void);
+void shelf_ui_set_desktop_opa_enabled(bool on);
+int shelf_ui_desktop_blur(void);                 /* 0..100 */
+void shelf_ui_set_desktop_blur(int percent);
+bool shelf_ui_desktop_icons_enabled(void);
+void shelf_ui_set_desktop_icons_enabled(bool on);
+
 /* Lyrics display & multi-language splitting settings (Personalize > 歌词). */
 int shelf_ui_lyrics_size(void);                  /* 0..4 (default 2 = 标准) */
 void shelf_ui_set_lyrics_size(int level);
@@ -93,5 +102,27 @@ bool shelf_ui_bt_lyrics_cache_enabled(void);     /* 开启歌词缓存 (default 
 void shelf_ui_set_bt_lyrics_cache_enabled(bool on);
 int shelf_ui_bt_lyrics_cache_max(void);          /* 缓存条目数 50..1000 (default 200) */
 void shelf_ui_set_bt_lyrics_cache_max(int max_entries);
+
+/* Wi-Fi boot memory & GitHub proxy settings (Settings > WLAN > WLAN 设置). */
+#define SHELF_GH_PROXY_GHPROXY_COM 0
+#define SHELF_GH_PROXY_GHFAST      1
+#define SHELF_GH_PROXY_GHPROXY_NET 2
+#define SHELF_GH_PROXY_JSDELIVR    3
+#define SHELF_GH_PROXY_CUSTOM      4
+#define SHELF_GH_PROXY_COUNT       5
+
+bool shelf_ui_wifi_remember_state(void);
+void shelf_ui_set_wifi_remember_state(bool on);
+bool shelf_ui_wifi_enabled_pref(void);
+void shelf_ui_set_wifi_enabled_pref(bool on);
+
+bool shelf_ui_gh_proxy_enabled(void);
+void shelf_ui_set_gh_proxy_enabled(bool on);
+int shelf_ui_gh_proxy_mode(void);
+void shelf_ui_set_gh_proxy_mode(int mode);
+const char * shelf_ui_gh_proxy_custom(void);
+void shelf_ui_set_gh_proxy_custom(const char * url);
+const char * shelf_ui_gh_proxy_label(int mode);
+void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap);
 
 #endif

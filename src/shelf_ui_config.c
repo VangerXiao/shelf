@@ -25,6 +25,9 @@ static bool g_bt_remember_state = true;
 static bool g_bt_show_unnamed = false;
 static bool g_bt_dac_pref = false;
 static bool g_bt_enabled_pref = false;
+static bool g_desktop_opa = false;
+static int g_desktop_blur = 45;
+static bool g_desktop_icons = true;
 static int g_lyrics_size = 2;
 static bool g_lyrics_split_trans = true;
 static bool g_lyrics_smart_split = true;
@@ -33,6 +36,11 @@ static bool g_lyrics_sub_smaller = true;
 static unsigned g_lyrics_rev = 1;
 static bool g_bt_lyrics_cache_enabled = true;
 static int g_bt_lyrics_cache_max = 200;
+static bool g_wifi_remember_state = true;
+static bool g_wifi_enabled_pref = false;
+static bool g_gh_proxy_enabled = false;
+static int g_gh_proxy_mode = SHELF_GH_PROXY_GHPROXY_COM;
+static char g_gh_proxy_custom[192] = "";
 
 static bool is_valid_order(const int order[8])
 {
@@ -83,6 +91,9 @@ static void save_config(void)
     fprintf(f, "bt_show_unnamed=%d\n", g_bt_show_unnamed ? 1 : 0);
     fprintf(f, "bt_dac_pref=%d\n", g_bt_dac_pref ? 1 : 0);
     fprintf(f, "bt_enabled_pref=%d\n", g_bt_enabled_pref ? 1 : 0);
+    fprintf(f, "desktop_opa=%d\n", g_desktop_opa ? 1 : 0);
+    fprintf(f, "desktop_blur=%d\n", g_desktop_blur);
+    fprintf(f, "desktop_icons=%d\n", g_desktop_icons ? 1 : 0);
     fprintf(f, "lyrics_size=%d\n", g_lyrics_size);
     fprintf(f, "lyrics_split_trans=%d\n", g_lyrics_split_trans ? 1 : 0);
     fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
@@ -90,6 +101,11 @@ static void save_config(void)
     fprintf(f, "lyrics_sub_smaller=%d\n", g_lyrics_sub_smaller ? 1 : 0);
     fprintf(f, "bt_lyrics_cache_enabled=%d\n", g_bt_lyrics_cache_enabled ? 1 : 0);
     fprintf(f, "bt_lyrics_cache_max=%d\n", g_bt_lyrics_cache_max);
+    fprintf(f, "wifi_remember_state=%d\n", g_wifi_remember_state ? 1 : 0);
+    fprintf(f, "wifi_enabled_pref=%d\n", g_wifi_enabled_pref ? 1 : 0);
+    fprintf(f, "gh_proxy_enabled=%d\n", g_gh_proxy_enabled ? 1 : 0);
+    fprintf(f, "gh_proxy_mode=%d\n", g_gh_proxy_mode);
+    fprintf(f, "gh_proxy_custom=%s\n", g_gh_proxy_custom);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -109,7 +125,7 @@ void shelf_ui_config_load(void)
     shelf_path(path, sizeof(path), "/ui.cfg");
     FILE * f = fopen(path, "r");
     if (!f) return;
-    char line[128];
+    char line[256];
     while (fgets(line, sizeof(line), f)) {
         char * nl = strpbrk(line, "\r\n");
         if (nl) *nl = '\0';
@@ -179,6 +195,15 @@ void shelf_ui_config_load(void)
             g_bt_dac_pref = atoi(line + 12) != 0;
         } else if (strncmp(line, "bt_enabled_pref=", 16) == 0) {
             g_bt_enabled_pref = atoi(line + 16) != 0;
+        } else if (strncmp(line, "desktop_opa=", 12) == 0) {
+            g_desktop_opa = atoi(line + 12) != 0;
+        } else if (strncmp(line, "desktop_blur=", 13) == 0) {
+            int v = atoi(line + 13);
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            g_desktop_blur = v;
+        } else if (strncmp(line, "desktop_icons=", 14) == 0) {
+            g_desktop_icons = atoi(line + 14) != 0;
         } else if (strncmp(line, "lyrics_size=", 12) == 0) {
             int v = atoi(line + 12);
             if (v < 0) v = 0;
@@ -201,6 +226,17 @@ void shelf_ui_config_load(void)
             g_bt_lyrics_cache_max = ((v + 25) / 50) * 50;
             if (g_bt_lyrics_cache_max < 50) g_bt_lyrics_cache_max = 50;
             if (g_bt_lyrics_cache_max > 1000) g_bt_lyrics_cache_max = 1000;
+        } else if (strncmp(line, "wifi_remember_state=", 20) == 0) {
+            g_wifi_remember_state = atoi(line + 20) != 0;
+        } else if (strncmp(line, "wifi_enabled_pref=", 18) == 0) {
+            g_wifi_enabled_pref = atoi(line + 18) != 0;
+        } else if (strncmp(line, "gh_proxy_enabled=", 17) == 0) {
+            g_gh_proxy_enabled = atoi(line + 17) != 0;
+        } else if (strncmp(line, "gh_proxy_mode=", 14) == 0) {
+            int v = atoi(line + 14);
+            if (v >= 0 && v < SHELF_GH_PROXY_COUNT) g_gh_proxy_mode = v;
+        } else if (strncmp(line, "gh_proxy_custom=", 16) == 0) {
+            snprintf(g_gh_proxy_custom, sizeof(g_gh_proxy_custom), "%s", line + 16);
         }
     }
     fclose(f);
@@ -516,4 +552,184 @@ void shelf_ui_set_bt_lyrics_cache_max(int max_entries)
     if (g_bt_lyrics_cache_max == max_entries) return;
     g_bt_lyrics_cache_max = max_entries;
     save_config();
+}
+
+bool shelf_ui_desktop_opa_enabled(void)
+{
+    shelf_ui_config_load();
+    return g_desktop_opa;
+}
+
+void shelf_ui_set_desktop_opa_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_desktop_opa == on) return;
+    g_desktop_opa = on;
+    save_config();
+}
+
+int shelf_ui_desktop_blur(void)
+{
+    shelf_ui_config_load();
+    return g_desktop_blur;
+}
+
+void shelf_ui_set_desktop_blur(int percent)
+{
+    shelf_ui_config_load();
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    if (g_desktop_blur == percent) return;
+    g_desktop_blur = percent;
+    save_config();
+}
+
+bool shelf_ui_desktop_icons_enabled(void)
+{
+    shelf_ui_config_load();
+    return g_desktop_icons;
+}
+
+void shelf_ui_set_desktop_icons_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_desktop_icons == on) return;
+    g_desktop_icons = on;
+    save_config();
+}
+
+bool shelf_ui_wifi_remember_state(void)
+{
+    shelf_ui_config_load();
+    return g_wifi_remember_state;
+}
+
+void shelf_ui_set_wifi_remember_state(bool on)
+{
+    shelf_ui_config_load();
+    if (g_wifi_remember_state == on) return;
+    g_wifi_remember_state = on;
+    save_config();
+}
+
+bool shelf_ui_wifi_enabled_pref(void)
+{
+    shelf_ui_config_load();
+    return g_wifi_enabled_pref;
+}
+
+void shelf_ui_set_wifi_enabled_pref(bool on)
+{
+    shelf_ui_config_load();
+    if (g_wifi_enabled_pref == on) return;
+    g_wifi_enabled_pref = on;
+    save_config();
+}
+
+bool shelf_ui_gh_proxy_enabled(void)
+{
+    shelf_ui_config_load();
+    return g_gh_proxy_enabled;
+}
+
+void shelf_ui_set_gh_proxy_enabled(bool on)
+{
+    shelf_ui_config_load();
+    if (g_gh_proxy_enabled == on) return;
+    g_gh_proxy_enabled = on;
+    save_config();
+}
+
+int shelf_ui_gh_proxy_mode(void)
+{
+    shelf_ui_config_load();
+    return g_gh_proxy_mode;
+}
+
+void shelf_ui_set_gh_proxy_mode(int mode)
+{
+    shelf_ui_config_load();
+    if (mode < 0 || mode >= SHELF_GH_PROXY_COUNT) mode = SHELF_GH_PROXY_GHPROXY_COM;
+    if (g_gh_proxy_mode == mode) return;
+    g_gh_proxy_mode = mode;
+    save_config();
+}
+
+const char * shelf_ui_gh_proxy_custom(void)
+{
+    shelf_ui_config_load();
+    return g_gh_proxy_custom;
+}
+
+void shelf_ui_set_gh_proxy_custom(const char * url)
+{
+    shelf_ui_config_load();
+    char clean[192] = "";
+    if (url) {
+        while (*url == ' ' || *url == '\t') url++;
+        snprintf(clean, sizeof(clean), "%s", url);
+        size_t n = strlen(clean);
+        while (n > 0 && (clean[n - 1] == ' ' || clean[n - 1] == '\t' ||
+                         clean[n - 1] == '\r' || clean[n - 1] == '\n'))
+            clean[--n] = '\0';
+    }
+    if (strcmp(g_gh_proxy_custom, clean) == 0) return;
+    snprintf(g_gh_proxy_custom, sizeof(g_gh_proxy_custom), "%s", clean);
+    save_config();
+}
+
+const char * shelf_ui_gh_proxy_label(int mode)
+{
+    switch (mode) {
+    case SHELF_GH_PROXY_GHPROXY_COM: return "gh-proxy.com";
+    case SHELF_GH_PROXY_GHFAST:      return "ghfast.top";
+    case SHELF_GH_PROXY_GHPROXY_NET: return "ghproxy.net";
+    case SHELF_GH_PROXY_JSDELIVR:    return "jsDelivr CDN";
+    case SHELF_GH_PROXY_CUSTOM:      return "自定义代理";
+    default:                         return "gh-proxy.com";
+    }
+}
+
+void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!raw_url || !raw_url[0]) return;
+    shelf_ui_config_load();
+
+    bool is_gh = (strncmp(raw_url, "https://github.com/", 19) == 0 ||
+                  strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0);
+    if (!g_gh_proxy_enabled || !is_gh) {
+        snprintf(out, cap, "%s", raw_url);
+        return;
+    }
+
+    if (g_gh_proxy_mode == SHELF_GH_PROXY_JSDELIVR &&
+        strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0) {
+        /* https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>
+         * -> https://cdn.jsdelivr.net/gh/<owner>/<repo>@<branch>/<path> */
+        const char * p = raw_url + 34;
+        const char * s1 = strchr(p, '/');
+        const char * s2 = s1 ? strchr(s1 + 1, '/') : NULL;
+        const char * s3 = s2 ? strchr(s2 + 1, '/') : NULL;
+        if (s1 && s2 && s3) {
+            snprintf(out, cap, "https://cdn.jsdelivr.net/gh/%.*s@%.*s%s",
+                     (int) (s2 - p), p, (int) (s3 - (s2 + 1)), s2 + 1, s3);
+            return;
+        }
+    }
+
+    const char * prefix = "https://gh-proxy.com/";
+    if (g_gh_proxy_mode == SHELF_GH_PROXY_GHFAST)
+        prefix = "https://ghfast.top/";
+    else if (g_gh_proxy_mode == SHELF_GH_PROXY_GHPROXY_NET)
+        prefix = "https://ghproxy.net/";
+    else if (g_gh_proxy_mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0])
+        prefix = g_gh_proxy_custom;
+
+    size_t plen = strlen(prefix);
+    if (plen > 0 && prefix[plen - 1] == '/')
+        snprintf(out, cap, "%s%s", prefix, raw_url);
+    else
+        snprintf(out, cap, "%s/%s", prefix, raw_url);
 }

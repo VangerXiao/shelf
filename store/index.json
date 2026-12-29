@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "updated": "2026-12-29",
+  "apps": [
+    {
+      "id": "netease",
+      "name": "网易云音乐",
+      "version": "1.0",
+      "type": "miniapp",
+      "author": "Shelf Official Demo",
+      "category": "音乐流媒体",
+      "color": "#EC4141",
+      "summary": "直连网易云榜单与云搜索，支持扫码登录、我的歌单、同步双语歌词与系统 WPS 后台播放。",
+      "size_kb": 48,
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
+      "files": [
+        {
+          "path": "app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/app.json"
+        },
+        {
+          "path": "main.js",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/main.js"
+        },
+        {
+          "path": "icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png"
+        }
+      ],
+      "icon_packs": [
+        {
+          "pack": "m3_tonal",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/netease.png"
+        },
+        {
+          "pack": "m3_vibrant",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/netease.png"
+        }
+      ]
+    }
+  ]
+}

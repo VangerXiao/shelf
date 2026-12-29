@@ -6,6 +6,7 @@
 #include "shelf_bt_avrcp.h"
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
+#include "shelf_media.h"
 #include "shelf_net.h"
 #include "shelf_ui_config.h"
 
@@ -531,6 +532,7 @@ static void * bt_rehandshake_thread(void * arg)
     if (dac_mode && blue_ok && !g_st.dac_audio_suspended) {
         shelf_dlna_suspend_audio();
         shelf_airplay_suspend_audio();
+        shelf_media_suspend_audio();
         shelf_audio_command("stop");
         usleep(250000);
         start_dac_aplay();
@@ -824,6 +826,7 @@ static void monitor_poll_once(void)
                 shelf_log("bt: phone started playback, reclaiming audio for BT DAC");
                 shelf_dlna_suspend_audio();
                 shelf_airplay_suspend_audio();
+                shelf_media_suspend_audio();
                 shelf_audio_command("stop");
                 usleep(250000);
                 start_dac_aplay();
@@ -839,6 +842,7 @@ static void monitor_poll_once(void)
                 shelf_log("bt: watchdog respawning bluealsa-aplay");
                 shelf_dlna_suspend_audio();
                 shelf_airplay_suspend_audio();
+                shelf_media_suspend_audio();
                 shelf_audio_command("stop");
                 usleep(200000);
                 start_dac_aplay();
@@ -1001,6 +1005,7 @@ static void * bt_dac_resume_audio_thread(void * arg)
     (void) arg;
     shelf_dlna_suspend_audio();
     shelf_airplay_suspend_audio();
+    shelf_media_suspend_audio();
     shelf_audio_command("stop");
     usleep(250000);
     bool want = false;
