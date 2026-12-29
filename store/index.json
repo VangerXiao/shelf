@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "updated": "2026-12-29",
   "apps": [
     {
@@ -35,6 +35,277 @@
         {
           "pack": "m3_vibrant",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/netease.png"
+        }
+      ]
+    },
+    {
+      "id": "netsurf",
+      "name": "NetSurf",
+      "version": "1.1",
+      "type": "external",
+      "author": "NetSurf / Shelf Port",
+      "category": "轻量浏览器",
+      "color": "#1F5B99",
+      "summary": "经典原生 C 引擎极速纯 HTML/CSS 浏览器，原版经典工具栏与底部状态栏，无脚本低内存占用。",
+      "size_kb": 6180,
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/icon.png",
+      "files": [
+        {
+          "path": "app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/app.json"
+        },
+        {
+          "path": "icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/icon.png"
+        },
+        {
+          "path": "shelf-netsurf",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/shelf-netsurf",
+          "exec": true
+        }
+      ],
+      "icon_packs": [
+        {
+          "pack": "m3_tonal",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/netsurf.png"
+        },
+        {
+          "pack": "m3_vibrant",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/netsurf.png"
+        }
+      ]
+    },
+    {
+      "id": "pymo",
+      "name": "PyMO",
+      "version": "1.0",
+      "type": "external",
+      "author": "PyMO / Shelf Port",
+      "category": "视觉小说引擎",
+      "color": "#7A5CFF",
+      "summary": "经典 PyMO 视觉小说解释器，支持本地游戏扫描、独立存档与全屏触控交互。",
+      "size_kb": 600,
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/icon.png",
+      "files": [
+        {
+          "path": "app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/app.json"
+        },
+        {
+          "path": "icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/icon.png"
+        },
+        {
+          "path": "shelf-pymo",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/shelf-pymo",
+          "exec": true
+        }
+      ],
+      "icon_packs": [
+        {
+          "pack": "m3_tonal",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/pymo.png"
+        },
+        {
+          "pack": "m3_vibrant",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/pymo.png"
+        }
+      ]
+    },
+    {
+      "id": "ons",
+      "name": "ONS",
+      "version": "1.0",
+      "type": "external",
+      "author": "ONScripter / Shelf Port",
+      "category": "视觉小说引擎",
+      "color": "#E8892B",
+      "summary": "ONScripter 原生移植引擎，支持常见 ONS 脚本与中文视觉小说，硬件按键友好适配。",
+      "size_kb": 980,
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/icon.png",
+      "files": [
+        {
+          "path": "app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/app.json"
+        },
+        {
+          "path": "icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/icon.png"
+        },
+        {
+          "path": "shelf-ons",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/shelf-ons",
+          "exec": true
+        }
+      ],
+      "icon_packs": [
+        {
+          "pack": "m3_tonal",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/ons.png"
+        },
+        {
+          "pack": "m3_vibrant",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/ons.png"
+        }
+      ]
+    }
+  ],
+  "icon_packs": [
+    {
+      "id": "mactahoe",
+      "name": "MacTahoe",
+      "version": "1.0",
+      "author": "vinceliuice",
+      "license": "GPL-3.0",
+      "summary": "macOS Tahoe 拟物圆角质感图标主题（源自 vinceliuice/MacTahoe-icon-theme），覆盖全部系统与扩展应用。",
+      "size_kb": 118,
+      "previews": [
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/files.png"
+      ],
+      "files": [
+        {
+          "path": "pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/pack.json"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/LICENSE"
+        },
+        {
+          "path": "music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/music.png"
+        },
+        {
+          "path": "photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/photos.png"
+        },
+        {
+          "path": "video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/video.png"
+        },
+        {
+          "path": "clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/clock.png"
+        },
+        {
+          "path": "settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/settings.png"
+        },
+        {
+          "path": "files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/files.png"
+        },
+        {
+          "path": "calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/calculator.png"
+        },
+        {
+          "path": "notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/notes.png"
+        },
+        {
+          "path": "pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/pymo.png"
+        },
+        {
+          "path": "ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/ons.png"
+        },
+        {
+          "path": "netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/netsurf.png"
+        },
+        {
+          "path": "web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/web.png"
+        },
+        {
+          "path": "store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/store.png"
+        },
+        {
+          "path": "netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/netease.png"
+        }
+      ]
+    },
+    {
+      "id": "delta",
+      "name": "Delta Icons",
+      "version": "1.0",
+      "author": "Delta-Icons",
+      "license": "CC BY-NC-ND 4.0",
+      "summary": "广受好评的低饱和粉彩扁平极简图标主题（源自 delta-icons.github.io），柔和耐看。",
+      "size_kb": 40,
+      "previews": [
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/files.png"
+      ],
+      "files": [
+        {
+          "path": "pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/pack.json"
+        },
+        {
+          "path": "music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/music.png"
+        },
+        {
+          "path": "photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/photos.png"
+        },
+        {
+          "path": "video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/video.png"
+        },
+        {
+          "path": "clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/clock.png"
+        },
+        {
+          "path": "settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/settings.png"
+        },
+        {
+          "path": "files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/files.png"
+        },
+        {
+          "path": "calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/calculator.png"
+        },
+        {
+          "path": "notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/notes.png"
+        },
+        {
+          "path": "pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/pymo.png"
+        },
+        {
+          "path": "ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/ons.png"
+        },
+        {
+          "path": "netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/netsurf.png"
+        },
+        {
+          "path": "web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/web.png"
+        },
+        {
+          "path": "store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/store.png"
+        },
+        {
+          "path": "netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/netease.png"
         }
       ]
     }

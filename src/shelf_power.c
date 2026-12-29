@@ -267,8 +267,10 @@ void shelf_power_poll(void)
             g_auto_off_requested = true;
         }
     }
-    if (g_predim && now - g_predim_since >= PREDIM_HOLD_MS) {
-        g_predim = false;
+    if (g_predim && !g_auto_off_requested && now - g_predim_since >= PREDIM_HOLD_MS) {
+        /* Keep g_predim = true until shelf_power_screen_set(false) actually
+         * blanks the screen, so any tap arriving before screen-off completes
+         * always restores normal brightness instead of getting stuck dim. */
         g_auto_off_requested = true;
     }
     if (g_dirty && now - g_dirty_since >= 800) save_brightness_cfg();
@@ -278,7 +280,15 @@ void shelf_power_activity(void)
 {
     g_last_activity = now_ms();
     g_auto_off_requested = false;
-    cancel_predim();
+    if (g_screen_on && !g_wake_pending) {
+        int want = normal_raw();
+        if (g_predim ||
+            (g_fade_active && g_fade_to < want) ||
+            (!g_fade_active && g_current_raw < want)) {
+            g_predim = false;
+            start_fade(want, 220);
+        }
+    }
 }
 
 bool shelf_power_take_screen_off_request(void)
@@ -402,6 +412,11 @@ bool shelf_power_frame_flushed(bool presented)
     return false;
 }
 
+bool shelf_power_is_fading_off(void)
+{
+    return !g_screen_on && g_fade_active;
+}
+
 bool shelf_power_screen_is_blanked(void)
 {
     return !g_screen_on && !g_fade_active && !g_wake_pending;
@@ -419,6 +434,7 @@ void shelf_power_screen_set(bool on)
             cancel_predim();
             return;
         }
+        bool was_fading_off = g_fade_active;
         uint64_t now = now_ms();
         g_screen_on = true;
         g_predim = false;
@@ -426,7 +442,12 @@ void shelf_power_screen_set(bool on)
         g_last_activity = now;
         g_fade_active = false;
         g_wake_frame_seen = false;
-        if (g_smooth_on) {
+        if (was_fading_off) {
+            /* Interrupted mid-fade before fb0 blanked: smoothly ramp straight
+             * back up from current brightness without flashing dark. */
+            g_wake_pending = false;
+            start_fade(normal_raw(), 220);
+        } else if (g_smooth_on) {
             /* Keep the panel dark before unblanking; the fade starts after the
              * first post-wake frame is flushed (see shelf_power_poll). */
             write_backlight_raw(0);

@@ -14,6 +14,7 @@
 #include "shelf_ui_config.h"
 #include "shelf_bt.h"
 #include "shelf_cover.h"
+#include "shelf_eq.h"
 #include "shelf_eq_ui.h"
 #include "shelf_fx_ui.h"
 #include "shelf_ime.h"
@@ -74,6 +75,7 @@ enum {
     PAGE_LOCK,
     PAGE_PERSONALIZE,
     PAGE_PERSONALIZE_MORE,
+    PAGE_CC_STYLE,
     PAGE_REGION,
     PAGE_TIME_MANUAL,
     PAGE_TIMEZONE_LIST,
@@ -88,9 +90,11 @@ enum {
     PAGE_DEVELOPER,
     PAGE_DEV_COVER_LOAD,
     PAGE_DEV_PERF,
+    PAGE_DEV_BG_APPS,
     PAGE_DEV_ADB,
     PAGE_STORAGE,
     PAGE_MTP,
+    PAGE_USB_DAC_RATE,
     PAGE_UI_TRANSITION,
     PAGE_ICON_PACKS,
     PAGE_GROUP_AUDIO,
@@ -125,8 +129,8 @@ static lv_obj_t * g_desktop_opa_knob;
 static lv_obj_t * g_desktop_blur_panel;
 static lv_obj_t * g_desktop_blur_slider;
 static lv_obj_t * g_desktop_blur_value;
-static lv_obj_t * g_desktop_icons_track;
-static lv_obj_t * g_desktop_icons_knob;
+static lv_obj_t * g_hide_labels_track;
+static lv_obj_t * g_hide_labels_knob;
 static bool g_more_ui_updating;
 static lv_obj_t * g_region_rows[32];
 static lv_obj_t * g_region_marks[32];
@@ -175,9 +179,14 @@ static lv_obj_t * g_display_smooth_on_knob;
 static bool g_display_ui_updating;
 static lv_obj_t * g_rgain_rows[3];
 static lv_obj_t * g_rgain_marks[3];
+static lv_obj_t * g_rgain_radios[3];
+static lv_obj_t * g_rgain_dots[3];
 static lv_obj_t * g_output_rows[3];
 static lv_obj_t * g_output_marks[3];
 static lv_obj_t * g_output_subs[3];
+static lv_obj_t * g_output_title_lbls[3];
+static lv_obj_t * g_output_radios[3];
+static lv_obj_t * g_output_dots[3];
 static lv_obj_t * g_artist_rows[2];
 static lv_obj_t * g_artist_marks[2];
 static lv_obj_t * g_artist_pills[10];
@@ -244,24 +253,38 @@ static lv_obj_t * g_dev_prefetch_marks[2];
 static const int g_prefetch_cnt_vals[3] = { 4, 8, 12 };
 static lv_obj_t * g_dev_pcnt_pills[3];
 static lv_obj_t * g_dev_pcnt_lbls[3];
+static lv_obj_t * g_dev_vis_sw_track;
+static lv_obj_t * g_dev_vis_sw_knob;
 static lv_obj_t * g_dev_perf_sw_track;
 static lv_obj_t * g_dev_perf_sw_knob;
+static lv_obj_t * g_dev_bg_pills[5];
+static lv_obj_t * g_dev_bg_lbls[5];
+static lv_obj_t * g_dev_bg_status_lbl;
+static lv_obj_t * g_dev_bg_mem_lbl;
 static lv_obj_t * g_adb_sw_track;
 static lv_obj_t * g_adb_sw_knob;
 static lv_obj_t * g_adb_status_lbl;
 static uint32_t g_adb_sig;
-static lv_obj_t * g_storage_sw_track;
-static lv_obj_t * g_storage_sw_knob;
 static lv_obj_t * g_storage_status_lbl;
-static uint32_t g_storage_sig;
+static lv_obj_t * g_mtp_dac_card;
 static lv_obj_t * g_mtp_dac_sw_track;
 static lv_obj_t * g_mtp_dac_sw_knob;
+static lv_obj_t * g_mtp_rate_row;
+static lv_obj_t * g_mtp_rate_val_lbl;
+static lv_obj_t * g_mtp_mtp_card;
 static lv_obj_t * g_mtp_mtp_sw_track;
 static lv_obj_t * g_mtp_mtp_sw_knob;
+static lv_obj_t * g_mtp_otg_card;
+static lv_obj_t * g_mtp_otg_sw_track;
+static lv_obj_t * g_mtp_otg_sw_knob;
+static lv_obj_t * g_mtp_adb_note;
 static lv_obj_t * g_mtp_status_lbl;
 static uint32_t g_mtp_sig;
+static bool g_mtp_rate_open;
 static lv_obj_t * g_mtp_rate_pills[SHELF_MTP_RATE_COUNT];
 static lv_obj_t * g_mtp_rate_lbls[SHELF_MTP_RATE_COUNT];
+static lv_obj_t * g_mtp_rate_radios[SHELF_MTP_RATE_COUNT];
+static lv_obj_t * g_mtp_rate_dots[SHELF_MTP_RATE_COUNT];
 static lv_obj_t * g_cover_ph_rows[2];
 static lv_obj_t * g_cover_ph_marks[2];
 static lv_obj_t * g_bt_dac_show_np_track;
@@ -329,8 +352,8 @@ static void volume_ui_reset(void)
     g_desktop_blur_panel = NULL;
     g_desktop_blur_slider = NULL;
     g_desktop_blur_value = NULL;
-    g_desktop_icons_track = NULL;
-    g_desktop_icons_knob = NULL;
+    g_hide_labels_track = NULL;
+    g_hide_labels_knob = NULL;
     g_more_ui_updating = false;
     memset(g_region_rows, 0, sizeof(g_region_rows));
     memset(g_region_marks, 0, sizeof(g_region_marks));
@@ -421,6 +444,7 @@ static void build_more_conn_page(void);
 static void build_lock_page(void);
 static void build_personalize_page(void);
 static void build_personalize_more_page(void);
+static void build_cc_style_page(void);
 static void build_region_page(void);
 static void build_time_manual_page(void);
 static void build_timezone_list_page(void);
@@ -470,9 +494,11 @@ static void build_fx_menu_page(void);
 static void build_audio_menu_page(void);
 static void build_database_page(void);
 static void build_developer_page(void);
+static void build_dev_bg_apps_page(void);
 static void build_dev_adb_page(void);
 static void build_storage_page(void);
 static void build_mtp_page(void);
+static void build_usb_dac_rate_page(void);
 static void build_dev_cover_load_page(void);
 static void build_dev_perf_page(void);
 static void build_ui_transition_page(void);
@@ -482,7 +508,6 @@ static void cover_ph_cb(lv_event_t * e);
 static void build_group_page(int group_index);
 static void wifi_refresh_ui(bool force);
 static void adb_refresh_ui(bool force);
-static void storage_refresh_ui(bool force);
 static void mtp_refresh_ui(bool force);
 static void bt_refresh_ui(bool force);
 
@@ -492,6 +517,15 @@ static lv_obj_t * g_wifi_toggle_lbl;
 static lv_obj_t * g_wifi_sw_track;
 static lv_obj_t * g_wifi_sw_knob;
 static lv_obj_t * g_wifi_spinner;
+static lv_obj_t * g_wifi_scan_spinner;
+static lv_obj_t * g_rgain_adv_panel;
+static lv_obj_t * g_rgain_clip_track;
+static lv_obj_t * g_rgain_clip_knob;
+static lv_obj_t * g_rgain_preamp_slider;
+static lv_obj_t * g_rgain_preamp_val;
+static lv_obj_t * g_rgain_untag_slider;
+static lv_obj_t * g_rgain_untag_val;
+static bool g_rgain_clip_on = true;
 static bool g_wifi_pending;
 static bool g_wifi_pending_target;
 static uint32_t g_wifi_pending_ms;
@@ -613,6 +647,40 @@ static void m3_switch_set_state(lv_obj_t * track, lv_obj_t * knob, bool on, bool
 static void m3_switch_set(lv_obj_t * track, lv_obj_t * knob, bool on)
 {
     m3_switch_set_state(track, knob, on, false);
+}
+
+static void m3_radio_create(lv_obj_t * parent, int x, int y,
+                            lv_obj_t ** out_ring, lv_obj_t ** out_dot)
+{
+    lv_obj_t * ring = ui_obj(parent, x, y, 22, 22);
+    lv_obj_clear_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(ring, 11, 0);
+    lv_obj_set_style_border_width(ring, 2, 0);
+    lv_obj_set_style_border_color(ring, lv_color_hex(0x9A92A8), 0);
+    lv_obj_set_style_border_opa(ring, LV_OPA_COVER, 0);
+
+    lv_obj_t * dot = ui_obj(ring, 4, 4, 10, 10);
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(dot, 5, 0);
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+
+    if (out_ring) *out_ring = ring;
+    if (out_dot) *out_dot = dot;
+}
+
+static void m3_radio_set(lv_obj_t * ring, lv_obj_t * dot, bool selected)
+{
+    if (ring) {
+        lv_obj_set_style_border_color(ring,
+            lv_color_hex(selected ? LIGHT_PRIMARY : 0x9A92A8), 0);
+    }
+    if (dot) {
+        if (selected) lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void m3_spinner_anim_exec(void * var, int32_t v)
@@ -824,6 +892,7 @@ static void page_scroll_done(lv_anim_t * a)
         lv_obj_set_style_translate_y(g_page_title, 0, 0);
     }
     page_snapshot_clear();
+    shelf_ui_raise_home_bar();
 }
 
 static void page_scroll_in(void)
@@ -945,11 +1014,16 @@ static void switch_page_async(void * user_data)
     for (int i = 0; i < 3; i++) {
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
+        g_rgain_radios[i] = NULL;
+        g_rgain_dots[i] = NULL;
     }
     for (int i = 0; i < 3; i++) {
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_output_title_lbls[i] = NULL;
+        g_output_radios[i] = NULL;
+        g_output_dots[i] = NULL;
     }
     for (int i = 0; i < 2; i++) {
         g_artist_rows[i] = NULL;
@@ -974,6 +1048,14 @@ static void switch_page_async(void * user_data)
     g_wifi_sw_track = NULL;
     g_wifi_sw_knob = NULL;
     g_wifi_spinner = NULL;
+    g_wifi_scan_spinner = NULL;
+    g_rgain_adv_panel = NULL;
+    g_rgain_clip_track = NULL;
+    g_rgain_clip_knob = NULL;
+    g_rgain_preamp_slider = NULL;
+    g_rgain_preamp_val = NULL;
+    g_rgain_untag_slider = NULL;
+    g_rgain_untag_val = NULL;
     g_wifi_status_lbl = NULL;
     g_wifi_hint_lbl = NULL;
     g_wifi_list = NULL;
@@ -1026,24 +1108,38 @@ static void switch_page_async(void * user_data)
     g_dev_prefetch_sw_track = NULL;
     g_dev_prefetch_sw_knob = NULL;
     g_dev_prefetch_panel = NULL;
+    g_dev_vis_sw_track = NULL;
+    g_dev_vis_sw_knob = NULL;
     g_dev_perf_sw_track = NULL;
     g_dev_perf_sw_knob = NULL;
+    memset(g_dev_bg_pills, 0, sizeof(g_dev_bg_pills));
+    memset(g_dev_bg_lbls, 0, sizeof(g_dev_bg_lbls));
+    g_dev_bg_status_lbl = NULL;
+    g_dev_bg_mem_lbl = NULL;
     g_adb_sw_track = NULL;
     g_adb_sw_knob = NULL;
     g_adb_status_lbl = NULL;
     g_adb_sig = 0;
-    g_storage_sw_track = NULL;
-    g_storage_sw_knob = NULL;
     g_storage_status_lbl = NULL;
-    g_storage_sig = 0;
+    g_mtp_dac_card = NULL;
     g_mtp_dac_sw_track = NULL;
     g_mtp_dac_sw_knob = NULL;
+    g_mtp_rate_row = NULL;
+    g_mtp_rate_val_lbl = NULL;
+    g_mtp_mtp_card = NULL;
     g_mtp_mtp_sw_track = NULL;
     g_mtp_mtp_sw_knob = NULL;
+    g_mtp_otg_card = NULL;
+    g_mtp_otg_sw_track = NULL;
+    g_mtp_otg_sw_knob = NULL;
+    g_mtp_adb_note = NULL;
     g_mtp_status_lbl = NULL;
     g_mtp_sig = 0;
+    g_mtp_rate_open = false;
     memset(g_mtp_rate_pills, 0, sizeof(g_mtp_rate_pills));
     memset(g_mtp_rate_lbls, 0, sizeof(g_mtp_rate_lbls));
+    memset(g_mtp_rate_radios, 0, sizeof(g_mtp_rate_radios));
+    memset(g_mtp_rate_dots, 0, sizeof(g_mtp_rate_dots));
     g_bt_dac_show_np_track = NULL;
     g_bt_dac_show_np_knob = NULL;
     g_bt_dac_sync_track = NULL;
@@ -1152,6 +1248,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_LOCK) build_lock_page();
     else if (g_page == PAGE_PERSONALIZE) build_personalize_page();
     else if (g_page == PAGE_PERSONALIZE_MORE) build_personalize_more_page();
+    else if (g_page == PAGE_CC_STYLE) build_cc_style_page();
     else if (g_page == PAGE_REGION) build_region_page();
     else if (g_page == PAGE_TIME_MANUAL) build_time_manual_page();
     else if (g_page == PAGE_TIMEZONE_LIST) build_timezone_list_page();
@@ -1166,9 +1263,11 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_DEVELOPER) build_developer_page();
     else if (g_page == PAGE_DEV_COVER_LOAD) build_dev_cover_load_page();
     else if (g_page == PAGE_DEV_PERF) build_dev_perf_page();
+    else if (g_page == PAGE_DEV_BG_APPS) build_dev_bg_apps_page();
     else if (g_page == PAGE_DEV_ADB) build_dev_adb_page();
     else if (g_page == PAGE_STORAGE) build_storage_page();
     else if (g_page == PAGE_MTP) build_mtp_page();
+    else if (g_page == PAGE_USB_DAC_RATE) build_usb_dac_rate_page();
     else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (g_page == PAGE_ICON_PACKS) build_icon_packs_page();
     else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
@@ -1181,6 +1280,7 @@ static void switch_page_async(void * user_data)
     }
     g_restore_scroll_y = -1;
     page_scroll_in();
+    shelf_ui_raise_home_bar();
 }
 
 static void request_page(int page)
@@ -1485,44 +1585,50 @@ static void audio_output_refresh(void)
 {
     shelf_audioc_state_t st;
     bool ok = shelf_audioc_read_state(&st);
+    shelf_bt_state_t bt;
+    shelf_bt_get_state(&bt);
+
+    bool has_usb = ok && st.usb_dac;
+    bool has_bt = bt.audio_connected && !bt.dac_mode;
+
     int sel = 0;
     if (ok) {
-        if (strcmp(st.output, "usb_dac") == 0) sel = 1;
-        else if (strcmp(st.output, "bluetooth") == 0) sel = 2;
+        if (strcmp(st.output, "usb_dac") == 0 && has_usb) sel = 1;
+        else if (strcmp(st.output, "bluetooth") == 0 && has_bt) sel = 2;
     }
+
+    bool vis[3] = { true, has_usb, has_bt };
     for (int i = 0; i < 3; i++) {
         if (g_output_rows[i]) {
+            if (vis[i]) lv_obj_remove_flag(g_output_rows[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(g_output_rows[i], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_style_bg_color(g_output_rows[i],
-                                      lv_color_hex(ok && i == sel ? LIGHT_SELECTED : 0xFAF9FC), 0);
+                lv_color_hex(i == sel ? LIGHT_SELECTED : 0xFAF9FC), 0);
             lv_obj_set_style_bg_opa(g_output_rows[i], LV_OPA_COVER, 0);
         }
-        if (g_output_marks[i])
-            lv_obj_set_style_text_opa(g_output_marks[i],
-                                      ok && i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        m3_radio_set(g_output_radios[i], g_output_dots[i], i == sel);
     }
-    if (g_output_subs[1]) {
-        char text[80];
-        if (!ok || !st.usb_dac)
-            snprintf(text, sizeof(text), "未检测到 USB DAC");
-        else if (st.usb_dac_name[0])
-            snprintf(text, sizeof(text), "%s", st.usb_dac_name);
+
+    if (g_output_title_lbls[0])
+        lv_label_set_text(g_output_title_lbls[0], "3.5 毫米输出");
+
+    if (g_output_title_lbls[1]) {
+        char buf[96];
+        if (has_usb && st.usb_dac_name[0])
+            snprintf(buf, sizeof(buf), "USB DAC（%s）", st.usb_dac_name);
         else
-            snprintf(text, sizeof(text), "已连接");
-        lv_label_set_text(g_output_subs[1], text);
-        lv_obj_set_style_text_color(g_output_subs[1],
-                                    lv_color_hex(st.usb_dac ? LIGHT_MUTED : 0x6B7385), 0);
+            snprintf(buf, sizeof(buf), "USB DAC");
+        lv_label_set_text(g_output_title_lbls[1], buf);
     }
-    if (g_output_subs[2]) {
-        shelf_bt_state_t bt;
-        shelf_bt_get_state(&bt);
-        char text[96];
-        if (bt.dac_mode)
-            snprintf(text, sizeof(text), "蓝牙 DAC 模式中");
-        else if (bt.audio_connected)
-            snprintf(text, sizeof(text), "%s", bt.conn_name[0] ? bt.conn_name : bt.conn_mac);
+
+    if (g_output_title_lbls[2]) {
+        char buf[112];
+        const char * bn = bt.conn_name[0] ? bt.conn_name : bt.conn_mac;
+        if (has_bt && bn && bn[0])
+            snprintf(buf, sizeof(buf), "蓝牙耳机（%s）", bn);
         else
-            snprintf(text, sizeof(text), "未连接蓝牙音频（先在蓝牙页配对）");
-        lv_label_set_text(g_output_subs[2], text);
+            snprintf(buf, sizeof(buf), "蓝牙耳机");
+        lv_label_set_text(g_output_title_lbls[2], buf);
     }
 }
 
@@ -1551,7 +1657,10 @@ static void output_cb(lv_event_t * e)
 
 static void build_output_row(lv_obj_t * parent, int idx, int y)
 {
-    lv_obj_t * row = ui_obj(parent, 22, y, 436, 78);
+    (void) y;
+    lv_obj_t * row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, 436, 72);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(row, lv_color_hex(0xFAF9FC), 0);
@@ -1562,28 +1671,15 @@ static void build_output_row(lv_obj_t * parent, int idx, int y)
     g_output_rows[idx] = row;
 
     lv_obj_t * title = lv_label_create(row);
-    lv_label_set_text(title, g_output_titles[idx]);
+    lv_label_set_text(title, idx == 0 ? "3.5 毫米输出" : (idx == 1 ? "USB DAC" : "蓝牙耳机"));
     set_font(title, g_font_18 ? g_font_18 : g_font_14);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(title, 22, 12);
+    lv_obj_set_pos(title, 22, 24);
+    lv_obj_set_size(title, 356, 26);
+    g_output_title_lbls[idx] = title;
 
-    lv_obj_t * sub = lv_label_create(row);
-    const char * sub_text = idx == 0 ? "耳机 / 线路输出" :
-                            idx == 1 ? "未检测到 USB DAC" : "未连接蓝牙音频";
-    lv_label_set_text(sub, sub_text);
-    set_font(sub, g_font_12);
-    lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-    lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(sub, 22, 44);
-    lv_obj_set_size(sub, 336, 18);
-    g_output_subs[idx] = sub;
-
-    lv_obj_t * mark = lv_label_create(row);
-    lv_label_set_text(mark, "已选");
-    set_font(mark, g_font_12);
-    lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_pos(mark, 382, 30);
-    g_output_marks[idx] = mark;
+    m3_radio_create(row, 392, 25, &g_output_radios[idx], &g_output_dots[idx]);
 }
 
 static void build_header(const char * title_text, const char * subtitle_text)
@@ -1667,36 +1763,38 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_AUDIO, "tune", "参数均衡", "10 段 PEQ", PAGE_PEQ, "peq equalizer 十段"},
     {SETTINGS_COLOR_AUDIO, "waves", "MSEB", "10 项音色", PAGE_MSEB, "音色 低音 人声"},
     {SETTINGS_COLOR_AUDIO, "surround_sound", "声音增强功能", "交叉馈送 / 声场", PAGE_FX_MENU, "音质增强 交叉馈送 哈斯 低音 抗疲劳 淡入淡出"},
-    {SETTINGS_COLOR_AUDIO, "speaker", "音频输出", "内置音频", PAGE_AUDIO, "音量 输出 usb dac 扬声器"},
+    {SETTINGS_COLOR_AUDIO, "speaker", "输出设备", "3.5mm / USB DAC / 蓝牙", PAGE_AUDIO, "音量 输出 设备 usb dac 蓝牙 耳机"},
     {SETTINGS_COLOR_MUSIC, "balance", "回放增益", "ReplayGain", PAGE_PLAY, "播放 音量平衡 replaygain"},
     {SETTINGS_COLOR_MUSIC, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
-    {SETTINGS_COLOR_MUSIC, "palette", "个性化", "锁屏 / 播放界面 / 歌词 / 图标包", PAGE_PERSONALIZE, "锁屏 播放界面 歌词 图标包 封面 外观 个性化"},
+    {SETTINGS_COLOR_MUSIC, "palette", "个性化", "锁屏 / 播放界面 / 控制中心 / 图标包", PAGE_PERSONALIZE, "锁屏 播放界面 歌词 图标包 外观 个性化 控制中心"},
+    {SETTINGS_COLOR_MUSIC, "palette", "控制中心样式", "合并式 / 分离式", PAGE_CC_STYLE, "控制中心 样式 合并 分离 下拉 通知"},
     {SETTINGS_COLOR_MUSIC, "description", "歌词", "大小 / 翻译分行", PAGE_LYRICS, "歌词 翻译 分行 智能分行 字体 大小 主语言 副语言"},
     {SETTINGS_COLOR_MUSIC, "queue_music", "正在播放界面", "WPS 布局", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
     {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
     {SETTINGS_COLOR_SYSTEM, "calendar_month", "日期与时间", "自动校时 / 时间 / 时区", PAGE_REGION, "日期 时间 地区 时区 ntp 自动校时 手动时间 中国台北 台北 香港 日本 美国 utc"},
     {SETTINGS_COLOR_SYSTEM, "my_location", "选择时区", "全球 24 个常用时区", PAGE_TIMEZONE_LIST, "时区 地区 北京 上海 香港 台北 东京 纽约 伦敦 utc"},
-    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面效果 / 图标显示", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 桌面图标 显示图标"},
+    {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面模糊 / 隐藏应用名称", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 隐藏 应用名称 标签"},
     {SETTINGS_COLOR_CONNECT, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
     {SETTINGS_COLOR_CONNECT, "wifi", "WLAN 设置", "记住状态 / GitHub 代理", PAGE_WIFI_SETTINGS, "wlan wifi 设置 记住 开机 github 代理 加速 镜像 gh-proxy"},
     {SETTINGS_COLOR_CONNECT, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
-    {SETTINGS_COLOR_CONNECT, "usb", "USB OTG", "外接存储", PAGE_OTG, "otg usb u盘 移动硬盘 外接 存储"},
+    {SETTINGS_COLOR_CONNECT, "usb", "USB OTG", "外接存储", PAGE_MTP, "otg usb u盘 移动硬盘 外接 存储"},
     {SETTINGS_COLOR_SYSTEM, "lock", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
-    {SETTINGS_COLOR_DB, "speaker", "声音", "音频输出 / 回放增益", PAGE_AUDIO_MENU, "声音 音频设置 音频输出 回放增益 音量"},
-    {SETTINGS_COLOR_DB, "graphic_eq", "声音调节", "均衡器 / PEQ / MSEB", PAGE_EQ_MENU, "声音调节 均衡器 equalizer peq 参数均衡 mseb"},
+    {SETTINGS_COLOR_DB, "speaker", "声音与播放", "系统音量 / 输出设备 / 回放增益", PAGE_VOLUME, "声音 播放 音频设置 输出设备 回放增益 音量 增益"},
+    {SETTINGS_COLOR_DB, "graphic_eq", "音效与调音", "均衡器 / PEQ / MSEB", PAGE_EQ_MENU, "声音调节 音效 均衡器 equalizer peq 参数均衡 mseb"},
     {SETTINGS_COLOR_DB, "database", "数据库", "排序 / 搜索 / 分词", PAGE_DATABASE, "数据库 排序 搜索 分词 拼音"},
     {SETTINGS_COLOR_SYSTEM, "folder", "数据持久化", "应用缓存与存储", PAGE_PERSIST, "数据 持久化 缓存 蓝牙 歌词 存储 清理"},
     {SETTINGS_COLOR_SYSTEM, "settings", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 懒加载 预加载 帧率 内存"},
     {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
-    {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟"},
+    {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载 / 名称封面可视化", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟 默认 名称 可视化"},
     {SETTINGS_COLOR_SYSTEM, "tune", "资源占用调试", "帧率与内存", PAGE_DEV_PERF, "帧率 fps 内存 资源占用 调试"},
+    {SETTINGS_COLOR_SYSTEM, "devices", "后台界面保留", "保留最近应用状态", PAGE_DEV_BG_APPS, "后台 保留 进程 缓存 最近应用 内存 压力"},
     {SETTINGS_COLOR_SYSTEM, "usb", "ADB 调试", "USB 调试", PAGE_DEV_ADB, "adb usb 调试 开发者 android 电脑 命令行"},
     {SETTINGS_COLOR_SYSTEM, "usb", "大容量存储", "U 盘模式（开发者）", PAGE_STORAGE, "大容量存储 u盘 电脑 存储卡 卸载 开发者"},
     {SETTINGS_COLOR_MUSIC, "palette", "图标包", "桌面图标风格", PAGE_ICON_PACKS, "图标 icon pack 桌面 风格 导入"},
-    {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA / USB OTG", PAGE_MORE_CONN, "更多连接 airplay dlna otg usb 接收 投送 投放 无线 音乐 推送"},
-    {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "隔空投送", PAGE_MORE_CONN, "airplay 隔空投送 苹果 iphone ipad mac 投送"},
-    {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "UPnP 无线投送", PAGE_MORE_CONN, "dlna upnp 网易云 qq音乐 投送 无线"},
-    {SETTINGS_COLOR_CONNECT, "usb", "USB 声卡 / 文件传输", "PC 音频 / MTP 存储", PAGE_MTP, "usb dac 声卡 uac 文件传输 mtp 电脑 存储卡 音频 音乐 传文件 数据线 采样率 384 仅声卡"},
+    {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA", PAGE_MORE_CONN, "更多连接 airplay dlna 接收 投送 投放 无线 音乐 推送"},
+    {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "无线投送", PAGE_MORE_CONN, "airplay 隔空投送 投送"},
+    {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "无线投送", PAGE_MORE_CONN, "dlna upnp 投送 无线"},
+    {SETTINGS_COLOR_SYSTEM, "usb", "USB 行为", "USB 声卡 / MTP / OTG", PAGE_MTP, "usb 行为 dac 声卡 uac 文件传输 mtp otg 电脑 存储卡 采样率 384"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 熄屏 / 平滑显示", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
@@ -1991,42 +2089,44 @@ static void build_root_page(void)
     lv_obj_clear_flag(g_root_groups, LV_OBJ_FLAG_CLICKABLE);
 
     int y = 0;
-    lv_obj_t * b1 = build_main_block(g_root_groups, y, 4);
-    build_main_row(b1, 0, "WLAN", "无线网络", "wifi", SETTINGS_COLOR_DB,
+    /* Block 1: 连接 */
+    lv_obj_t * b1 = build_main_block(g_root_groups, y, 3);
+    build_main_row(b1, 0, "WLAN", "", "wifi", SETTINGS_COLOR_DB,
                    PAGE_WIFI, false);
-    build_main_row(b1, 84, "蓝牙", "蓝牙 / DAC", "bluetooth", SETTINGS_COLOR_DB,
+    build_main_row(b1, 84, "蓝牙", "", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "USB 声卡 / 文件传输", "PC 音频 / MTP 存储", "usb", SETTINGS_COLOR_DB,
-                   PAGE_MTP, false);
-    build_main_row(b1, 252, "更多连接", "AirPlay / DLNA / USB OTG", "devices", SETTINGS_COLOR_DB,
+    build_main_row(b1, 168, "更多连接", "", "devices", SETTINGS_COLOR_DB,
                    PAGE_MORE_CONN, true);
-    y += 336 + 16;
-
-    lv_obj_t * b2 = build_main_block(g_root_groups, y, 3);
-    build_main_row(b2, 0, "声音", "音频输出 / 回放增益", "speaker",
-                   SETTINGS_COLOR_DB, PAGE_AUDIO_MENU, false);
-    build_main_row(b2, 84, "声音调节", "均衡器 / PEQ / MSEB", "graphic_eq",
-                   SETTINGS_COLOR_DB, PAGE_EQ_MENU, false);
-    build_main_row(b2, 168, "声音增强功能", "交叉馈送 / 声场", "surround_sound",
-                   SETTINGS_COLOR_DB, PAGE_FX_MENU, true);
     y += 252 + 16;
 
-    lv_obj_t * b3 = build_main_block(g_root_groups, y, 2);
-    build_main_row(b3, 0, "个性化", "锁屏 / 正在播放 / 图标包", "palette",
-                   SETTINGS_COLOR_DB, PAGE_PERSONALIZE, false);
-    build_main_row(b3, 84, "数据库", "排序 / 搜索 / 分词", "database",
+    /* Block 2: 音频与曲库 */
+    lv_obj_t * b2 = build_main_block(g_root_groups, y, 3);
+    build_main_row(b2, 0, "声音与播放", "", "speaker",
+                   SETTINGS_COLOR_DB, PAGE_VOLUME, false);
+    build_main_row(b2, 84, "音效与调音", "", "graphic_eq",
+                   SETTINGS_COLOR_DB, PAGE_EQ_MENU, false);
+    build_main_row(b2, 168, "曲库与数据库", "", "database",
                    SETTINGS_COLOR_DB, PAGE_DATABASE, true);
+    y += 252 + 16;
+
+    /* Block 3: 外观与显示 */
+    lv_obj_t * b3 = build_main_block(g_root_groups, y, 2);
+    build_main_row(b3, 0, "显示和亮度", "", "brightness_6",
+                   SETTINGS_COLOR_DB, PAGE_DISPLAY, false);
+    build_main_row(b3, 84, "个性化", "", "palette",
+                   SETTINGS_COLOR_DB, PAGE_PERSONALIZE, true);
     y += 168 + 16;
 
+    /* Block 4: 系统 */
     lv_obj_t * b4 = build_main_block(g_root_groups, y, 5);
-    build_main_row(b4, 0, "按键设置", "物理按键", "keyboard",
+    build_main_row(b4, 0, "按键设置", "", "keyboard",
                    SETTINGS_COLOR_DB, PAGE_KEYS, false);
-    build_main_row(b4, 84, "显示和亮度", "亮度 / 熄屏 / 平滑显示", "brightness_6",
-                   SETTINGS_COLOR_DB, PAGE_DISPLAY, false);
-    build_main_row(b4, 168, "数据持久化", "应用缓存与存储", "folder",
-                   SETTINGS_COLOR_DB, PAGE_PERSIST, false);
-    build_main_row(b4, 252, "日期与时间", "自动校时 / 时区", "calendar_month",
+    build_main_row(b4, 84, "USB 行为", "", "usb",
+                   SETTINGS_COLOR_DB, PAGE_MTP, false);
+    build_main_row(b4, 168, "日期与时间", "", "calendar_month",
                    SETTINGS_COLOR_DB, PAGE_REGION, false);
+    build_main_row(b4, 252, "数据持久化", "", "folder",
+                   SETTINGS_COLOR_DB, PAGE_PERSIST, false);
     build_main_row(b4, 336, "开发者选项", "", "settings",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
     y += 420 + 24;
@@ -2092,36 +2192,78 @@ static void build_fx_effect_page(int id)
 
 static void build_audio_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("音频输出");
-    lv_obj_t * b = build_main_block(sc, 227, 1);
-    build_main_row(b, 0, "系统音量", "", "speaker",
-                   SETTINGS_COLOR_DB, PAGE_VOLUME, true);
+    lv_obj_t * sc = build_db_scroll_page("输出设备");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t * out_title = lv_label_create(sc);
-    lv_label_set_text(out_title, "输出设备");
-    set_font(out_title, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(out_title, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(out_title, 28, 335);
+    build_output_row(col, 0, 0);
+    build_output_row(col, 1, 0);
+    build_output_row(col, 2, 0);
 
-    build_output_row(sc, 0, 377);
-    build_output_row(sc, 1, 467);
-    build_output_row(sc, 2, 557);
-
-    lv_obj_t * out_hint = lv_label_create(sc);
-    lv_label_set_text(out_hint, "USB DAC 与蓝牙使用软件音量 · 切换输出不中断当前播放");
+    lv_obj_t * out_hint = lv_label_create(col);
+    lv_label_set_text(out_hint,
+        "仅显示当前已接入的输出通路，切换设备时保持音频流无缝衔接；外接 USB DAC 与蓝牙音频独立应用软件音量控制。");
     set_font(out_hint, g_font_14);
     lv_label_set_long_mode(out_hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(out_hint, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(out_hint, 28, 651);
-    lv_obj_set_size(out_hint, 424, 48);
-    ui_obj(sc, 0, 709, 1, 36);
+    lv_obj_set_width(out_hint, 424);
+    lv_obj_set_style_pad_left(out_hint, 6, 0);
+    lv_obj_set_style_pad_top(out_hint, 4, 0);
 
     audio_output_refresh();
 }
 
+static lv_obj_t * build_volume_nav_card(lv_obj_t * col, const char * icon,
+                                        const char * title_text, int target_page,
+                                        lv_obj_t ** out_val)
+{
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, 0xFAF9FC, 24);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, row_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) target_page);
+
+    lv_obj_t * ic = ui_obj(card, 16, 18, 48, 48);
+    lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(ic, lv_color_hex(SETTINGS_COLOR_DB), 0);
+    lv_obj_set_style_bg_opa(ic, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ic, 24, 0);
+    shelf_icon_create(ic, icon, 12, 12, 24);
+
+    lv_obj_t * t = lv_label_create(card);
+    lv_label_set_text(t, title_text);
+    set_font(t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(t, 80, 30);
+
+    if (out_val) {
+        lv_obj_t * val = lv_label_create(card);
+        set_font(val, g_font_14);
+        lv_obj_set_style_text_color(val, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_text_align(val, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(val, 266, 31);
+        lv_obj_set_size(val, 124, 24);
+        *out_val = val;
+    }
+
+    lv_obj_t * chev = light_icon(card, "chevron_right", 402, 30, 24);
+    lv_obj_set_style_opa(chev, 150, 0);
+    return card;
+}
+
 static void build_volume_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("系统音量");
+    lv_obj_t * sc = build_db_scroll_page("声音与播放");
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
     lv_obj_set_pos(col, 22, 227);
@@ -2175,39 +2317,15 @@ static void build_volume_page(void)
     volume_slider_content(g_volume_boot_panel, "开机音量", &g_volume_boot_slider,
                           &g_volume_boot_value, volume_boot_changed_cb);
 
-    volume_section_build(col, "增益");
-    lv_obj_t * gain = lv_obj_create(col);
-    lv_obj_remove_style_all(gain);
-    lv_obj_set_size(gain, 436, 84);
-    light_surface(gain, 0xFAF9FC, 24);
-    lv_obj_add_flag(gain, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(gain, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(gain, row_cb, LV_EVENT_SHORT_CLICKED,
-                        (void *) (intptr_t) PAGE_GAIN_MODE);
-    lv_obj_t * gain_icon = ui_obj(gain, 16, 18, 48, 48);
-    lv_obj_clear_flag(gain_icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(gain_icon, lv_color_hex(SETTINGS_COLOR_DB), 0);
-    lv_obj_set_style_bg_opa(gain_icon, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(gain_icon, 24, 0);
-    shelf_icon_create(gain_icon, "tune", 12, 12, 24);
-    lv_obj_t * gain_title = lv_label_create(gain);
-    lv_label_set_text(gain_title, "增益模式");
-    set_font(gain_title, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(gain_title, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(gain_title, 80, 30);
-    g_volume_gain_value = lv_label_create(gain);
-    set_font(g_volume_gain_value, g_font_14);
-    lv_obj_set_style_text_color(g_volume_gain_value, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_text_align(g_volume_gain_value, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(g_volume_gain_value, 286, 30);
-    lv_obj_set_size(g_volume_gain_value, 104, 24);
-    lv_obj_t * gain_chevron = light_icon(gain, "chevron_right", 412, 30, 24);
-    lv_obj_set_style_opa(gain_chevron, 150, 0);
-
     volume_section_build(col, "按键");
     volume_slider_card(col, "单次按键音量步进", &g_volume_step_slider,
                        &g_volume_step_value, volume_step_changed_cb);
     lv_slider_set_range(g_volume_step_slider, 1, 5);
+
+    volume_section_build(col, "增益与输出");
+    build_volume_nav_card(col, "tune", "增益模式", PAGE_GAIN_MODE, &g_volume_gain_value);
+    build_volume_nav_card(col, "speaker", "输出设备", PAGE_AUDIO, NULL);
+    build_volume_nav_card(col, "balance", "回放增益", PAGE_PLAY, NULL);
 
     volume_ui_refresh(false);
 }
@@ -2438,6 +2556,7 @@ static void rgain_apply_marks(int sel)
         }
         if (g_rgain_marks[i])
             lv_obj_set_style_text_opa(g_rgain_marks[i], i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        m3_radio_set(g_rgain_radios[i], g_rgain_dots[i], i == sel);
     }
 }
 
@@ -2447,18 +2566,148 @@ static void rgain_cb(lv_event_t * e)
     if (idx < 0 || idx > 2) return;
     shelf_audio_command("rgain %s", g_rgain_keys[idx]);
     rgain_apply_marks(idx);
+    if (g_rgain_adv_panel)
+        m3_expand_animate(g_rgain_adv_panel, idx != 0, 342, true);
+}
+
+static void rgain_clip_toggle_cb(lv_event_t * e)
+{
+    (void) e;
+    g_rgain_clip_on = !g_rgain_clip_on;
+    m3_switch_set(g_rgain_clip_track, g_rgain_clip_knob, g_rgain_clip_on);
+    shelf_audio_command("set_rgain_clip %d", g_rgain_clip_on ? 1 : 0);
+}
+
+static void rgain_preamp_cb(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) return;
+    if (!g_rgain_preamp_slider) return;
+    int half_db = (int) lv_slider_get_value(g_rgain_preamp_slider);
+    float db = (float) half_db * 0.5f;
+    if (g_rgain_preamp_val) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%+.1f dB", (double) db);
+        lv_label_set_text(g_rgain_preamp_val, buf);
+    }
+    if (code == LV_EVENT_RELEASED)
+        shelf_audio_command("set_rgain_preamp %.1f", (double) db);
+}
+
+static void rgain_untag_cb(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) return;
+    if (!g_rgain_untag_slider) return;
+    int half_db = (int) lv_slider_get_value(g_rgain_untag_slider);
+    float db = (float) half_db * 0.5f;
+    if (g_rgain_untag_val) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%+.1f dB", (double) db);
+        lv_label_set_text(g_rgain_untag_val, buf);
+    }
+    if (code == LV_EVENT_RELEASED)
+        shelf_audio_command("set_rgain_untagged %.1f", (double) db);
+}
+
+static void build_eq_mode_row(lv_obj_t * card, int y, const char * title,
+                              const char * icon, int page, bool active, bool last)
+{
+    lv_obj_t * row = ui_obj(card, 0, y, 436, 84);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED),
+                              LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, 120, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(row, row_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) page);
+
+    lv_obj_t * ic = ui_obj(row, 16, 18, 48, 48);
+    lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(ic, lv_color_hex(SETTINGS_COLOR_DB), 0);
+    lv_obj_set_style_bg_opa(ic, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ic, 24, 0);
+    shelf_icon_create(ic, icon, 12, 12, 24);
+
+    lv_obj_t * t = lv_label_create(row);
+    lv_label_set_text(t, title);
+    set_font(t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(t, 80, 30);
+
+    if (active) {
+        lv_obj_t * badge = ui_obj(row, 336, 29, 64, 26);
+        lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+        light_surface(badge, LIGHT_SELECTED, 13);
+        lv_obj_t * bl = lv_label_create(badge);
+        lv_label_set_text(bl, "生效中");
+        set_font(bl, g_font_12);
+        lv_obj_set_style_text_color(bl, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_center(bl);
+    }
+
+    lv_obj_t * chevron = light_icon(row, "chevron_right", 412, 30, 24);
+    lv_obj_set_style_opa(chevron, 150, 0);
+    if (!last) {
+        lv_obj_t * line = ui_obj(row, 80, 83, 352, 1);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(line, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_bg_opa(line, 26, 0);
+    }
 }
 
 static void build_eq_menu_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("声音调节");
-    lv_obj_t * b = build_main_block(sc, 227, 3);
-    build_main_row(b, 0, "均衡器", "十段均衡器", "graphic_eq",
-                   SETTINGS_COLOR_DB, PAGE_EQ, false);
-    build_main_row(b, 84, "PEQ", "十段参数均衡", "tune",
-                   SETTINGS_COLOR_DB, PAGE_PEQ, false);
-    build_main_row(b, 168, "MSEB", "10 项音色调节", "waves",
-                   SETTINGS_COLOR_DB, PAGE_MSEB, true);
+    lv_obj_t * sc = build_db_scroll_page("音效与调音");
+    shelf_audioc_state_t st;
+    memset(&st, 0, sizeof(st));
+    bool has_st = shelf_audioc_read_state(&st);
+    bool eq_on = has_st && st.eq_enabled && st.tone_mode == SHELF_TONE_GRAPHIC;
+    bool peq_on = has_st && st.peq_enabled && st.tone_mode == SHELF_TONE_PEQ;
+    bool mseb_on = has_st && st.mseb_enabled && st.tone_mode == SHELF_TONE_MSEB;
+
+    lv_obj_t * s1 = lv_label_create(sc);
+    lv_label_set_text(s1, "均衡与音色");
+    set_font(s1, g_font_14);
+    lv_obj_set_style_text_color(s1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(s1, 28, 212);
+
+    lv_obj_t * b1 = build_main_block(sc, 240, 3);
+    build_eq_mode_row(b1, 0, "均衡器", "graphic_eq", PAGE_EQ, eq_on, false);
+    build_eq_mode_row(b1, 84, "参数均衡 (PEQ)", "tune", PAGE_PEQ, peq_on, false);
+    build_eq_mode_row(b1, 168, "MSEB", "waves", PAGE_MSEB, mseb_on, true);
+
+    lv_obj_t * tone_note = lv_label_create(sc);
+    lv_label_set_text(tone_note, "均衡器、参数均衡与 MSEB 同一时间仅生效一项。");
+    set_font(tone_note, g_font_12);
+    lv_obj_set_style_text_color(tone_note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(tone_note, 28, 502);
+
+    lv_obj_t * s2 = lv_label_create(sc);
+    lv_label_set_text(s2, "声场与听感增强");
+    set_font(s2, g_font_14);
+    lv_obj_set_style_text_color(s2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(s2, 28, 540);
+
+    lv_obj_t * b2 = build_main_block(sc, 568, 6);
+    static const char * const titles[6] = {
+        "交叉馈送", "立体声宽度", "哈斯环绕", "感知型低音增强",
+        "声学抗疲劳", "淡入淡出",
+    };
+    static const int pages[6] = {
+        PAGE_FX_CF, PAGE_FX_WIDTH, PAGE_FX_HAAS,
+        PAGE_FX_BASS, PAGE_FX_ANTI, PAGE_FX_FADE,
+    };
+    static const char * const fx_icons[6] = {
+        "swap_horiz", "surround_sound", "spatial_audio",
+        "speaker", "self_improvement", "gradient",
+    };
+    for (int i = 0; i < 6; i++)
+        build_main_row(b2, i * 84, titles[i], "", fx_icons[i],
+                       SETTINGS_COLOR_DB, pages[i], i == 5);
+
+    lv_obj_t * pad = ui_obj(sc, 0, 568 + 6 * 84, 1, 56);
+    lv_obj_clear_flag(pad, LV_OBJ_FLAG_CLICKABLE);
 }
 
 static void build_fx_menu_page(void)
@@ -2484,11 +2733,11 @@ static void build_fx_menu_page(void)
 
 static void build_audio_menu_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("声音");
+    lv_obj_t * sc = build_db_scroll_page("声音与播放");
     lv_obj_t * b = build_main_block(sc, 227, 2);
-    build_main_row(b, 0, "音频输出", "音量与输出路由", "speaker",
+    build_main_row(b, 0, "音频输出", "", "speaker",
                    SETTINGS_COLOR_DB, PAGE_AUDIO, false);
-    build_main_row(b, 84, "回放增益", "ReplayGain 音量平衡", "balance",
+    build_main_row(b, 84, "回放增益", "", "balance",
                    SETTINGS_COLOR_DB, PAGE_PLAY, true);
 }
 
@@ -2854,6 +3103,18 @@ static void dev_cover_refresh(bool animate)
             lv_obj_set_style_text_color(g_dev_pcnt_lbls[i],
                 lv_color_hex(act ? 0xFFFFFF : LIGHT_INK), 0);
     }
+    bool vis_on = shelf_ui_cover_placeholder() == SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+    m3_switch_set(g_dev_vis_sw_track, g_dev_vis_sw_knob, vis_on);
+}
+
+static void dev_vis_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int next = shelf_ui_cover_placeholder() == SHELF_COVER_PLACEHOLDER_COLOR_GLYPH
+        ? SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL
+        : SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+    shelf_ui_set_cover_placeholder(next);
+    dev_cover_refresh(false);
 }
 
 static void dev_lazy_toggle_cb(lv_event_t * e)
@@ -2928,59 +3189,90 @@ static void adb_toggle_cb(lv_event_t * e)
     adb_refresh_ui(true);
 }
 
-static void storage_refresh_ui(bool force)
-{
-    if (!g_storage_sw_track || !g_storage_status_lbl) return;
-    shelf_mass_storage_state_t st;
-    shelf_mass_storage_get_state(&st);
-    if (!force && st.seq == g_storage_sig) return;
-    g_storage_sig = st.seq;
-    m3_switch_set(g_storage_sw_track, g_storage_sw_knob, st.enabled);
-    const char * text = st.message[0] ? st.message : (st.exported ? "已开启" : "未开启");
-    lv_label_set_text(g_storage_status_lbl, text);
-    bool failed = strstr(text, "失败") != NULL;
-    uint32_t color = failed ? 0xB3261E : (st.exported ? LIGHT_PRIMARY : LIGHT_MUTED);
-    lv_obj_set_style_text_color(g_storage_status_lbl, lv_color_hex(color), 0);
-}
-
-static void storage_toggle_cb(lv_event_t * e)
+static void storage_enter_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    shelf_mass_storage_state_t st;
-    shelf_mass_storage_get_state(&st);
-    shelf_mass_storage_set_enabled(!st.enabled);
-    storage_refresh_ui(true);
+    shelf_ui_enter_mass_storage();
+}
+
+static void usb_dac_rate_text(unsigned int rate, char * out, size_t cap)
+{
+    if (rate % 1000u == 0)
+        snprintf(out, cap, "%u kHz", rate / 1000u);
+    else
+        snprintf(out, cap, "%.1f kHz", (double) rate / 1000.0);
+}
+
+static bool usb_adb_locked(void)
+{
+    shelf_adb_state_t adb;
+    shelf_adb_get_state(&adb);
+    return adb.enabled || adb.active;
+}
+
+static void usb_dac_rate_refresh(void)
+{
+    unsigned int rate = shelf_mtp_get_rate();
+    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
+        bool sel = (shelf_mtp_rates[i] == rate);
+        if (g_mtp_rate_pills[i]) {
+            lv_obj_set_style_bg_color(g_mtp_rate_pills[i],
+                lv_color_hex(sel ? LIGHT_SELECTED : 0xFAF9FC), 0);
+        }
+        m3_radio_set(g_mtp_rate_radios[i], g_mtp_rate_dots[i], sel);
+    }
 }
 
 static void mtp_refresh_ui(bool force)
 {
-    if (!g_mtp_dac_sw_track || !g_mtp_mtp_sw_track || !g_mtp_status_lbl) return;
+    if (!g_mtp_dac_sw_track || !g_mtp_mtp_sw_track) return;
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
-    if (!force && st.seq == g_mtp_sig) return;
-    g_mtp_sig = st.seq;
-    m3_switch_set(g_mtp_dac_sw_track, g_mtp_dac_sw_knob, st.dac);
-    m3_switch_set(g_mtp_mtp_sw_track, g_mtp_mtp_sw_knob, st.mtp);
-    const char * text = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
-    lv_label_set_text(g_mtp_status_lbl, text);
-    bool failed = strstr(text, "失败") != NULL;
-    uint32_t color = failed ? 0xB3261E : (st.active ? LIGHT_PRIMARY : LIGHT_MUTED);
-    lv_obj_set_style_text_color(g_mtp_status_lbl, lv_color_hex(color), 0);
-    unsigned int rate = shelf_mtp_get_rate();
-    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
-        bool sel = shelf_mtp_rates[i] == rate;
-        if (g_mtp_rate_pills[i])
-            lv_obj_set_style_bg_color(g_mtp_rate_pills[i],
-                lv_color_hex(sel ? LIGHT_PRIMARY : LIGHT_SURFACE), 0);
-        if (g_mtp_rate_lbls[i])
-            lv_obj_set_style_text_color(g_mtp_rate_lbls[i],
-                lv_color_hex(sel ? 0xFFFFFF : LIGHT_INK), 0);
+    shelf_otg_state_t otg;
+    shelf_otg_get_state(&otg);
+    bool locked = usb_adb_locked();
+    uint32_t sig = (st.seq * 131u) ^ (otg.enabled ? 0x10000u : 0u) ^
+                   (locked ? 0x20000u : 0u) ^ shelf_mtp_get_rate();
+    if (!force && sig == g_mtp_sig) return;
+    g_mtp_sig = sig;
+
+    bool dac_on = !locked && st.dac;
+    bool mtp_on = !locked && st.mtp;
+    bool otg_on = !locked && otg.enabled;
+
+    m3_switch_set_state(g_mtp_dac_sw_track, g_mtp_dac_sw_knob, dac_on, locked);
+    m3_switch_set_state(g_mtp_mtp_sw_track, g_mtp_mtp_sw_knob, mtp_on, locked);
+    m3_switch_set_state(g_mtp_otg_sw_track, g_mtp_otg_sw_knob, otg_on, locked);
+
+    lv_opa_t card_opa = locked ? 150 : LV_OPA_COVER;
+    if (g_mtp_dac_card) lv_obj_set_style_opa(g_mtp_dac_card, card_opa, 0);
+    if (g_mtp_mtp_card) lv_obj_set_style_opa(g_mtp_mtp_card, card_opa, 0);
+    if (g_mtp_otg_card) lv_obj_set_style_opa(g_mtp_otg_card, card_opa, 0);
+
+    if (g_mtp_rate_row) {
+        bool show_rate = dac_on;
+        bool anim = !force && (show_rate != g_mtp_rate_open);
+        g_mtp_rate_open = show_rate;
+        m3_expand_animate(g_mtp_rate_row, show_rate, 68, anim);
+    }
+    if (g_mtp_rate_val_lbl) {
+        char rbuf[24];
+        usb_dac_rate_text(shelf_mtp_get_rate(), rbuf, sizeof(rbuf));
+        lv_label_set_text(g_mtp_rate_val_lbl, rbuf);
+    }
+    if (g_mtp_adb_note) {
+        if (locked) lv_obj_remove_flag(g_mtp_adb_note, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_mtp_adb_note, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
 static void mtp_dac_toggle_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (usb_adb_locked()) {
+        shelf_ui_toast("请先在开发者选项中关闭 ADB 调试", 1800);
+        return;
+    }
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
     shelf_mtp_set_dac(!st.dac);
@@ -2990,10 +3282,39 @@ static void mtp_dac_toggle_cb(lv_event_t * e)
 static void mtp_mtp_toggle_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    if (usb_adb_locked()) {
+        shelf_ui_toast("请先在开发者选项中关闭 ADB 调试", 1800);
+        return;
+    }
     shelf_mtp_state_t st;
     shelf_mtp_get_state(&st);
     shelf_mtp_set_mtp(!st.mtp);
     mtp_refresh_ui(true);
+}
+
+static void mtp_otg_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (usb_adb_locked()) {
+        shelf_ui_toast("请先在开发者选项中关闭 ADB 调试", 1800);
+        return;
+    }
+    shelf_otg_state_t otg;
+    shelf_otg_get_state(&otg);
+    shelf_otg_set_enabled(!otg.enabled);
+    mtp_refresh_ui(true);
+}
+
+static void mtp_rate_open_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (usb_adb_locked()) return;
+    shelf_mtp_state_t st;
+    shelf_mtp_get_state(&st);
+    if (!st.dac) return;
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_USB_DAC_RATE);
 }
 
 static void mtp_rate_cb(lv_event_t * e)
@@ -3002,7 +3323,7 @@ static void mtp_rate_cb(lv_event_t * e)
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     if (idx < 0 || idx >= SHELF_MTP_RATE_COUNT) return;
     shelf_mtp_set_rate(shelf_mtp_rates[idx]);
-    mtp_refresh_ui(true);
+    usb_dac_rate_refresh();
 }
 
 #define MAX_ICON_PACKS 16
@@ -3252,16 +3573,22 @@ static void build_icon_packs_page(void)
 static void build_developer_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("开发者选项");
-    lv_obj_t * b = build_main_block(sc, 227, 5);
+    int bg_lim = shelf_ui_bg_app_limit();
+    char bg_sub[32];
+    if (bg_lim <= 0) snprintf(bg_sub, sizeof(bg_sub), "已关闭");
+    else snprintf(bg_sub, sizeof(bg_sub), "最多保留 %d 个应用", bg_lim);
+    lv_obj_t * b = build_main_block(sc, 227, 6);
     build_main_row(b, 0, "界面动画过渡", "页面切换动效", "swap_horiz",
                    SETTINGS_COLOR_DB, PAGE_UI_TRANSITION, false);
     build_main_row(b, 84, "曲库封面加载", "懒加载", "image",
                    SETTINGS_COLOR_DB, PAGE_DEV_COVER_LOAD, false);
     build_main_row(b, 168, "资源占用调试", "帧率与内存占用", "tune",
                    SETTINGS_COLOR_DB, PAGE_DEV_PERF, false);
-    build_main_row(b, 252, "ADB 调试", "USB 调试", "usb",
+    build_main_row(b, 252, "后台界面保留", bg_sub, "devices",
+                   SETTINGS_COLOR_DB, PAGE_DEV_BG_APPS, false);
+    build_main_row(b, 336, "ADB 调试", "USB 调试", "usb",
                    SETTINGS_COLOR_DB, PAGE_DEV_ADB, false);
-    build_main_row(b, 336, "大容量存储", "U 盘模式 / 卸载存储卡", "usb",
+    build_main_row(b, 420, "大容量存储", "U 盘模式 / 卸载存储卡", "usb",
                    SETTINGS_COLOR_DB, PAGE_STORAGE, true);
 }
 
@@ -3436,6 +3763,30 @@ static void build_dev_cover_load_page(void)
     lv_obj_set_style_text_color(pnote, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_width(pnote, 424);
     lv_obj_set_style_pad_left(pnote, 6, 0);
+    lv_obj_set_style_pad_bottom(pnote, 8, 0);
+
+    /* Section 3: 名称封面可视化 (moved from Personalize -> Default Album Cover) */
+    lv_obj_t * vsw = lv_obj_create(col);
+    lv_obj_remove_style_all(vsw);
+    lv_obj_set_size(vsw, 436, 74);
+    light_surface(vsw, 0xFAF9FC, 24);
+    lv_obj_add_flag(vsw, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(vsw, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(vsw, dev_vis_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * vt = lv_label_create(vsw);
+    lv_label_set_text(vt, "名称封面可视化");
+    set_font(vt, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(vt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(vt, 22, 21);
+    m3_switch_create(vsw, 362, 21, &g_dev_vis_sw_track, &g_dev_vis_sw_knob);
+
+    lv_obj_t * vnote = lv_label_create(col);
+    lv_label_set_text(vnote, "开启后，未加载或缺少封面的曲目与专辑将以彩色渐变与首字可视化呈现；关闭后统一显示简约灰白占位封面。");
+    set_font(vnote, g_font_14);
+    lv_label_set_long_mode(vnote, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(vnote, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(vnote, 424);
+    lv_obj_set_style_pad_left(vnote, 6, 0);
 
     dev_cover_refresh(false);
 }
@@ -3463,6 +3814,124 @@ static void build_dev_perf_page(void)
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(note, 28, 320);
     lv_obj_set_size(note, 424, 56);
+}
+
+static void dev_bg_apps_refresh(void)
+{
+    int lim = shelf_ui_bg_app_limit();
+    for (int i = 0; i < 5; i++) {
+        bool sel = (i == lim);
+        if (g_dev_bg_pills[i]) {
+            lv_obj_set_style_bg_color(g_dev_bg_pills[i],
+                lv_color_hex(sel ? LIGHT_PRIMARY : 0xEFEAF6), 0);
+        }
+        if (g_dev_bg_lbls[i]) {
+            lv_obj_set_style_text_color(g_dev_bg_lbls[i],
+                sel ? lv_color_white() : lv_color_hex(LIGHT_INK), 0);
+        }
+    }
+    if (g_dev_bg_status_lbl) {
+        char buf[40];
+        snprintf(buf, sizeof(buf), "已缓存 %d 个后台应用", shelf_ui_bg_app_count());
+        lv_label_set_text(g_dev_bg_status_lbl, buf);
+    }
+    if (g_dev_bg_mem_lbl) {
+        int rss_mb = 0;
+        FILE * f = fopen("/proc/self/statm", "r");
+        if (f) {
+            unsigned long sz = 0, res = 0;
+            if (fscanf(f, "%lu %lu", &sz, &res) == 2) {
+                long ps = sysconf(_SC_PAGESIZE);
+                if (ps > 0) rss_mb = (int) (res * (unsigned long) ps / 1048576ul);
+            }
+            fclose(f);
+        }
+        char mbuf[32];
+        snprintf(mbuf, sizeof(mbuf), "内存 %d MB", rss_mb);
+        lv_label_set_text(g_dev_bg_mem_lbl, mbuf);
+    }
+}
+
+static void dev_bg_apps_pick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int v = (int) (intptr_t) lv_event_get_user_data(e);
+    shelf_ui_set_bg_app_limit(v);
+    shelf_ui_evict_bg_apps(v > 1 ? v - 1 : 0);
+    dev_bg_apps_refresh();
+}
+
+static void dev_bg_apps_clear_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_ui_evict_bg_apps(0);
+    dev_bg_apps_refresh();
+    shelf_ui_toast("已清理全部后台界面缓存", 1400);
+}
+
+static void build_dev_bg_apps_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("后台界面保留");
+
+    lv_obj_t * card = ui_obj(sc, 22, 227, 436, 138);
+    light_surface(card, 0xFAF9FC, 24);
+    lv_obj_t * title = lv_label_create(card);
+    lv_label_set_text(title, "保留最近使用应用的界面数量");
+    set_font(title, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(title, 22, 20);
+
+    static const char * const labels[5] = {"关闭", "1 个", "2 个", "3 个", "4 个"};
+    for (int i = 0; i < 5; i++) {
+        lv_obj_t * p = ui_obj(card, 18 + i * 81, 66, 75, 48);
+        light_surface(p, 0xEFEAF6, 20);
+        lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(p, dev_bg_apps_pick_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * lb = lv_label_create(p);
+        lv_label_set_text(lb, labels[i]);
+        set_font(lb, g_font_14);
+        lv_obj_center(lb);
+        g_dev_bg_pills[i] = p;
+        g_dev_bg_lbls[i] = lb;
+    }
+
+    lv_obj_t * st = ui_obj(sc, 22, 380, 436, 68);
+    light_surface(st, 0xFAF9FC, 24);
+    g_dev_bg_status_lbl = lv_label_create(st);
+    set_font(g_dev_bg_status_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_dev_bg_status_lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_dev_bg_status_lbl, 22, 24);
+    g_dev_bg_mem_lbl = lv_label_create(st);
+    set_font(g_dev_bg_mem_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_dev_bg_mem_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_opa(g_dev_bg_mem_lbl, 190, 0);
+    lv_obj_set_style_text_align(g_dev_bg_mem_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_dev_bg_mem_lbl, 260, 24);
+    lv_obj_set_width(g_dev_bg_mem_lbl, 154);
+
+    lv_obj_t * clr = ui_obj(sc, 22, 462, 436, 62);
+    light_surface(clr, 0xEFEAF6, 24);
+    lv_obj_set_style_bg_color(clr, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(clr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(clr, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(clr, dev_bg_apps_clear_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * cl = lv_label_create(clr);
+    lv_label_set_text(cl, "立即释放后台缓存界面");
+    set_font(cl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_center(cl);
+
+    lv_obj_t * note = lv_label_create(sc);
+    lv_label_set_text(note, "返回桌面时将挂起并保留最近应用的页面与滚动位置，再次进入可秒开（默认 2 个，3–4 个可用于压力测试）。启动浏览器、模拟器或视频播放器等重内存应用时将自动清退后台缓存。");
+    set_font(note, g_font_14);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note, 28, 540);
+    lv_obj_set_size(note, 424, 110);
+
+    dev_bg_apps_refresh();
 }
 
 static void build_dev_adb_page(void)
@@ -3511,102 +3980,169 @@ static void build_dev_adb_page(void)
 
 static void build_mtp_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("USB 声卡 / 文件传输");
+    lv_obj_t * sc = build_db_scroll_page("USB 行为");
 
-    lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
-    light_surface(card, 0xFAF9FC, 24);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card, mtp_dac_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * lbl = lv_label_create(card);
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    /* ADB lock banner (visible only when ADB debugging is active in Developer Options) */
+    g_mtp_adb_note = lv_obj_create(col);
+    lv_obj_remove_style_all(g_mtp_adb_note);
+    lv_obj_set_size(g_mtp_adb_note, 436, LV_SIZE_CONTENT);
+    light_surface(g_mtp_adb_note, 0xFBE9EB, 20);
+    lv_obj_set_style_pad_hor(g_mtp_adb_note, 18, 0);
+    lv_obj_set_style_pad_ver(g_mtp_adb_note, 14, 0);
+    lv_obj_t * adb_lbl = lv_label_create(g_mtp_adb_note);
+    lv_label_set_text(adb_lbl, "已在开发者选项中开启 ADB 调试，以下 USB 功能暂不可开启。");
+    set_font(adb_lbl, g_font_14);
+    lv_label_set_long_mode(adb_lbl, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(adb_lbl, 400);
+    lv_obj_set_style_text_color(adb_lbl, lv_color_hex(0xB3261E), 0);
+    lv_obj_add_flag(g_mtp_adb_note, LV_OBJ_FLAG_HIDDEN);
+
+    /* 1. USB 声卡 */
+    g_mtp_dac_card = lv_obj_create(col);
+    lv_obj_remove_style_all(g_mtp_dac_card);
+    lv_obj_set_size(g_mtp_dac_card, 436, 74);
+    light_surface(g_mtp_dac_card, 0xFAF9FC, 24);
+    lv_obj_add_flag(g_mtp_dac_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_mtp_dac_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_mtp_dac_card, mtp_dac_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl = lv_label_create(g_mtp_dac_card);
     lv_label_set_text(lbl, "USB 声卡");
     set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(lbl, 22, 18);
-    lv_obj_t * sub = lv_label_create(card);
-    lv_label_set_text(sub, "电脑音频从 R1 输出，本地播放停止");
-    set_font(sub, g_font_12);
-    lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(sub, 22, 48);
-    m3_switch_create(card, 362, 22, &g_mtp_dac_sw_track, &g_mtp_dac_sw_knob);
+    lv_obj_set_pos(lbl, 22, 21);
+    m3_switch_create(g_mtp_dac_card, 362, 21, &g_mtp_dac_sw_track, &g_mtp_dac_sw_knob);
 
-    lv_obj_t * card2 = ui_obj(sc, 22, 312, 436, 77);
-    light_surface(card2, 0xFAF9FC, 24);
-    lv_obj_add_flag(card2, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(card2, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card2, mtp_mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * lbl2 = lv_label_create(card2);
-    lv_label_set_text(lbl2, "MTP 文件传输");
-    set_font(lbl2, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(lbl2, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(lbl2, 22, 18);
-    lv_obj_t * sub2 = lv_label_create(card2);
-    lv_label_set_text(sub2, "电脑访问存储卡，不影响本地播放");
-    set_font(sub2, g_font_12);
-    lv_obj_set_style_text_color(sub2, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(sub2, 22, 48);
-    m3_switch_create(card2, 362, 22, &g_mtp_mtp_sw_track, &g_mtp_mtp_sw_knob);
-
-    lv_obj_t * st = ui_obj(sc, 22, 400, 436, 64);
-    light_surface(st, 0xFAF9FC, 24);
-    lv_obj_t * stl = lv_label_create(st);
-    lv_label_set_text(stl, "当前状态");
-    set_font(stl, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(stl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(stl, 22, 21);
-    g_mtp_status_lbl = lv_label_create(st);
-    lv_label_set_text(g_mtp_status_lbl, "未开启");
-    set_font(g_mtp_status_lbl, g_font_14);
-    lv_label_set_long_mode(g_mtp_status_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(g_mtp_status_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(g_mtp_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_mtp_status_lbl, 140, 21);
-    lv_obj_set_size(g_mtp_status_lbl, 274, 24);
-
-    lv_obj_t * rc = ui_obj(sc, 22, 476, 436, 140);
-    light_surface(rc, 0xFAF9FC, 24);
-    lv_obj_t * rl = lv_label_create(rc);
+    /* Expandable sub-row: USB 声卡采样率 (shown ONLY when USB 声卡 is enabled!) */
+    g_mtp_rate_row = lv_obj_create(col);
+    lv_obj_remove_style_all(g_mtp_rate_row);
+    lv_obj_set_size(g_mtp_rate_row, 436, 68);
+    light_surface(g_mtp_rate_row, 0xFAF9FC, 24);
+    lv_obj_set_style_bg_color(g_mtp_rate_row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_set_style_clip_corner(g_mtp_rate_row, true, 0);
+    lv_obj_clear_flag(g_mtp_rate_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_mtp_rate_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_mtp_rate_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_mtp_rate_row, mtp_rate_open_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * rl = lv_label_create(g_mtp_rate_row);
     lv_label_set_text(rl, "USB 声卡采样率");
     set_font(rl, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(rl, 22, 14);
-    lv_obj_t * rn = lv_label_create(rc);
-    lv_label_set_text(rn, "重新开启生效");
-    set_font(rn, g_font_12);
-    lv_obj_set_style_text_color(rn, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_text_align(rn, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(rn, 220, 16);
-    lv_obj_set_size(rn, 194, 20);
-    static const char * const rate_labels[SHELF_MTP_RATE_COUNT] = {
-        "44.1k", "48k", "88.2k", "96k", "176.4k", "192k", "352.8k", "384k"
-    };
-    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
-        int r = i / 4;
-        int c = i % 4;
-        lv_obj_t * pill = ui_obj(rc, 16 + c * 102, 48 + r * 46, 94, 36);
-        light_surface(pill, LIGHT_SURFACE, 18);
-        lv_obj_add_flag(pill, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(pill, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_add_event_cb(pill, mtp_rate_cb, LV_EVENT_SHORT_CLICKED,
-                            (void *) (intptr_t) i);
-        lv_obj_t * pl = lv_label_create(pill);
-        lv_label_set_text(pl, rate_labels[i]);
-        set_font(pl, g_font_14);
-        lv_obj_center(pl);
-        g_mtp_rate_pills[i] = pill;
-        g_mtp_rate_lbls[i] = pl;
-    }
+    lv_obj_set_pos(rl, 22, 22);
+    g_mtp_rate_val_lbl = lv_label_create(g_mtp_rate_row);
+    set_font(g_mtp_rate_val_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_mtp_rate_val_lbl, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_text_align(g_mtp_rate_val_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_mtp_rate_val_lbl, 270, 23);
+    lv_obj_set_size(g_mtp_rate_val_lbl, 120, 22);
+    lv_obj_t * rch = light_icon(g_mtp_rate_row, "chevron_right", 400, 22, 24);
+    lv_obj_set_style_opa(rch, 150, 0);
 
-    lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "两个开关可单独或同时开启。USB 声卡：电脑音频从 R1 输出，本地播放停止；MTP 文件传输：电脑访问存储卡，不影响本地播放。USB 声卡模式下，R1 的播放/上一曲/下一曲键会控制电脑媒体。切换模式时 USB 会重新枚举。采样率按音源选择，重新开启生效。USB OTG 外接存储、ADB 和大容量存储暂不可用。");
-    set_font(hint, g_font_14);
-    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(hint, 28, 636);
-    lv_obj_set_size(hint, 424, 150);
+    /* 2. MTP 文件传输 */
+    g_mtp_mtp_card = lv_obj_create(col);
+    lv_obj_remove_style_all(g_mtp_mtp_card);
+    lv_obj_set_size(g_mtp_mtp_card, 436, 74);
+    light_surface(g_mtp_mtp_card, 0xFAF9FC, 24);
+    lv_obj_add_flag(g_mtp_mtp_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_mtp_mtp_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_mtp_mtp_card, mtp_mtp_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl2 = lv_label_create(g_mtp_mtp_card);
+    lv_label_set_text(lbl2, "MTP 文件传输");
+    set_font(lbl2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(lbl2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(lbl2, 22, 21);
+    m3_switch_create(g_mtp_mtp_card, 362, 21, &g_mtp_mtp_sw_track, &g_mtp_mtp_sw_knob);
+
+    /* Outside-card note below USB 声卡 & MTP 文件传输 */
+    lv_obj_t * note = lv_label_create(col);
+    lv_label_set_text(note, "切换 USB 声卡时，MTP 文件传输会暂时中断。");
+    set_font(note, g_font_14);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(note, 424);
+    lv_obj_set_style_pad_left(note, 6, 0);
+    lv_obj_set_style_pad_bottom(note, 8, 0);
+
+    /* 3. USB OTG 存储开关 */
+    g_mtp_otg_card = lv_obj_create(col);
+    lv_obj_remove_style_all(g_mtp_otg_card);
+    lv_obj_set_size(g_mtp_otg_card, 436, 74);
+    light_surface(g_mtp_otg_card, 0xFAF9FC, 24);
+    lv_obj_add_flag(g_mtp_otg_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_mtp_otg_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_mtp_otg_card, mtp_otg_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * lbl3 = lv_label_create(g_mtp_otg_card);
+    lv_label_set_text(lbl3, "USB OTG 存储");
+    set_font(lbl3, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(lbl3, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(lbl3, 22, 21);
+    m3_switch_create(g_mtp_otg_card, 362, 21, &g_mtp_otg_sw_track, &g_mtp_otg_sw_knob);
+
+    lv_obj_t * onote = lv_label_create(col);
+    lv_label_set_text(onote, "开启后支持接入 FAT32 / exFAT 外接 U 盘与移动硬盘，挂载后可在「文件」中浏览。");
+    set_font(onote, g_font_14);
+    lv_label_set_long_mode(onote, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(onote, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(onote, 424);
+    lv_obj_set_style_pad_left(onote, 6, 0);
 
     g_mtp_sig = 0;
     mtp_refresh_ui(true);
+}
+
+static void build_usb_dac_rate_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("USB 声卡采样率");
+
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    for (int i = 0; i < SHELF_MTP_RATE_COUNT; i++) {
+        lv_obj_t * row = lv_obj_create(col);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 436, 68);
+        light_surface(row, 0xFAF9FC, 24);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(row, mtp_rate_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+
+        char rbuf[24];
+        usb_dac_rate_text(shelf_mtp_rates[i], rbuf, sizeof(rbuf));
+        lv_obj_t * tl = lv_label_create(row);
+        lv_label_set_text(tl, rbuf);
+        set_font(tl, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(tl, 24, 22);
+
+        m3_radio_create(row, 392, 23, &g_mtp_rate_radios[i], &g_mtp_rate_dots[i]);
+        g_mtp_rate_pills[i] = row;
+    }
+
+    lv_obj_t * note = lv_label_create(col);
+    lv_label_set_text(note, "更改采样率将在下次重新启用 USB 声卡时生效。");
+    set_font(note, g_font_14);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(note, 424);
+    lv_obj_set_style_pad_left(note, 6, 0);
+    lv_obj_set_style_pad_top(note, 6, 0);
+
+    usb_dac_rate_refresh();
 }
 
 static void build_storage_page(void)
@@ -3615,42 +4151,26 @@ static void build_storage_page(void)
 
     lv_obj_t * card = ui_obj(sc, 22, 227, 436, 77);
     light_surface(card, 0xFAF9FC, 24);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED),
+                              LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card, storage_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(card, storage_enter_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * lbl = lv_label_create(card);
     lv_label_set_text(lbl, "开启大容量存储");
     set_font(lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(lbl, 22, 22);
-    m3_switch_create(card, 362, 22, &g_storage_sw_track, &g_storage_sw_knob);
-
-    lv_obj_t * st = ui_obj(sc, 22, 320, 436, 64);
-    light_surface(st, 0xFAF9FC, 24);
-    lv_obj_t * stl = lv_label_create(st);
-    lv_label_set_text(stl, "当前状态");
-    set_font(stl, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(stl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(stl, 22, 21);
-    g_storage_status_lbl = lv_label_create(st);
-    lv_label_set_text(g_storage_status_lbl, "未开启");
-    set_font(g_storage_status_lbl, g_font_14);
-    lv_label_set_long_mode(g_storage_status_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(g_storage_status_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(g_storage_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_storage_status_lbl, 140, 21);
-    lv_obj_set_size(g_storage_status_lbl, 274, 24);
+    lv_obj_t * ch = light_icon(card, "chevron_right", 396, 26, 24);
+    lv_obj_set_style_opa(ch, 160, 0);
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "U 盘模式：开启后 R1 会作为 U 盘连接电脑，期间无法播放本机音乐，OTG 外接存储、ADB 和 USB 文件传输暂不可用。请先在电脑上安全弹出，再关闭此开关。");
+    lv_label_set_text(hint, "开启大容量存储后，根系统会直接卸载存储卡，并将其挂载到电脑上。此阶段操作系统会出现未知问题。");
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(hint, 28, 404);
-    lv_obj_set_size(hint, 424, 88);
-
-    g_storage_sig = 0;
-    storage_refresh_ui(true);
+    lv_obj_set_pos(hint, 28, 322);
+    lv_obj_set_size(hint, 424, 72);
 }
 
 static void personalize_open_cb(lv_event_t * e)
@@ -3851,40 +4371,43 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(ws, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(ws, 18, 212);
 
-    /* Left Bottom (x=22, y=508, w=210, h=194): Default Album Cover live toggle preview */
-    bool gray_ph = shelf_ui_cover_placeholder() == SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL;
-    lv_obj_t * c_ph = ui_obj(sc, 22, 508, 210, 194);
-    light_surface(c_ph, 0xFAF9FC, 26);
-    lv_obj_add_flag(c_ph, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(c_ph, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(c_ph, personalize_ph_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    /* Left Bottom (x=22, y=508, w=210, h=194): Control Center Style live card */
+    lv_obj_t * c_cc = ui_obj(sc, 22, 508, 210, 194);
+    light_surface(c_cc, 0xFAF9FC, 26);
+    lv_obj_add_flag(c_cc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(c_cc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(c_cc, personalize_open_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) PAGE_CC_STYLE);
 
-    lv_obj_t * pbox = ui_obj(c_ph, 59, 18, 92, 92);
-    lv_obj_clear_flag(pbox, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(pbox, lv_color_hex(gray_ph ? 0xE6E4EC : 0x7A5BC7), 0);
-    lv_obj_set_style_bg_opa(pbox, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(pbox, 20, 0);
-    if (gray_ph) {
-        lv_obj_t * pic = shelf_icon_create(pbox, "music_note", 28, 28, 36);
-        lv_obj_set_style_image_recolor(pic, lv_color_hex(0x9A95A8), 0);
-        lv_obj_set_style_image_recolor_opa(pic, LV_OPA_COVER, 0);
-    } else {
-        lv_obj_t * pg = lv_label_create(pbox);
-        lv_label_set_text(pg, "音");
-        set_font(pg, g_font_40 ? g_font_40 : g_font_30);
-        lv_obj_set_style_text_color(pg, lv_color_white(), 0);
-        lv_obj_center(pg);
-    }
-    lv_obj_t * pht = lv_label_create(c_ph);
-    lv_label_set_text(pht, "默认专辑封面");
-    set_font(pht, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(pht, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(pht, 18, 126);
-    lv_obj_t * phs = lv_label_create(c_ph);
-    lv_label_set_text(phs, gray_ph ? "灰白简约 · 点击切换" : "彩色首字 · 点击切换");
-    set_font(phs, g_font_12);
-    lv_obj_set_style_text_color(phs, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_pos(phs, 18, 158);
+    lv_obj_t * cc_prev = ui_obj(c_cc, 16, 16, 178, 96);
+    lv_obj_clear_flag(cc_prev, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(cc_prev, LIGHT_SURFACE, 20);
+    lv_obj_t * ct1 = ui_obj(cc_prev, 14, 14, 70, 26);
+    lv_obj_clear_flag(ct1, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(ct1, LIGHT_PRIMARY, 12);
+    lv_obj_t * ct2 = ui_obj(cc_prev, 94, 14, 70, 26);
+    lv_obj_clear_flag(ct2, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(ct2, LIGHT_SELECTED, 12);
+    lv_obj_t * cbr = ui_obj(cc_prev, 14, 52, 150, 16);
+    lv_obj_clear_flag(cbr, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(cbr, 0xE6E0F0, 8);
+    lv_obj_t * cbrf = ui_obj(cbr, 0, 0, 96, 16);
+    lv_obj_clear_flag(cbrf, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(cbrf, LIGHT_PRIMARY, 8);
+    lv_obj_t * cdot = ui_obj(cc_prev, 68, 76, 42, 6);
+    lv_obj_clear_flag(cdot, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(cdot, 0xCFC7DD, 3);
+
+    lv_obj_t * cc_t = lv_label_create(c_cc);
+    lv_label_set_text(cc_t, "控制中心样式");
+    set_font(cc_t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(cc_t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(cc_t, 18, 126);
+    lv_obj_t * cc_s = lv_label_create(c_cc);
+    lv_label_set_text(cc_s, shelf_ui_cc_style() == SHELF_CC_STYLE_SPLIT ? "分离式" : "合并式");
+    set_font(cc_s, g_font_12);
+    lv_obj_set_style_text_color(cc_s, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_pos(cc_s, 18, 158);
 
     /* Full-width bottom waterfall card (x=22, y=718, w=436, h=154): Lyrics settings */
     lv_obj_t * c_lyr = ui_obj(sc, 22, 718, 436, 154);
@@ -3958,36 +4481,146 @@ static void build_personalize_page(void)
     lv_obj_set_style_image_recolor(lyr_ch, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_image_recolor_opa(lyr_ch, LV_OPA_COVER, 0);
 
-    /* Full-width "More" entry: desktop opacity/blur + desktop icons. */
-    lv_obj_t * c_more = ui_obj(sc, 22, 888, 436, 112);
+    /* Full-width "More" entry: desktop blur + hide app names (no leading icon). */
+    lv_obj_t * c_more = ui_obj(sc, 22, 888, 436, 108);
     light_surface(c_more, 0xFAF9FC, 26);
     lv_obj_add_flag(c_more, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_more, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(c_more, personalize_open_cb, LV_EVENT_SHORT_CLICKED,
                         (void *) (intptr_t) PAGE_PERSONALIZE_MORE);
-    lv_obj_t * m_ic = ui_obj(c_more, 16, 28, 56, 56);
-    lv_obj_clear_flag(m_ic, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(m_ic, lv_color_hex(SETTINGS_COLOR_DB), 0);
-    lv_obj_set_style_bg_opa(m_ic, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(m_ic, 18, 0);
-    lv_obj_t * m_ic_img = shelf_icon_create(m_ic, "palette", 14, 14, 28);
-    lv_obj_set_style_image_recolor(m_ic_img, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_image_recolor_opa(m_ic_img, LV_OPA_COVER, 0);
     lv_obj_t * m_t = lv_label_create(c_more);
     lv_label_set_text(m_t, "更多");
     set_font(m_t, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(m_t, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(m_t, 88, 28);
+    lv_obj_set_pos(m_t, 24, 24);
     lv_obj_t * m_s = lv_label_create(c_more);
-    lv_label_set_text(m_s, "桌面效果 / 图标显示");
+    lv_label_set_text(m_s, "桌面模糊 / 隐藏应用名称");
     set_font(m_s, g_font_14 ? g_font_14 : g_font_12);
     lv_obj_set_style_text_color(m_s, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_pos(m_s, 88, 64);
-    lv_obj_t * m_ch = shelf_icon_create(c_more, "chevron_right", 396, 44, 24);
+    lv_obj_set_pos(m_s, 24, 62);
+    lv_obj_t * m_ch = shelf_icon_create(c_more, "chevron_right", 396, 42, 24);
     lv_obj_set_style_image_recolor(m_ch, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_image_recolor_opa(m_ch, LV_OPA_COVER, 0);
 
-    ui_obj(sc, 0, 1016, 1, 48);
+    ui_obj(sc, 0, 1020, 1, 48);
+}
+
+static void cc_style_pick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int style = (int) (intptr_t) lv_event_get_user_data(e);
+    shelf_ui_set_cc_style(style);
+    g_nav_reverse = false;
+    g_page = -1;
+    request_page(PAGE_CC_STYLE);
+}
+
+static void build_cc_style_card(lv_obj_t * parent, int x, int y, int style,
+                                const char * title, const char * desc, bool selected)
+{
+    lv_obj_t * card = ui_obj(parent, x, y, 210, 344);
+    light_surface(card, selected ? 0xF1EAFA : 0xFAF9FC, 26);
+    lv_obj_set_style_border_width(card, selected ? 2 : 1, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(selected ? LIGHT_PRIMARY : 0xE6E0F0), 0);
+    lv_obj_set_style_border_opa(card, LV_OPA_COVER, 0);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, cc_style_pick_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) style);
+
+    /* Miniature phone frame illustration */
+    lv_obj_t * phone = ui_obj(card, 27, 18, 156, 206);
+    light_surface(phone, 0xEAE4F3, 20);
+    lv_obj_set_style_border_width(phone, 2, 0);
+    lv_obj_set_style_border_color(phone, lv_color_hex(0xD3C9E2), 0);
+    lv_obj_set_style_border_opa(phone, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(phone, LV_OBJ_FLAG_CLICKABLE);
+
+    if (style == SHELF_CC_STYLE_MERGED) {
+        /* 2x2 quick tiles + brightness + notification card */
+        for (int r = 0; r < 2; r++) {
+            for (int c = 0; c < 2; c++) {
+                lv_obj_t * tl = ui_obj(phone, 12 + c * 68, 16 + r * 30, 62, 22);
+                light_surface(tl, (r == 0 && c == 0) ? LIGHT_PRIMARY : 0xD6CEE4, 11);
+                lv_obj_clear_flag(tl, LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+        lv_obj_t * br = ui_obj(phone, 12, 82, 132, 16);
+        light_surface(br, 0xD6CEE4, 8);
+        lv_obj_t * brf = ui_obj(br, 0, 0, 86, 16);
+        light_surface(brf, LIGHT_PRIMARY, 8);
+        lv_obj_clear_flag(br, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(brf, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t * nf = ui_obj(phone, 12, 110, 132, 80);
+        light_surface(nf, 0xFFFFFF, 14);
+        lv_obj_clear_flag(nf, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t * n1 = ui_obj(nf, 12, 16, 56, 8);
+        light_surface(n1, 0xD6CEE4, 4);
+        lv_obj_t * n2 = ui_obj(nf, 12, 34, 100, 8);
+        light_surface(n2, 0xE7E1F0, 4);
+        lv_obj_t * n3 = ui_obj(nf, 12, 50, 84, 8);
+        light_surface(n3, 0xE7E1F0, 4);
+    } else {
+        /* Split top pull bar: Left Notifications | Right Control Center */
+        lv_obj_t * lp = ui_obj(phone, 12, 12, 60, 4);
+        light_surface(lp, 0xB8AEC9, 2);
+        lv_obj_t * rp = ui_obj(phone, 84, 12, 60, 4);
+        light_surface(rp, LIGHT_PRIMARY, 2);
+
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 2; c++) {
+                lv_obj_t * tl = ui_obj(phone, 12 + c * 68, 26 + r * 30, 62, 22);
+                bool hi = (r == 0 && c == 0) || (r == 1 && c == 1);
+                light_surface(tl, hi ? LIGHT_PRIMARY : 0xD6CEE4, 11);
+                lv_obj_clear_flag(tl, LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+        lv_obj_t * br = ui_obj(phone, 12, 168, 132, 18);
+        light_surface(br, 0xD6CEE4, 9);
+        lv_obj_t * brf = ui_obj(br, 0, 0, 92, 18);
+        light_surface(brf, LIGHT_PRIMARY, 9);
+        lv_obj_clear_flag(br, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(brf, LV_OBJ_FLAG_CLICKABLE);
+    }
+
+    lv_obj_t * tl = lv_label_create(card);
+    lv_label_set_text(tl, title);
+    set_font(tl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(tl, lv_color_hex(selected ? LIGHT_PRIMARY : LIGHT_INK), 0);
+    lv_obj_set_pos(tl, 18, 240);
+
+    if (selected) {
+        lv_obj_t * tag = ui_obj(card, 146, 244, 48, 22);
+        light_surface(tag, LIGHT_PRIMARY, 11);
+        lv_obj_clear_flag(tag, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t * tagl = lv_label_create(tag);
+        lv_label_set_text(tagl, "当前");
+        set_font(tagl, g_font_12);
+        lv_obj_set_style_text_color(tagl, lv_color_white(), 0);
+        lv_obj_center(tagl);
+    }
+
+    lv_obj_t * dl = lv_label_create(card);
+    lv_label_set_text(dl, desc);
+    set_font(dl, g_font_12);
+    lv_label_set_long_mode(dl, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(dl, 174);
+    lv_obj_set_style_text_color(dl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(dl, 18, 276);
+}
+
+static void build_cc_style_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("控制中心样式");
+    int cur = shelf_ui_cc_style();
+    build_cc_style_card(sc, 22, 224, SHELF_CC_STYLE_MERGED, "合并式",
+                        "控制块与通知同页显示，继续下拉展开全屏控制中心",
+                        cur == SHELF_CC_STYLE_MERGED);
+    build_cc_style_card(sc, 248, 224, SHELF_CC_STYLE_SPLIT, "分离式",
+                        "屏幕左侧下拉进入通知，右侧下拉直达全屏控制中心",
+                        cur == SHELF_CC_STYLE_SPLIT);
+    ui_obj(sc, 0, 592, 1, 48);
 }
 
 static void more_refresh_ui(bool animate)
@@ -3996,9 +4629,9 @@ static void more_refresh_ui(bool animate)
     g_more_ui_updating = true;
     bool opa = shelf_ui_desktop_opa_enabled();
     int blur = shelf_ui_desktop_blur();
-    bool icons = shelf_ui_desktop_icons_enabled();
+    bool hide_lbls = shelf_ui_hide_app_labels();
     m3_switch_set(g_desktop_opa_track, g_desktop_opa_knob, opa);
-    m3_switch_set(g_desktop_icons_track, g_desktop_icons_knob, icons);
+    m3_switch_set(g_hide_labels_track, g_hide_labels_knob, hide_lbls);
     if (g_desktop_blur_panel) m3_expand_animate(g_desktop_blur_panel, opa, 118, animate);
     if (g_desktop_blur_slider) lv_slider_set_value(g_desktop_blur_slider, blur, LV_ANIM_OFF);
     if (g_desktop_blur_value) {
@@ -4022,21 +4655,27 @@ static void more_blur_cb(lv_event_t * e)
 {
     if (g_more_ui_updating || !g_desktop_blur_slider) return;
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_VALUE_CHANGED) {
-        shelf_ui_set_desktop_blur((int) lv_slider_get_value(g_desktop_blur_slider));
-        more_refresh_ui(false);
-    } else if (code == LV_EVENT_RELEASED) {
+    int v = (int) lv_slider_get_value(g_desktop_blur_slider);
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    if (g_desktop_blur_value) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d%%", v);
+        lv_label_set_text(g_desktop_blur_value, buf);
+    }
+    if (code == LV_EVENT_RELEASED) {
+        shelf_ui_set_desktop_blur(v);
         shelf_ui_refresh_wallpaper();
     }
 }
 
-static void more_icons_toggle_cb(lv_event_t * e)
+static void more_hide_labels_toggle_cb(lv_event_t * e)
 {
     (void) e;
     if (g_more_ui_updating) return;
-    shelf_ui_set_desktop_icons_enabled(!shelf_ui_desktop_icons_enabled());
+    shelf_ui_set_hide_app_labels(!shelf_ui_hide_app_labels());
     more_refresh_ui(true);
-    shelf_ui_refresh_desktop_icons();
+    shelf_ui_refresh_app_labels();
 }
 
 static void build_personalize_more_page(void)
@@ -4087,22 +4726,22 @@ static void build_personalize_more_page(void)
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
 
     volume_section_build(col, "图标");
-    lv_obj_t * icons = lv_obj_create(col);
-    lv_obj_remove_style_all(icons);
-    lv_obj_set_size(icons, 436, 74);
-    light_surface(icons, 0xFAF9FC, 24);
-    lv_obj_add_flag(icons, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(icons, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(icons, more_icons_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * i_title = lv_label_create(icons);
-    lv_label_set_text(i_title, "显示桌面图标");
+    lv_obj_t * lbl_card = lv_obj_create(col);
+    lv_obj_remove_style_all(lbl_card);
+    lv_obj_set_size(lbl_card, 436, 74);
+    light_surface(lbl_card, 0xFAF9FC, 24);
+    lv_obj_add_flag(lbl_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(lbl_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(lbl_card, more_hide_labels_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * i_title = lv_label_create(lbl_card);
+    lv_label_set_text(i_title, "隐藏应用名称");
     set_font(i_title, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(i_title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(i_title, 22, 21);
-    m3_switch_create(icons, 362, 21, &g_desktop_icons_track, &g_desktop_icons_knob);
+    m3_switch_create(lbl_card, 362, 21, &g_hide_labels_track, &g_hide_labels_knob);
 
     lv_obj_t * inote = lv_label_create(col);
-    lv_label_set_text(inote, "隐藏桌面应用图标；底部 Dock 仍保留，方便继续打开应用。");
+    lv_label_set_text(inote, "开启后隐藏桌面图标下方的应用名称，呈现更简洁的桌面视觉。");
     set_font(inote, g_font_12);
     lv_label_set_long_mode(inote, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(inote, 424);
@@ -4165,9 +4804,9 @@ static void time_page_refresh(bool animate)
     if (g_time_hero_date) {
         char dbuf[128];
         if (tm.tm_year + 1900 < 2020) {
-            snprintf(dbuf, sizeof(dbuf), "等待校准时间 · %s", r ? r->offset : "UTC+8");
+            snprintf(dbuf, sizeof(dbuf), "等待校准时间  %s", r ? r->offset : "UTC+8");
         } else {
-            snprintf(dbuf, sizeof(dbuf), "%04d年%d月%d日 %s · %s",
+            snprintf(dbuf, sizeof(dbuf), "%04d年%d月%d日 %s  %s",
                      tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                      wdays[tm.tm_wday % 7], r ? r->offset : "UTC+8");
         }
@@ -4206,7 +4845,7 @@ static void time_page_refresh(bool animate)
     }
     if (g_time_zone_sub && r) {
         char zbuf[128];
-        snprintf(zbuf, sizeof(zbuf), "%s · %s", r->label, r->offset);
+        snprintf(zbuf, sizeof(zbuf), "%s  %s", r->label, r->offset);
         lv_label_set_text(g_time_zone_sub, zbuf);
     }
 }
@@ -4458,7 +5097,10 @@ static void tman_save_cb(lv_event_t * e)
         if (shelf_time_auto_ntp_get()) shelf_time_auto_ntp_set(false);
         shelf_ui_toast("系统时间已保存", 1600);
         g_nav_reverse = true;
-        request_page(nav_pop(PAGE_REGION));
+        int prev_scroll = -1;
+        int prev_page = nav_pop(&prev_scroll);
+        g_restore_scroll_y = prev_scroll;
+        request_page(prev_page >= 0 ? prev_page : PAGE_REGION);
     } else {
         shelf_ui_toast("设置时间失败", 1600);
     }
@@ -4614,7 +5256,7 @@ static void build_timezone_list_page(void)
         lv_obj_set_pos(title, 20, 12);
         lv_obj_set_width(title, 356);
         char sub[96];
-        snprintf(sub, sizeof(sub), "%s · %s", r->offset, r->zone);
+        snprintf(sub, sizeof(sub), "%s  %s", r->offset, r->zone);
         lv_obj_t * sub_l = lv_label_create(row);
         lv_label_set_text(sub_l, sub);
         set_font(sub_l, g_font_12);
@@ -4955,22 +5597,33 @@ static void build_ui_transition_page(void)
 static void build_play_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("回放增益");
-
-    lv_obj_t * sec = lv_label_create(sc);
-    lv_label_set_text(sec, "ReplayGain 音量平衡");
-    set_font(sec, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(sec, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(sec, 28, 218);
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 220);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
     int sel = 0;
+    float preamp = 0.0f, untagged = 0.0f;
+    g_rgain_clip_on = true;
     shelf_audio_state_t st;
     if (shelf_audio_read_state(&st)) {
         for (int i = 0; i < 3; i++)
             if (strcmp(st.rgain, g_rgain_keys[i]) == 0) sel = i;
+        preamp = st.rgain_preamp;
+        untagged = st.rgain_untagged;
+        g_rgain_clip_on = st.rgain_clip;
     }
 
+    volume_section_build(col, "增益模式");
+
     for (int i = 0; i < 3; i++) {
-        lv_obj_t * row = ui_obj(sc, 22, 266 + i * 94, 436, 82);
+        lv_obj_t * row = lv_obj_create(col);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 436, 68);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_set_style_bg_color(row, lv_color_hex(i == sel ? LIGHT_SELECTED : 0xFAF9FC), 0);
@@ -4984,32 +5637,77 @@ static void build_play_page(void)
         lv_label_set_text(title, g_rgain_titles[i]);
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(title, 22, 12);
+        lv_obj_set_pos(title, 22, 22);
 
-        lv_obj_t * sub = lv_label_create(row);
-        lv_label_set_text(sub, g_rgain_subs[i]);
-        set_font(sub, g_font_12);
-        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_pos(sub, 22, 46);
-        lv_obj_set_size(sub, 344, 18);
-
-        lv_obj_t * mark = lv_label_create(row);
-        lv_label_set_text(mark, "已选");
-        set_font(mark, g_font_12);
-        lv_obj_set_style_text_color(mark, lv_color_hex(LIGHT_PRIMARY), 0);
-        lv_obj_set_style_text_opa(mark, i == sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_pos(mark, 382, 32);
-        g_rgain_marks[i] = mark;
+        m3_radio_create(row, 392, 23, &g_rgain_radios[i], &g_rgain_dots[i]);
+        m3_radio_set(g_rgain_radios[i], g_rgain_dots[i], i == sel);
     }
 
-    lv_obj_t * desc = lv_label_create(sc);
-    lv_label_set_text(desc, "按文件标签自动调整播放音量，保持曲目与专辑间响度一致。");
-    set_font(desc, g_font_14);
+    /* Expandable DSP level panel (Preamp, Untagged compensation, Peak clipping guard) */
+    g_rgain_adv_panel = lv_obj_create(col);
+    lv_obj_remove_style_all(g_rgain_adv_panel);
+    lv_obj_set_size(g_rgain_adv_panel, 436, 342);
+    lv_obj_set_flex_flow(g_rgain_adv_panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(g_rgain_adv_panel, 12, 0);
+    lv_obj_set_style_clip_corner(g_rgain_adv_panel, true, 0);
+    lv_obj_clear_flag(g_rgain_adv_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * clip_row = lv_obj_create(g_rgain_adv_panel);
+    lv_obj_remove_style_all(clip_row);
+    lv_obj_set_size(clip_row, 436, 74);
+    light_surface(clip_row, 0xFAF9FC, 24);
+    lv_obj_add_flag(clip_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(clip_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(clip_row, rgain_clip_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * cl_t = lv_label_create(clip_row);
+    lv_label_set_text(cl_t, "防止削波");
+    set_font(cl_t, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(cl_t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(cl_t, 22, 24);
+    m3_switch_create(clip_row, 362, 21, &g_rgain_clip_track, &g_rgain_clip_knob);
+    m3_switch_set(g_rgain_clip_track, g_rgain_clip_knob, g_rgain_clip_on);
+
+    lv_obj_t * pre_card = lv_obj_create(g_rgain_adv_panel);
+    lv_obj_remove_style_all(pre_card);
+    lv_obj_set_size(pre_card, 436, 118);
+    light_surface(pre_card, 0xFAF9FC, 24);
+    volume_slider_content(pre_card, "前置增益 (Preamp)",
+                          &g_rgain_preamp_slider, &g_rgain_preamp_val,
+                          rgain_preamp_cb);
+    lv_slider_set_range(g_rgain_preamp_slider, -24, 24);
+    lv_slider_set_value(g_rgain_preamp_slider, (int32_t) (preamp * 2.0f), LV_ANIM_OFF);
+    lv_obj_add_event_cb(g_rgain_preamp_slider, rgain_preamp_cb, LV_EVENT_RELEASED, NULL);
+    {
+        char vb[24];
+        snprintf(vb, sizeof(vb), "%+.1f dB", (double) preamp);
+        lv_label_set_text(g_rgain_preamp_val, vb);
+    }
+
+    lv_obj_t * unt_card = lv_obj_create(g_rgain_adv_panel);
+    lv_obj_remove_style_all(unt_card);
+    lv_obj_set_size(unt_card, 436, 118);
+    light_surface(unt_card, 0xFAF9FC, 24);
+    volume_slider_content(unt_card, "无标签曲目补偿",
+                          &g_rgain_untag_slider, &g_rgain_untag_val,
+                          rgain_untag_cb);
+    lv_slider_set_range(g_rgain_untag_slider, -24, 12);
+    lv_slider_set_value(g_rgain_untag_slider, (int32_t) (untagged * 2.0f), LV_ANIM_OFF);
+    lv_obj_add_event_cb(g_rgain_untag_slider, rgain_untag_cb, LV_EVENT_RELEASED, NULL);
+    {
+        char vb[24];
+        snprintf(vb, sizeof(vb), "%+.1f dB", (double) untagged);
+        lv_label_set_text(g_rgain_untag_val, vb);
+    }
+
+    m3_expand_animate(g_rgain_adv_panel, sel != 0, 342, false);
+
+    lv_obj_t * desc = lv_label_create(col);
+    lv_label_set_text(desc, "依据 ReplayGain 与 Opus R128 响度元数据，在 PCM 数字链路前端执行高精度浮点电平匹配，抚平不同曲目与专辑间的响度落差，同时保留原始硬件音量级。");
+    set_font(desc, g_font_12);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(desc, 424);
+    lv_obj_set_style_pad_left(desc, 6, 0);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(desc, 28, 558);
-    lv_obj_set_size(desc, 424, 48);
 }
 
 static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
@@ -5029,11 +5727,16 @@ static void app_settings_create(lv_obj_t * parent, const shelf_app_t * app)
     for (int i = 0; i < 3; i++) {
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
+        g_rgain_radios[i] = NULL;
+        g_rgain_dots[i] = NULL;
     }
     for (int i = 0; i < 3; i++) {
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_output_title_lbls[i] = NULL;
+        g_output_radios[i] = NULL;
+        g_output_dots[i] = NULL;
     }
     for (int i = 0; i < 2; i++) {
         g_artist_rows[i] = NULL;
@@ -5085,11 +5788,16 @@ static void app_settings_destroy(void)
     for (int i = 0; i < 3; i++) {
         g_rgain_rows[i] = NULL;
         g_rgain_marks[i] = NULL;
+        g_rgain_radios[i] = NULL;
+        g_rgain_dots[i] = NULL;
     }
     for (int i = 0; i < 3; i++) {
         g_output_rows[i] = NULL;
         g_output_marks[i] = NULL;
         g_output_subs[i] = NULL;
+        g_output_title_lbls[i] = NULL;
+        g_output_radios[i] = NULL;
+        g_output_dots[i] = NULL;
     }
     for (int i = 0; i < 2; i++) {
         g_artist_rows[i] = NULL;
@@ -5956,16 +6664,30 @@ static void build_persist_app_page(void)
 
         bool on = it->get_enabled ? it->get_enabled() : true;
         int lim = it->get_limit ? it->get_limit() : 0;
-        char sub[64];
-        if (!on) snprintf(sub, sizeof(sub), "已关闭");
-        else if (lim > 0) snprintf(sub, sizeof(sub), "已开启 · 上限 %d %s",
-                                   lim, it->limit_unit ? it->limit_unit : "条");
-        else snprintf(sub, sizeof(sub), "已开启");
-        lv_obj_t * s = lv_label_create(row);
-        lv_label_set_text(s, sub);
-        set_font(s, g_font_14 ? g_font_14 : g_font_12);
-        lv_obj_set_style_text_color(s, lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
-        lv_obj_set_pos(s, 22, 50);
+        lv_obj_t * s_row = lv_obj_create(row);
+        lv_obj_remove_style_all(s_row);
+        lv_obj_set_pos(s_row, 22, 50);
+        lv_obj_set_size(s_row, 356, 22);
+        lv_obj_set_flex_flow(s_row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(s_row, 12, 0);
+        lv_obj_clear_flag(s_row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(s_row, LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_t * s_st = lv_label_create(s_row);
+        lv_label_set_text(s_st, on ? "已开启" : "已关闭");
+        set_font(s_st, g_font_14 ? g_font_14 : g_font_12);
+        lv_obj_set_style_text_color(s_st, lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+
+        if (on && lim > 0) {
+            char lbuf[48];
+            snprintf(lbuf, sizeof(lbuf), "上限 %d %s",
+                     lim, it->limit_unit ? it->limit_unit : "条");
+            lv_obj_t * s_lim = lv_label_create(s_row);
+            lv_label_set_text(s_lim, lbuf);
+            set_font(s_lim, g_font_14 ? g_font_14 : g_font_12);
+            lv_obj_set_style_text_color(s_lim, lv_color_hex(LIGHT_MUTED), 0);
+            lv_obj_set_style_text_opa(s_lim, 165, 0);
+        }
 
         lv_obj_t * ch = shelf_icon_create(row, "chevron_right", 394, 30, 24);
         lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
@@ -6494,25 +7216,23 @@ static void wifi_refresh_ui(bool force)
     bool show_on = g_wifi_pending ? g_wifi_pending_target : st.enabled;
     m3_switch_set_state(g_wifi_sw_track, g_wifi_sw_knob, show_on, busy);
     m3_spinner_set_visible(g_wifi_spinner, busy);
+    m3_spinner_set_visible(g_wifi_scan_spinner, st.enabled && st.scanning);
 
     if (g_wifi_status_lbl) {
         char buf[160];
         if (st.associated) {
-            if (st.ip[0])
-                snprintf(buf, sizeof(buf), "已连接 %s · IP %s", st.ssid, st.ip);
-            else
-                snprintf(buf, sizeof(buf), "已连接 %s · 正在获取 IP…", st.ssid);
+            snprintf(buf, sizeof(buf), "已连接 %s", st.ssid);
         } else if (st.scanning) {
             snprintf(buf, sizeof(buf), "正在搜索附近无线网络…");
         } else if (st.enabled) {
-            snprintf(buf, sizeof(buf), "已开启 WLAN，点击网络进行连接或查看详情。");
+            snprintf(buf, sizeof(buf), "已开启 WLAN");
         } else {
             snprintf(buf, sizeof(buf), "WLAN 已关闭");
         }
         lv_label_set_text(g_wifi_status_lbl, buf);
     }
     if (g_wifi_hint_lbl) {
-        lv_label_set_text(g_wifi_hint_lbl, st.scanning ? "正在搜索…" : "刷新搜索");
+        lv_label_set_text(g_wifi_hint_lbl, "刷新搜索");
     }
 
     uint32_t sig = wifi_calc_sig(&st);
@@ -6929,6 +7649,7 @@ static void build_wifi_page(void)
     set_font(g_wifi_hint_lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(g_wifi_hint_lbl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(g_wifi_hint_lbl, 22, 20);
+    g_wifi_scan_spinner = m3_spinner_create(scan, 386, 22, 28);
 
     g_wifi_list = ui_obj(g_wifi_lower, 22, 122, 436, 120);
     lv_obj_clear_flag(g_wifi_list, LV_OBJ_FLAG_CLICKABLE);
@@ -7906,65 +8627,31 @@ static void build_more_conn_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("更多连接");
 
-    /* Top Card: Live LAN / Wi-Fi IP status banner */
-    lv_obj_t * net_card = ui_obj(sc, 22, 227, 436, 80);
-    lv_obj_add_flag(net_card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(net_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    light_surface(net_card, 0xFAF9FC, 24);
-    lv_obj_add_event_cb(net_card, more_conn_wifi_cb, LV_EVENT_SHORT_CLICKED, NULL);
-
-    lv_obj_t * nbg = ui_obj(net_card, 18, 18, 44, 44);
-    lv_obj_clear_flag(nbg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(nbg, lv_color_hex(0xF1ECF9), 0);
-    lv_obj_set_style_bg_opa(nbg, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(nbg, 22, 0);
-    g_mc_net_icon = light_icon(nbg, "wifi_fill", 10, 10, 24);
-
-    g_mc_net_title = lv_label_create(net_card);
-    lv_label_set_text(g_mc_net_title, "局域网状态");
-    set_font(g_mc_net_title, g_font_18 ? g_font_18 : g_font_14);
-    lv_label_set_long_mode(g_mc_net_title, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(g_mc_net_title, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(g_mc_net_title, 76, 16);
-    lv_obj_set_size(g_mc_net_title, 312, 24);
-
-    g_mc_net_sub = lv_label_create(net_card);
-    lv_label_set_text(g_mc_net_sub, "正在检查网络连接…");
-    set_font(g_mc_net_sub, g_font_14);
-    lv_label_set_long_mode(g_mc_net_sub, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(g_mc_net_sub, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_mc_net_sub, 76, 44);
-    lv_obj_set_size(g_mc_net_sub, 312, 20);
-
-    lv_obj_t * nchev = light_icon(net_card, "chevron_right", 398, 28, 24);
-    lv_obj_set_style_opa(nchev, 130, 0);
-
-    /* Section 1: 无线投送 (Unified AirPlay & DLNA) */
+    /* Section: 无线投送 (Unified AirPlay & DLNA, clean single-line cards) */
     lv_obj_t * sec1 = lv_label_create(sc);
     lv_label_set_text(sec1, "无线投送");
     set_font(sec1, g_font_14);
     lv_obj_set_style_text_color(sec1, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(sec1, 30, 325);
+    lv_obj_set_pos(sec1, 30, 220);
 
     const struct {
         const char * title;
-        const char * sub;
         const char * icon;
         int id;
     } rows[2] = {
-        { "AirPlay 接收", "iPhone / iPad / Mac 隔空投送", "spatial_audio", 0 },
-        { "DLNA 接收", "网易云 / QQ 音乐 / UPnP 投送", "surround_sound", 1 },
+        { "AirPlay 接收", "spatial_audio", 0 },
+        { "DLNA 接收", "surround_sound", 1 },
     };
 
     for (int i = 0; i < 2; i++) {
-        lv_obj_t * row = ui_obj(sc, 22, 353 + i * 104, 436, 92);
+        lv_obj_t * row = ui_obj(sc, 22, 248 + i * 94, 436, 82);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
         light_surface(row, 0xFAF9FC, 24);
         lv_obj_add_event_cb(row, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) rows[i].id);
 
-        lv_obj_t * ibg = ui_obj(row, 18, 24, 44, 44);
+        lv_obj_t * ibg = ui_obj(row, 18, 19, 44, 44);
         lv_obj_clear_flag(ibg, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_color(ibg, lv_color_hex(0xF1ECF9), 0);
         lv_obj_set_style_bg_opa(ibg, LV_OPA_COVER, 0);
@@ -7975,19 +8662,11 @@ static void build_more_conn_page(void)
         lv_label_set_text(title, rows[i].title);
         set_font(title, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(title, 76, 18);
-
-        lv_obj_t * sub = lv_label_create(row);
-        lv_label_set_text(sub, rows[i].sub);
-        set_font(sub, g_font_14);
-        lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_size(sub, 274, 20);
-        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(sub, 76, 52);
+        lv_obj_set_pos(title, 76, 26);
 
         lv_obj_t * track = NULL;
         lv_obj_t * knob = NULL;
-        m3_switch_create(row, 362, 30, &track, &knob);
+        m3_switch_create(row, 362, 25, &track, &knob);
         lv_obj_add_flag(track, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(knob, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(track, receiver_row_cb, LV_EVENT_SHORT_CLICKED,
@@ -7997,13 +8676,13 @@ static void build_more_conn_page(void)
         if (i == 0) {
             g_airplay_sw_track = track;
             g_airplay_sw_knob = knob;
-            g_airplay_sub_lbl = sub;
+            g_airplay_sub_lbl = NULL;
             g_airplay_icon_bg = ibg;
             g_airplay_icon = ic;
         } else {
             g_dlna_sw_track = track;
             g_dlna_sw_knob = knob;
-            g_dlna_sub_lbl = sub;
+            g_dlna_sub_lbl = NULL;
             g_dlna_icon_bg = ibg;
             g_dlna_icon = ic;
         }
@@ -8017,47 +8696,10 @@ static void build_more_conn_page(void)
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_opa(desc, 200, 0);
-    lv_obj_set_pos(desc, 30, 561);
+    lv_obj_set_pos(desc, 30, 446);
     lv_obj_set_size(desc, 420, 48);
 
-    /* Section 2: 有线连接 (USB OTG) */
-    lv_obj_t * sec2 = lv_label_create(sc);
-    lv_label_set_text(sec2, "有线连接");
-    set_font(sec2, g_font_14);
-    lv_obj_set_style_text_color(sec2, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(sec2, 30, 624);
-
-    lv_obj_t * otg_card = ui_obj(sc, 22, 652, 436, 86);
-    lv_obj_add_flag(otg_card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(otg_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    light_surface(otg_card, 0xFAF9FC, 24);
-    lv_obj_add_event_cb(otg_card, more_conn_otg_cb, LV_EVENT_SHORT_CLICKED, NULL);
-
-    lv_obj_t * obg = ui_obj(otg_card, 18, 21, 44, 44);
-    lv_obj_clear_flag(obg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(obg, lv_color_hex(0xF1ECF9), 0);
-    lv_obj_set_style_bg_opa(obg, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(obg, 22, 0);
-    light_icon(obg, "usb", 10, 10, 24);
-
-    lv_obj_t * ot = lv_label_create(otg_card);
-    lv_label_set_text(ot, "USB OTG");
-    set_font(ot, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(ot, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(ot, 76, 16);
-
-    g_mc_otg_sub_lbl = lv_label_create(otg_card);
-    lv_label_set_text(g_mc_otg_sub_lbl, "外接 U 盘 / 移动硬盘");
-    set_font(g_mc_otg_sub_lbl, g_font_14);
-    lv_label_set_long_mode(g_mc_otg_sub_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(g_mc_otg_sub_lbl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(g_mc_otg_sub_lbl, 76, 49);
-    lv_obj_set_size(g_mc_otg_sub_lbl, 310, 20);
-
-    lv_obj_t * ochev = light_icon(otg_card, "chevron_right", 398, 31, 24);
-    lv_obj_set_style_opa(ochev, 130, 0);
-
-    ui_obj(sc, 0, 756, 1, 48);
+    ui_obj(sc, 0, 512, 1, 48);
     more_conn_refresh();
 }
 
@@ -8480,12 +9122,11 @@ static void app_settings_tick(void)
         }
         return;
     }
-    if (g_page == PAGE_DEV_ADB || g_page == PAGE_STORAGE || g_page == PAGE_MTP) {
+    if (g_page == PAGE_DEV_ADB || g_page == PAGE_MTP) {
         uint32_t now = lv_tick_get();
         if (now - g_last_refresh >= 250) {
             g_last_refresh = now;
             if (g_page == PAGE_DEV_ADB) adb_refresh_ui(false);
-            else if (g_page == PAGE_STORAGE) storage_refresh_ui(false);
             else mtp_refresh_ui(false);
         }
         return;
@@ -8513,9 +9154,93 @@ static void app_settings_tick(void)
     audio_output_refresh();
 }
 
+static int settings_page_from_key(const char * name)
+{
+    if (!name || !name[0]) return PAGE_ROOT;
+    if (strcmp(name, "personalize") == 0) return PAGE_PERSONALIZE;
+    if (strcmp(name, "personalize-more") == 0) return PAGE_PERSONALIZE_MORE;
+    if (strcmp(name, "cc-style") == 0) return PAGE_CC_STYLE;
+    if (strcmp(name, "lyrics") == 0) return PAGE_LYRICS;
+    if (strcmp(name, "dev-cover") == 0) return PAGE_DEV_COVER_LOAD;
+    if (strcmp(name, "dev-perf") == 0) return PAGE_DEV_PERF;
+    if (strcmp(name, "dev-bg-apps") == 0) return PAGE_DEV_BG_APPS;
+    if (strcmp(name, "dev-adb") == 0) return PAGE_DEV_ADB;
+    if (strcmp(name, "storage") == 0) return PAGE_STORAGE;
+    if (strcmp(name, "mtp") == 0 || strcmp(name, "usb") == 0) return PAGE_MTP;
+    if (strcmp(name, "usb-dac-rate") == 0) return PAGE_USB_DAC_RATE;
+    if (strcmp(name, "fx-cf") == 0) return PAGE_FX_CF;
+    if (strcmp(name, "fx-bass") == 0) return PAGE_FX_BASS;
+    if (strcmp(name, "fx-haas") == 0) return PAGE_FX_HAAS;
+    if (strcmp(name, "fx-fade") == 0) return PAGE_FX_FADE;
+    if (strcmp(name, "fx-width") == 0) return PAGE_FX_WIDTH;
+    if (strcmp(name, "fx-anti") == 0) return PAGE_FX_ANTI;
+    if (strcmp(name, "bt") == 0) return PAGE_BT;
+    if (strcmp(name, "bt-dac") == 0) return PAGE_BT_DAC;
+    if (strcmp(name, "bt-settings") == 0) return PAGE_BT_SETTINGS;
+    if (strcmp(name, "bt-codec") == 0) { g_bt_codec_is_source = false; return PAGE_BT_CODEC; }
+    if (strcmp(name, "lock") == 0) return PAGE_LOCK;
+    if (strcmp(name, "wps") == 0) return PAGE_WPS;
+    if (strcmp(name, "persist") == 0) return PAGE_PERSIST;
+    if (strcmp(name, "persist-app") == 0) { g_persist_app_idx = 0; return PAGE_PERSIST_APP; }
+    if (strcmp(name, "persist-item") == 0) { g_persist_app_idx = 0; g_persist_item_idx = 0; return PAGE_PERSIST_ITEM; }
+    if (strcmp(name, "wifi") == 0) return PAGE_WIFI;
+    if (strcmp(name, "wifi-settings") == 0) return PAGE_WIFI_SETTINGS;
+    if (strcmp(name, "more-conn") == 0 || strcmp(name, "receivers") == 0) return PAGE_MORE_CONN;
+    if (strcmp(name, "sound") == 0 || strcmp(name, "volume") == 0) return PAGE_VOLUME;
+    if (strcmp(name, "audio") == 0 || strcmp(name, "output") == 0) return PAGE_AUDIO;
+    if (strcmp(name, "gain") == 0) return PAGE_GAIN_MODE;
+    if (strcmp(name, "display") == 0) return PAGE_DISPLAY;
+    if (strcmp(name, "eq-menu") == 0) return PAGE_EQ_MENU;
+    if (strcmp(name, "region") == 0 || strcmp(name, "time") == 0) return PAGE_REGION;
+    if (strcmp(name, "time-manual") == 0) return PAGE_TIME_MANUAL;
+    if (strcmp(name, "timezones") == 0) return PAGE_TIMEZONE_LIST;
+    if (strcmp(name, "play") == 0 || strcmp(name, "rgain") == 0) return PAGE_PLAY;
+    if (strcmp(name, "database") == 0) return PAGE_DATABASE;
+    return PAGE_ROOT;
+}
+
 void shelf_settings_open_database(void)
 {
     g_initial_page = PAGE_DATABASE;
+}
+
+void shelf_settings_open_page(const char * page_key)
+{
+    int target = settings_page_from_key(page_key);
+    if (g_root && lv_obj_is_valid(g_root)) {
+        if (target != g_page) {
+            nav_push(g_page);
+            g_nav_reverse = false;
+            request_page(target);
+        }
+    } else {
+        g_initial_page = target;
+    }
+}
+
+static void app_settings_on_pause(void)
+{
+    shelf_ime_hide();
+    page_snapshot_clear();
+}
+
+static void app_settings_on_resume(void)
+{
+    if (g_initial_page >= 0 && g_root && lv_obj_is_valid(g_root)) {
+        int target = g_initial_page;
+        g_initial_page = -1;
+        if (target != g_page) {
+            nav_push(g_page);
+            g_nav_reverse = false;
+            request_page(target);
+        }
+    } else if (g_page == PAGE_DEV_BG_APPS) {
+        dev_bg_apps_refresh();
+    } else if (g_page == PAGE_PERSIST) {
+        g_page = -1;
+        request_page(PAGE_PERSIST);
+    }
+    shelf_ui_raise_home_bar();
 }
 
 static const shelf_app_ops_t g_settings_ops = {
@@ -8523,6 +9248,8 @@ static const shelf_app_ops_t g_settings_ops = {
     .create = app_settings_create,
     .tick = app_settings_tick,
     .destroy = app_settings_destroy,
+    .on_pause = app_settings_on_pause,
+    .on_resume = app_settings_on_resume,
 };
 SHELF_APP_REGISTER(g_settings_ops);
 
@@ -8539,36 +9266,7 @@ void shelf_settings_preview_scroll(int y)
 void shelf_settings_preview_page(const char * name)
 {
     if (!name) return;
-    int target = PAGE_ROOT;
-    if (strcmp(name, "personalize") == 0) target = PAGE_PERSONALIZE;
-    else if (strcmp(name, "lyrics") == 0) target = PAGE_LYRICS;
-    else if (strcmp(name, "dev-cover") == 0) target = PAGE_DEV_COVER_LOAD;
-    else if (strcmp(name, "dev-perf") == 0) target = PAGE_DEV_PERF;
-    else if (strcmp(name, "dev-adb") == 0) target = PAGE_DEV_ADB;
-    else if (strcmp(name, "storage") == 0) target = PAGE_STORAGE;
-    else if (strcmp(name, "mtp") == 0) target = PAGE_MTP;
-    else if (strcmp(name, "fx-cf") == 0) target = PAGE_FX_CF;
-    else if (strcmp(name, "bt") == 0) target = PAGE_BT;
-    else if (strcmp(name, "bt-dac") == 0) target = PAGE_BT_DAC;
-    else if (strcmp(name, "bt-settings") == 0) target = PAGE_BT_SETTINGS;
-    else if (strcmp(name, "bt-codec") == 0) { g_bt_codec_is_source = false; target = PAGE_BT_CODEC; }
-    else if (strcmp(name, "lock") == 0) target = PAGE_LOCK;
-    else if (strcmp(name, "wps") == 0) target = PAGE_WPS;
-    else if (strcmp(name, "persist") == 0) target = PAGE_PERSIST;
-    else if (strcmp(name, "persist-app") == 0) { g_persist_app_idx = 0; target = PAGE_PERSIST_APP; }
-    else if (strcmp(name, "persist-item") == 0) { g_persist_app_idx = 0; g_persist_item_idx = 0; target = PAGE_PERSIST_ITEM; }
-    else if (strcmp(name, "wifi") == 0) target = PAGE_WIFI;
-    else if (strcmp(name, "wifi-settings") == 0) target = PAGE_WIFI_SETTINGS;
-    else if (strcmp(name, "more-conn") == 0 || strcmp(name, "receivers") == 0) target = PAGE_MORE_CONN;
-    else if (strcmp(name, "sound") == 0) target = PAGE_AUDIO_MENU;
-    else if (strcmp(name, "volume") == 0) target = PAGE_VOLUME;
-    else if (strcmp(name, "gain") == 0) target = PAGE_GAIN_MODE;
-    else if (strcmp(name, "display") == 0) target = PAGE_DISPLAY;
-    else if (strcmp(name, "eq-menu") == 0) target = PAGE_EQ_MENU;
-    else if (strcmp(name, "region") == 0 || strcmp(name, "time") == 0) target = PAGE_REGION;
-    else if (strcmp(name, "time-manual") == 0) target = PAGE_TIME_MANUAL;
-    else if (strcmp(name, "timezones") == 0) target = PAGE_TIMEZONE_LIST;
-    else if (strcmp(name, "personalize-more") == 0) target = PAGE_PERSONALIZE_MORE;
+    int target = settings_page_from_key(name);
     g_nav_reverse = false;
     if (g_page == target) g_page = -1;
     request_page(target);

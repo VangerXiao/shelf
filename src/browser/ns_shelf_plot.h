@@ -12,7 +12,7 @@
 #include "netsurf/layout.h"
 
 #define NS_VIEW_W 480
-#define NS_VIEW_H 672
+#define NS_VIEW_H 720
 
 /* Initialize FreeType fonts and RGB565 viewport buffer. */
 bool ns_shelf_plot_init(const char * font_dir);

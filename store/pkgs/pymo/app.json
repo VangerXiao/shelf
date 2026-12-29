@@ -1,0 +1,10 @@
+{
+  "id": "pymo",
+  "name": "PyMO",
+  "version": "1.0",
+  "type": "external",
+  "exec": "shelf-pymo",
+  "icon": "icon.png",
+  "order": 9,
+  "color": "#7A5CFF"
+}

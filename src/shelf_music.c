@@ -75,6 +75,10 @@ typedef struct {
     int scanning;
     int mode;
     int rgain;
+    float rgain_preamp;
+    float rgain_untagged;
+    bool rgain_clip;
+    uint32_t rgain_rev;
     int seek_req;
     uint64_t seek_ms;
     int * shuffle_order;
@@ -305,6 +309,8 @@ static void played_marker_write(void)
 static void write_state(daemon_t * d)
 {
     int state, track, total, scanning, mode, rgain, queue, qpos, played;
+    float rgain_preamp, rgain_untagged;
+    bool rgain_clip;
     bool mark_played = false;
     uint64_t pos, duration;
     char title[256], error[256];
@@ -322,6 +328,9 @@ static void write_state(daemon_t * d)
     duration = d->duration_ms;
     mode = d->mode;
     rgain = d->rgain;
+    rgain_preamp = d->rgain_preamp;
+    rgain_untagged = d->rgain_untagged;
+    rgain_clip = d->rgain_clip;
     queue = d->queue_count;
     qpos = d->qpos;
     if (state == SHELF_AUDIO_PLAYING && !d->played_this_boot) {
@@ -368,6 +377,9 @@ static void write_state(daemon_t * d)
     fprintf(f, "error=%s\n", error);
     fprintf(f, "mode=%s\n", mode_name(mode));
     fprintf(f, "rgain=%s\n", rgain_name(rgain));
+    fprintf(f, "rgain_preamp=%.1f\n", (double) rgain_preamp);
+    fprintf(f, "rgain_untagged=%.1f\n", (double) rgain_untagged);
+    fprintf(f, "rgain_clip=%d\n", rgain_clip ? 1 : 0);
     fprintf(f, "queue=%d\n", queue);
     fprintf(f, "qpos=%d\n", qpos);
     fprintf(f, "played=%d\n", played);
@@ -380,6 +392,8 @@ static void write_state(daemon_t * d)
 static void save_config(daemon_t * d)
 {
     int mode, rgain;
+    float rgain_preamp, rgain_untagged;
+    bool rgain_clip;
     bool have_track = false;
     uint64_t last_start = 0, last_pos = 0;
     char last_path[SHELF_PATH_LEN];
@@ -388,6 +402,9 @@ static void save_config(daemon_t * d)
     pthread_mutex_lock(&d->lock);
     mode = d->mode;
     rgain = d->rgain;
+    rgain_preamp = d->rgain_preamp;
+    rgain_untagged = d->rgain_untagged;
+    rgain_clip = d->rgain_clip;
     if (d->tracks && d->track >= 0 && d->track < d->total) {
         have_track = true;
         snprintf(last_path, sizeof(last_path), "%s", d->tracks[d->track].path);
@@ -407,6 +424,9 @@ static void save_config(daemon_t * d)
     fprintf(f, "# shelf music\n");
     fprintf(f, "mode=%s\n", mode_name(mode));
     fprintf(f, "rgain=%s\n", rgain_name(rgain));
+    fprintf(f, "rgain_preamp=%.1f\n", (double) rgain_preamp);
+    fprintf(f, "rgain_untagged=%.1f\n", (double) rgain_untagged);
+    fprintf(f, "rgain_clip=%d\n", rgain_clip ? 1 : 0);
     if (have_track) {
         fprintf(f, "last_path=%s\n", last_path);
         fprintf(f, "last_start_ms=%llu\n", (unsigned long long) last_start);
@@ -437,6 +457,14 @@ static void load_config(daemon_t * d)
         } else if (strcmp(key, "rgain") == 0) {
             int rg = parse_rgain(val);
             if (rg >= 0) d->rgain = rg;
+        } else if (strcmp(key, "rgain_preamp") == 0) {
+            float v = strtof(val, NULL);
+            if (v >= -12.0f && v <= 12.0f) d->rgain_preamp = v;
+        } else if (strcmp(key, "rgain_untagged") == 0) {
+            float v = strtof(val, NULL);
+            if (v >= -12.0f && v <= 6.0f) d->rgain_untagged = v;
+        } else if (strcmp(key, "rgain_clip") == 0) {
+            d->rgain_clip = atoi(val) != 0;
         } else if (strcmp(key, "last_path") == 0) {
             snprintf(d->saved_path, sizeof(d->saved_path), "%s", val);
         } else if (strcmp(key, "last_start_ms") == 0) {
@@ -1191,17 +1219,41 @@ static bool decoder_seek(decoder_t * dec, uint64_t frame)
 
 /* -------------------------------------------------------------- replaygain */
 
-/* Gain in dB chosen from the configured mode; 0 dB when the file carries no
- * usable tag or ReplayGain is off. */
+/* Gain in dB chosen from the configured mode + preamp + peak clipping guard. */
 static float track_gain_db(const daemon_t * d, const shelf_tags_t * tags)
 {
+    if (d->rgain == RGAIN_OFF) return 0.0f;
     float db = 0.0f;
+    bool tagged = false;
+    float peak = 0.0f;
+    bool has_peak = false;
     if (d->rgain == RGAIN_TRACK) {
-        if (tags->has_rg_track) db = tags->rg_track_gain;
-        else if (tags->has_rg_album) db = tags->rg_album_gain;
+        if (tags->has_rg_track) {
+            db = tags->rg_track_gain;
+            tagged = true;
+            if (tags->has_rg_track_peak) { peak = tags->rg_track_peak; has_peak = true; }
+        } else if (tags->has_rg_album) {
+            db = tags->rg_album_gain;
+            tagged = true;
+            if (tags->has_rg_album_peak) { peak = tags->rg_album_peak; has_peak = true; }
+        }
     } else if (d->rgain == RGAIN_ALBUM) {
-        if (tags->has_rg_album) db = tags->rg_album_gain;
-        else if (tags->has_rg_track) db = tags->rg_track_gain;
+        if (tags->has_rg_album) {
+            db = tags->rg_album_gain;
+            tagged = true;
+            if (tags->has_rg_album_peak) { peak = tags->rg_album_peak; has_peak = true; }
+        } else if (tags->has_rg_track) {
+            db = tags->rg_track_gain;
+            tagged = true;
+            if (tags->has_rg_track_peak) { peak = tags->rg_track_peak; has_peak = true; }
+        }
+    }
+    db += tagged ? d->rgain_preamp : d->rgain_untagged;
+    if (d->rgain_clip && has_peak && peak > 0.0f) {
+        float lin = powf(10.0f, db / 20.0f);
+        if (lin * peak > 1.0f) {
+            db = 20.0f * log10f(1.0f / peak);
+        }
     }
     if (db < -60.0f) db = -60.0f;
     if (db > 18.0f) db = 18.0f;
@@ -1217,16 +1269,34 @@ static int32_t gain_q16_from_db(float db)
     return q > 0 ? q : 65536;
 }
 
-static void apply_gain(int16_t * samples, uint32_t frames, int32_t gain_q16)
+static void apply_gain_ramp(int16_t * samples, uint32_t frames,
+                            int32_t * cur_q16, int32_t target_q16)
 {
-    if (gain_q16 == 65536) return;
-    uint32_t n = frames * 2;
-    for (uint32_t i = 0; i < n; i++) {
-        int64_t v = ((int64_t) samples[i] * gain_q16) >> 16;
-        if (v > 32767) v = 32767;
-        else if (v < -32768) v = -32768;
-        samples[i] = (int16_t) v;
+    int32_t cur = *cur_q16;
+    if (cur == 65536 && target_q16 == 65536) return;
+    if (cur == target_q16 || frames == 0) {
+        uint32_t n = frames * 2;
+        for (uint32_t i = 0; i < n; i++) {
+            int64_t v = ((int64_t) samples[i] * target_q16) >> 16;
+            if (v > 32767) v = 32767;
+            else if (v < -32768) v = -32768;
+            samples[i] = (int16_t) v;
+        }
+        *cur_q16 = target_q16;
+        return;
     }
+    /* Smooth linear ramp across this period to prevent clicks when toggling mid-song. */
+    int64_t delta = (int64_t) target_q16 - (int64_t) cur;
+    for (uint32_t f = 0; f < frames; f++) {
+        int32_t g = cur + (int32_t) ((delta * (int64_t) (f + 1)) / (int64_t) frames);
+        int64_t l = ((int64_t) samples[f * 2] * g) >> 16;
+        int64_t r = ((int64_t) samples[f * 2 + 1] * g) >> 16;
+        if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+        if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+        samples[f * 2] = (int16_t) l;
+        samples[f * 2 + 1] = (int16_t) r;
+    }
+    *cur_q16 = target_q16;
 }
 
 /* -------------------------------------------------------------- playback */
@@ -1484,6 +1554,8 @@ static int play_from(daemon_t * d, int index, int generation)
     d->error[0] = '\0';
     float gain_db = track_gain_db(d, &d->tracks[index].tags);
     int32_t gain_q16 = gain_q16_from_db(gain_db);
+    int32_t target_gain_q16 = gain_q16;
+    uint32_t last_rg_rev = d->rgain_rev;
     pthread_mutex_unlock(&d->lock);
 
     shelf_log("play [%d/%d] %s (%uHz, %u ch, %llu ms)",
@@ -1516,6 +1588,12 @@ static int play_from(daemon_t * d, int index, int generation)
         bool seek = d->seek_req;
         uint64_t seek_ms = d->seek_ms;
         if (seek) d->seek_req = 0;
+        if (d->rgain_rev != last_rg_rev && index >= 0 && index < d->total) {
+            last_rg_rev = d->rgain_rev;
+            gain_db = track_gain_db(d, &d->tracks[index].tags);
+            target_gain_q16 = gain_q16_from_db(gain_db);
+            shelf_log("replaygain live update: %+.2f dB", gain_db);
+        }
         pthread_mutex_unlock(&d->lock);
 
         if (quit || cur_gen != generation || state == SHELF_AUDIO_STOPPED) {
@@ -1664,6 +1742,8 @@ static int play_from(daemon_t * d, int index, int generation)
                 snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
                 gain_db = track_gain_db(d, &d->tracks[index].tags);
                 gain_q16 = gain_q16_from_db(gain_db);
+                target_gain_q16 = gain_q16;
+                last_rg_rev = d->rgain_rev;
             }
             pthread_mutex_unlock(&d->lock);
             write_state(d);
@@ -1677,7 +1757,7 @@ static int play_from(daemon_t * d, int index, int generation)
         if (frames > 0 && fade_frames > 0)
             apply_fade_frames(out, frames, fade_frames, &fade_in_left,
                               pos_frames, total_seg_frames);
-        if (gain_q16 != 65536) apply_gain(out, frames, gain_q16);
+        apply_gain_ramp(out, frames, &gain_q16, target_gain_q16);
         if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
             result = TRACK_FAILED;
             break;
@@ -1940,6 +2020,112 @@ static void queue_drop_locked(daemon_t * d)
     qshuffle_drop(d);
 }
 
+/* Caller holds d->lock. Read track indices from SHELFD_QUEUE_REQ without replacing d->queue. */
+static int * queue_read_req_locked(daemon_t * d, int * out_count)
+{
+    if (out_count) *out_count = 0;
+    FILE * f = fopen(SHELFD_QUEUE_REQ, "r");
+    if (!f) return NULL;
+    int cap = 64, n = 0;
+    int * list = (int *) malloc((size_t) cap * sizeof(int));
+    if (!list) { fclose(f); return NULL; }
+    char line[64];
+    while (fgets(line, sizeof(line), f)) {
+        int idx = atoi(line);
+        if (idx < 0 || idx >= d->total) continue;
+        if (n == cap) {
+            int ncap = cap * 2;
+            int * grown = (int *) realloc(list, (size_t) ncap * sizeof(int));
+            if (!grown) break;
+            list = grown;
+            cap = ncap;
+        }
+        list[n++] = idx;
+    }
+    fclose(f);
+    unlink(SHELFD_QUEUE_REQ);
+    if (n <= 0) {
+        free(list);
+        return NULL;
+    }
+    if (out_count) *out_count = n;
+    return list;
+}
+
+/* Caller holds d->lock. Merge req tracks into d->queue: insert_next=true inserts right
+ * after current qpos, insert_next=false appends to the end. */
+static bool queue_merge_req_locked(daemon_t * d, bool insert_next, bool * out_started)
+{
+    if (out_started) *out_started = false;
+    int add_n = 0;
+    int * add = queue_read_req_locked(d, &add_n);
+    if (!add || add_n <= 0) {
+        free(add);
+        return false;
+    }
+
+    /* If queue is empty and playback is stopped, just load and start playing. */
+    if ((!d->queue || d->queue_count <= 0) && d->state == SHELF_AUDIO_STOPPED) {
+        free(d->queue);
+        d->queue = add;
+        d->queue_count = add_n;
+        d->qpos = 0;
+        if (d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
+        else qshuffle_drop(d);
+        int idx = d->queue[0];
+        d->track = idx;
+        d->stream_mode = false;
+        d->state = SHELF_AUDIO_PLAYING;
+        d->generation++;
+        d->seek_req = 0;
+        d->resume_pending = 0;
+        d->resume_ms = 0;
+        d->position_ms = 0;
+        d->duration_ms = d->tracks[idx].tags.duration_ms;
+        snprintf(d->title, sizeof(d->title), "%s", d->tracks[idx].tags.title);
+        if (out_started) *out_started = true;
+        return true;
+    }
+
+    /* If queue is empty while a track is already playing/paused, seed current track at [0]
+     * so current playback continues seamlessly. */
+    if ((!d->queue || d->queue_count <= 0) && d->track >= 0 && d->track < d->total) {
+        d->queue = (int *) malloc(sizeof(int));
+        if (d->queue) {
+            d->queue[0] = d->track;
+            d->queue_count = 1;
+            d->qpos = 0;
+        }
+    }
+
+    int old_n = d->queue_count;
+    int cur_pos = (old_n > 0) ? queue_align_pos(d, d->track) : -1;
+    if (cur_pos < 0) cur_pos = 0;
+    int ins_at = insert_next ? (old_n > 0 ? cur_pos + 1 : 0) : old_n;
+    if (ins_at > old_n) ins_at = old_n;
+
+    int new_n = old_n + add_n;
+    int * merged = (int *) malloc((size_t) new_n * sizeof(int));
+    if (!merged) {
+        free(add);
+        return false;
+    }
+    if (ins_at > 0 && d->queue)
+        memcpy(merged, d->queue, (size_t) ins_at * sizeof(int));
+    memcpy(merged + ins_at, add, (size_t) add_n * sizeof(int));
+    if (ins_at < old_n && d->queue)
+        memcpy(merged + ins_at + add_n, d->queue + ins_at, (size_t) (old_n - ins_at) * sizeof(int));
+
+    free(add);
+    free(d->queue);
+    d->queue = merged;
+    d->queue_count = new_n;
+    d->qpos = cur_pos;
+    if (d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
+    else qshuffle_drop(d);
+    return true;
+}
+
 /* Caller holds d->lock. */
 static bool queue_load_file_locked(daemon_t * d)
 {
@@ -2195,6 +2381,29 @@ static void handle_command(daemon_t * d, char * line)
             save = true;
             save_queue = true;
         }
+    } else if (strcmp(line, "queue_replace_play") == 0) {
+        if (queue_load_file_locked(d) && d->queue_count > 0) {
+            int index = d->queue[0];
+            if (index >= 0 && index < d->total) {
+                d->stream_mode = false;
+                d->qpos = 0;
+                d->track = index;
+                d->state = SHELF_AUDIO_PLAYING;
+                d->generation++;
+                d->seek_req = 0;
+                d->resume_pending = 0;
+                d->resume_ms = 0;
+                d->position_ms = 0;
+                d->duration_ms = d->tracks[index].tags.duration_ms;
+                snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
+                if (d->mode == MODE_SHUFFLE) {
+                    shuffle_sync(d);
+                    qshuffle_sync(d);
+                }
+            }
+            save = true;
+            save_queue = true;
+        }
     } else if (strcmp(line, "queue_restore") == 0) {
         if (queue_load_saved_locked(d)) {
             save = true;
@@ -2258,6 +2467,16 @@ static void handle_command(daemon_t * d, char * line)
             if (d->queue_count > 0 && d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
             save = true;
             save_queue = true;
+        }
+    } else if (strcmp(line, "queue_insert_next") == 0 ||
+               strcmp(line, "queue_append_req") == 0) {
+        bool ins_next = (strcmp(line, "queue_insert_next") == 0);
+        bool started = false;
+        if (queue_merge_req_locked(d, ins_next, &started)) {
+            save = true;
+            save_queue = true;
+            shelf_log("queue %s -> count=%d (started=%d)",
+                      ins_next ? "insert_next" : "append", d->queue_count, started ? 1 : 0);
         }
     } else if (strcmp(line, "queue_clear") == 0) {
         queue_drop_locked(d);
@@ -2366,9 +2585,28 @@ static void handle_command(daemon_t * d, char * line)
             snprintf(d->error, sizeof(d->error), "bad rgain");
         } else {
             d->rgain = rg;
+            d->rgain_rev++;
             d->error[0] = '\0';
             save = true;
         }
+    } else if (strncmp(line, "set_rgain_preamp ", 17) == 0) {
+        float v = strtof(line + 17, NULL);
+        if (v < -12.0f) v = -12.0f;
+        if (v > 12.0f) v = 12.0f;
+        d->rgain_preamp = v;
+        d->rgain_rev++;
+        save = true;
+    } else if (strncmp(line, "set_rgain_untagged ", 19) == 0) {
+        float v = strtof(line + 19, NULL);
+        if (v < -12.0f) v = -12.0f;
+        if (v > 6.0f) v = 6.0f;
+        d->rgain_untagged = v;
+        d->rgain_rev++;
+        save = true;
+    } else if (strncmp(line, "set_rgain_clip ", 15) == 0) {
+        d->rgain_clip = atoi(line + 15) != 0;
+        d->rgain_rev++;
+        save = true;
     } else if (strcmp(line, "quit") == 0) {
         d->quit = 1;
         d->generation++;
@@ -2398,6 +2636,9 @@ int main(void)
     d.state = SHELF_AUDIO_STOPPED;
     d.mode = MODE_REPEAT_ALL;
     d.rgain = RGAIN_OFF;
+    d.rgain_preamp = 0.0f;
+    d.rgain_untagged = 0.0f;
+    d.rgain_clip = true;
 
     shelf_log("=== shelf-musicd starting (root=%s)", shelf_root());
     load_config(&d);

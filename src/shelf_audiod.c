@@ -789,6 +789,8 @@ static void handle_ctl_line(int fd, char * line)
         }
     } else if (strcmp(cmd, "eq on") == 0) {
         g.eq.enabled = true;
+        g.eq.peq_enabled = false;
+        g.eq.mseb_enabled = false;
         g.eq.tone_mode = SHELF_TONE_GRAPHIC;
         eq_changed();
         reply_line(fd, "ok eq_enabled=1");
@@ -841,7 +843,11 @@ static void handle_ctl_line(int fd, char * line)
         int oo = parse_on_off(arg);
         if (oo >= 0) {
             g.eq.peq_enabled = oo != 0;
-            if (oo) g.eq.tone_mode = SHELF_TONE_PEQ;
+            if (oo) {
+                g.eq.enabled = false;
+                g.eq.mseb_enabled = false;
+                g.eq.tone_mode = SHELF_TONE_PEQ;
+            }
             eq_changed();
             reply_line(fd, "ok peq_enabled=%d", oo);
         } else if (strncmp(arg, "preamp ", 7) == 0) {
@@ -883,7 +889,11 @@ static void handle_ctl_line(int fd, char * line)
         int oo = parse_on_off(arg);
         if (oo >= 0) {
             g.eq.mseb_enabled = oo != 0;
-            if (oo) g.eq.tone_mode = SHELF_TONE_MSEB;
+            if (oo) {
+                g.eq.enabled = false;
+                g.eq.peq_enabled = false;
+                g.eq.tone_mode = SHELF_TONE_MSEB;
+            }
             eq_changed();
             reply_line(fd, "ok mseb_enabled=%d", oo);
         } else if (strcmp(arg, "reset") == 0) {

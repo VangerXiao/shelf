@@ -36,6 +36,8 @@ typedef struct {
 } shelf_persist_app_t;
 
 void shelf_persist_register_app(const shelf_persist_app_t * app);
+void shelf_persist_load_saved(void);
+void shelf_persist_prune_uninstalled(void);
 int shelf_persist_app_count(void);
 const shelf_persist_app_t * shelf_persist_app_get(int index);
 

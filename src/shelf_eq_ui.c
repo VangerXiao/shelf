@@ -92,7 +92,15 @@ static void toggle_cb(lv_event_t * e)
 {
     (void) e;
     g_cfg.enabled = !g_cfg.enabled;
-    shelf_audioc_command("eq %s", g_cfg.enabled ? "on" : "off");
+    if (g_cfg.enabled) {
+        g_cfg.tone_mode = SHELF_TONE_GRAPHIC;
+        shelf_audioc_command("peq off");
+        shelf_audioc_command("mseb off");
+        shelf_audioc_command("tone mode graphic");
+        shelf_audioc_command("eq on");
+    } else {
+        shelf_audioc_command("eq off");
+    }
     update_toggle_label();
     eq_apply_expanded(g_cfg.enabled);
 }

@@ -64,22 +64,25 @@ int g_app_count;
 void shelf_ui_toast(const char * text, uint32_t ms) { (void) text; (void) ms; }
 void shelf_ui_raise_home_bar(void) { }
 
-/* ---------------- Layout Constants ---------------- */
+/* ---------------- Layout Constants (Classic Native NetSurf 3.11 Chrome) ---------------- */
 
-#define TOP_BAR_H    76
-#define BOT_BAR_H    52
+#define TOP_BAR_H    48
+#define BOT_BAR_H    32
 #define VIEW_Y       TOP_BAR_H
 #define VIEW_W       NS_VIEW_W
-#define VIEW_H       NS_VIEW_H /* 800 - 76 - 52 = 672 */
+#define VIEW_H       NS_VIEW_H /* 800 - 48 - 32 = 720 */
 
 #define M3_BG        0xFFFFFF
-#define M3_BAR_BG    0xF6F2FA
-#define M3_CARD_BG   0xFAF8FD
-#define M3_TONAL     0xEAE2F8
-#define M3_PRIMARY   0x6750A4
-#define M3_INK       0x1C1B1F
-#define M3_MUTED     0x6E6A75
-#define M3_BORDER    0xE4DDF0
+#define M3_BAR_BG    0xE4E7EC
+#define M3_CARD_BG   0xF5F7FA
+#define M3_TONAL     0xDCE6F2
+#define M3_PRIMARY   0x1F5B99
+#define M3_INK       0x1C222B
+#define M3_MUTED     0x586270
+#define M3_BORDER    0xB6BFC9
+#define NS_BTN_BG    0xF5F7FA
+#define NS_BTN_PRESS 0xCFD9E6
+#define NS_HEADER_DK 0x154373
 
 /* ---------------- Scheduler Queue ---------------- */
 
@@ -218,6 +221,8 @@ static lv_obj_t * g_status_toast_lbl;
 static lv_timer_t * g_toast_timer;
 static lv_obj_t * g_bot_back_ic;
 static lv_obj_t * g_bot_fwd_ic;
+static lv_obj_t * g_status_bar_lbl;
+static lv_obj_t * g_zoom_status_lbl;
 static lv_obj_t * g_page_input_bar;
 static lv_obj_t * g_page_input_ta;
 static lv_obj_t * g_zoom_pills[4];
@@ -477,6 +482,11 @@ static void gw_set_status(struct gui_window * gw, const char * text)
     if (!gw) return;
     snprintf(gw->status, sizeof(gw->status), "%s", text ? text : "");
     progress_on_status(gw->status);
+    if (g_status_bar_lbl && !g_show_start) {
+        if (gw->status[0]) lv_label_set_text(g_status_bar_lbl, gw->status);
+        else if (gw->title[0]) lv_label_set_text(g_status_bar_lbl, gw->title);
+        else lv_label_set_text(g_status_bar_lbl, "Done");
+    }
 }
 
 static void gw_place_caret(struct gui_window * gw, int x, int y, int height,
@@ -747,9 +757,25 @@ static void update_nav_ui(void)
     bool can_back = !g_show_start && g_gw && g_gw->bw && browser_window_history_back_available(g_gw->bw);
     bool can_fwd = !g_show_start && g_gw && g_gw->bw && browser_window_history_forward_available(g_gw->bw);
     if (g_bot_back_ic)
-        lv_obj_set_style_image_recolor(g_bot_back_ic, lv_color_hex(can_back ? M3_INK : 0xB8B2C4), 0);
+        lv_obj_set_style_image_recolor(g_bot_back_ic, lv_color_hex(can_back ? M3_INK : 0xA4AEBC), 0);
     if (g_bot_fwd_ic)
-        lv_obj_set_style_image_recolor(g_bot_fwd_ic, lv_color_hex(can_fwd ? M3_INK : 0xB8B2C4), 0);
+        lv_obj_set_style_image_recolor(g_bot_fwd_ic, lv_color_hex(can_fwd ? M3_INK : 0xA4AEBC), 0);
+    if (g_status_bar_lbl) {
+        if (g_show_start) {
+            lv_label_set_text(g_status_bar_lbl, "NetSurf 3.11 · Native HTML5 / CSS3");
+        } else if (g_gw && g_gw->status[0]) {
+            lv_label_set_text(g_status_bar_lbl, g_gw->status);
+        } else if (g_gw && g_gw->title[0]) {
+            lv_label_set_text(g_status_bar_lbl, g_gw->title);
+        } else {
+            lv_label_set_text(g_status_bar_lbl, "Done");
+        }
+    }
+    if (g_zoom_status_lbl) {
+        char zb[16];
+        snprintf(zb, sizeof(zb), "%d%%", (int) lroundf(g_zoom * 100.0f));
+        lv_label_set_text(g_zoom_status_lbl, zb);
+    }
 }
 
 static void url_encode_query(const char * in, char * out, size_t cap)
@@ -802,18 +828,18 @@ static void open_local_test_page(void)
                 "<!DOCTYPE html><html><head><meta charset='utf-8'>"
                 "<title>NetSurf for Shelf · 测试页</title>"
                 "<style>"
-                "body{font-family:sans-serif;margin:0;padding:16px;background:#fff;color:#1c1b1f;line-height:1.6;}"
-                ".hdr{background:#6750a4;color:#fff;padding:16px;margin:-16px -16px 16px -16px;}"
-                ".hdr h1{margin:0 0 4px 0;font-size:22px;}"
-                ".hdr p{margin:0;font-size:13px;color:#eaddff;}"
-                ".card{background:#f7f4fb;border:1px solid #e4ddf0;padding:12px 14px;margin:12px 0;}"
-                ".tag{display:inline-block;background:#e8def8;color:#4f378b;padding:2px 8px;font-size:12px;margin-right:6px;}"
-                "table{width:100%%;border-collapse:collapse;margin:12px 0;font-size:14px;}"
-                "th,td{border:1px solid #d7cfe6;padding:8px;text-align:left;}"
-                "th{background:#f1ecf9;}"
-                "a{color:#6750a4;text-decoration:underline;}"
-                "input[type=text]{width:68%%;padding:6px;border:1px solid #79747e;font-size:14px;}"
-                "input[type=submit]{padding:6px 14px;background:#6750a4;color:#fff;border:none;font-size:14px;}"
+                "body{font-family:sans-serif;margin:0;padding:14px;background:#fff;color:#1c222b;line-height:1.55;}"
+                ".hdr{background:#1f5b99;color:#fff;padding:14px 16px;margin:-14px -14px 14px -14px;border-bottom:2px solid #154373;}"
+                ".hdr h1{margin:0 0 3px 0;font-size:20px;}"
+                ".hdr p{margin:0;font-size:12px;color:#d6e6f7;}"
+                ".card{background:#f5f7fa;border:1px solid #cbd2dc;padding:10px 12px;margin:10px 0;}"
+                ".tag{display:inline-block;background:#dce6f2;color:#154373;border:1px solid #b8cce4;padding:2px 7px;font-size:12px;margin-right:6px;}"
+                "table{width:100%%;border-collapse:collapse;margin:10px 0;font-size:13px;}"
+                "th,td{border:1px solid #cbd2dc;padding:6px 8px;text-align:left;}"
+                "th{background:#edf1f6;}"
+                "a{color:#1f5b99;text-decoration:underline;}"
+                "input[type=text]{width:68%%;padding:5px;border:1px solid #8f99a8;font-size:13px;}"
+                "input[type=submit]{padding:5px 12px;background:#1f5b99;color:#fff;border:1px solid #154373;font-size:13px;}"
                 "</style></head><body>"
                 "<div class='hdr'><h1>NetSurf 3.11 中文渲染引擎</h1>"
                 "<p>HiBy R1 · 480×800 RGB565 · mbedTLS HTTPS + FreeType</p></div>"
@@ -1087,42 +1113,46 @@ static void show_bookmarks_sheet(bool show)
         lv_obj_set_pos(emp, 0, 36);
     } else {
         for (int i = 0; i < g_bookmark_count; i++) {
-            lv_obj_t * row = ui_box(g_bm_list, 0, y, 416, 68);
+            lv_obj_t * row = ui_box(g_bm_list, 0, y, 416, 62);
             lv_obj_set_style_bg_color(row, lv_color_hex(M3_CARD_BG), 0);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(row, 18, 0);
+            lv_obj_set_style_radius(row, 6, 0);
+            lv_obj_set_style_border_width(row, 1, 0);
+            lv_obj_set_style_border_color(row, lv_color_hex(0xD0D7E2), 0);
             lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(row, bm_open_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
 
             lv_obj_t * t = lv_label_create(row);
             lv_label_set_text(t, g_bookmarks[i].title);
-            lv_obj_set_style_text_font(t, g_font_18, 0);
+            lv_obj_set_style_text_font(t, g_font_14, 0);
             lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
             lv_obj_set_style_text_color(t, lv_color_hex(M3_INK), 0);
-            lv_obj_set_pos(t, 16, 10);
-            lv_obj_set_size(t, 344, 24);
+            lv_obj_set_pos(t, 12, 10);
+            lv_obj_set_size(t, 354, 22);
 
             lv_obj_t * u = lv_label_create(row);
             lv_label_set_text(u, g_bookmarks[i].url);
             lv_obj_set_style_text_font(u, g_font_12, 0);
             lv_label_set_long_mode(u, LV_LABEL_LONG_MODE_DOTS);
             lv_obj_set_style_text_color(u, lv_color_hex(M3_MUTED), 0);
-            lv_obj_set_pos(u, 16, 40);
-            lv_obj_set_size(u, 344, 18);
+            lv_obj_set_pos(u, 12, 36);
+            lv_obj_set_size(u, 354, 18);
 
-            lv_obj_t * del = ui_box(row, 366, 14, 40, 40);
-            lv_obj_set_style_bg_color(del, lv_color_hex(0xF3E6EC), 0);
+            lv_obj_t * del = ui_box(row, 372, 15, 32, 32);
+            lv_obj_set_style_bg_color(del, lv_color_hex(0xFBE9E8), 0);
             lv_obj_set_style_bg_opa(del, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(del, 20, 0);
+            lv_obj_set_style_radius(del, 4, 0);
+            lv_obj_set_style_border_width(del, 1, 0);
+            lv_obj_set_style_border_color(del, lv_color_hex(0xDFB6B3), 0);
             lv_obj_add_flag(del, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(del, bm_del_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
             lv_obj_t * dl = lv_label_create(del);
             lv_label_set_text(dl, LV_SYMBOL_CLOSE);
             lv_obj_set_style_text_font(dl, &lv_font_montserrat_14, 0);
-            lv_obj_set_style_text_color(dl, lv_color_hex(0xB3261E), 0);
+            lv_obj_set_style_text_color(dl, lv_color_hex(0xA6261E), 0);
             lv_obj_center(dl);
 
-            y += 78;
+            y += 70;
         }
     }
     lv_obj_clear_flag(g_bm_layer, LV_OBJ_FLAG_HIDDEN);
@@ -1154,6 +1184,25 @@ static void zoom_btn_cb(lv_event_t * e)
         g_redraw_dirty = true;
     }
     refresh_zoom_pills();
+    update_nav_ui();
+}
+
+static void zoom_cycle_cb(lv_event_t * e)
+{
+    (void) e;
+    static const float zs[4] = { 0.8f, 1.0f, 1.25f, 1.5f };
+    int cur = 1;
+    for (int i = 0; i < 4; i++) {
+        if (fabsf(g_zoom - zs[i]) < 0.05f) { cur = i; break; }
+    }
+    int next = (cur + 1) % 4;
+    g_zoom = zs[next];
+    if (g_gw && g_gw->bw) {
+        browser_window_set_scale(g_gw->bw, g_zoom, true);
+        g_redraw_dirty = true;
+    }
+    refresh_zoom_pills();
+    update_nav_ui();
 }
 
 static void menu_add_bm_cb(lv_event_t * e)
@@ -1256,7 +1305,22 @@ static void bot_btn_cb(lv_event_t * e)
     }
 }
 
-/* ---------------- Build Material 3 Browser UI ---------------- */
+/* ---------------- Build Classic Native NetSurf 3.11 UI ---------------- */
+
+static lv_obj_t * make_ns_tb_btn(lv_obj_t * parent, int x, int y, int w, int h,
+                                 lv_event_cb_t cb, void * ud)
+{
+    lv_obj_t * b = ui_box(parent, x, y, w, h);
+    lv_obj_set_style_bg_color(b, lv_color_hex(NS_BTN_BG), 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(NS_BTN_PRESS), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b, 4, 0);
+    lv_obj_set_style_border_width(b, 1, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(M3_BORDER), 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_SHORT_CLICKED, ud);
+    return b;
+}
 
 static void build_browser_ui(void)
 {
@@ -1265,66 +1329,75 @@ static void build_browser_ui(void)
     lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
     lv_obj_clear_flag(g_root, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* 1. Top M3 Toolbar (480 x 76) */
+    /* 1. Classic NetSurf Desktop Toolbar (480 x 48)
+     * [←][→][↻][⌂]  [  https://... URL Bar  ]  [★][≡] */
     lv_obj_t * top = ui_box(g_root, 0, 0, SHELF_W, TOP_BAR_H);
-    lv_obj_set_style_bg_color(top, lv_color_hex(M3_BAR_BG), 0);
+    lv_obj_set_style_bg_color(top, lv_color_hex(0xEEF1F5), 0);
+    lv_obj_set_style_bg_grad_color(top, lv_color_hex(0xDCE1E8), 0);
+    lv_obj_set_style_bg_grad_dir(top, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(top, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(top, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(top, 1, 0);
-    lv_obj_set_style_border_color(top, lv_color_hex(M3_BORDER), 0);
+    lv_obj_set_style_border_color(top, lv_color_hex(0x9FA9B8), 0);
 
-    lv_obj_t * pill = ui_box(top, 14, 14, 346, 48);
-    lv_obj_set_style_bg_color(pill, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(pill, 24, 0);
-    lv_obj_set_style_border_width(pill, 1, 0);
-    lv_obj_set_style_border_color(pill, lv_color_hex(M3_BORDER), 0);
+    lv_obj_t * b_back = make_ns_tb_btn(top, 6, 7, 32, 32, bot_btn_cb, (void *) 0);
+    g_bot_back_ic = make_icon(b_back, "chevron_left", 6, 6, 20, M3_INK);
 
-    g_url_icon = make_icon(pill, "search", 13, 13, 22, M3_MUTED);
+    lv_obj_t * b_fwd = make_ns_tb_btn(top, 41, 7, 32, 32, bot_btn_cb, (void *) 1);
+    g_bot_fwd_ic = make_icon(b_fwd, "chevron_right", 6, 6, 20, M3_INK);
 
-    g_url_ta = lv_textarea_create(pill);
+    lv_obj_t * b_rel = make_ns_tb_btn(top, 76, 7, 32, 32, reload_btn_cb, NULL);
+    g_reload_lbl = lv_label_create(b_rel);
+    lv_label_set_text(g_reload_lbl, LV_SYMBOL_REFRESH);
+    lv_obj_set_style_text_font(g_reload_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(g_reload_lbl, lv_color_hex(M3_PRIMARY), 0);
+    lv_obj_center(g_reload_lbl);
+
+    lv_obj_t * b_home = make_ns_tb_btn(top, 111, 7, 32, 32, bot_btn_cb, (void *) 2);
+    make_icon(b_home, "home", 6, 6, 20, M3_INK);
+
+    /* Classic inset rectangular URL box */
+    lv_obj_t * url_box = ui_box(top, 148, 7, 254, 32);
+    lv_obj_set_style_bg_color(url_box, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(url_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(url_box, 4, 0);
+    lv_obj_set_style_border_width(url_box, 1, 0);
+    lv_obj_set_style_border_color(url_box, lv_color_hex(0x8E99A8), 0);
+
+    g_url_icon = make_icon(url_box, "explore", 7, 7, 18, M3_PRIMARY);
+
+    g_url_ta = lv_textarea_create(url_box);
     lv_obj_remove_style_all(g_url_ta);
-    lv_obj_set_pos(g_url_ta, 42, 12);
-    lv_obj_set_size(g_url_ta, 290, 26);
+    lv_obj_set_pos(g_url_ta, 29, 6);
+    lv_obj_set_size(g_url_ta, 219, 20);
     lv_textarea_set_one_line(g_url_ta, true);
-    lv_textarea_set_placeholder_text(g_url_ta, "搜索或输入网址…");
+    lv_textarea_set_placeholder_text(g_url_ta, "输入网址或搜索…");
     lv_obj_set_style_text_font(g_url_ta, g_font_14, 0);
     lv_obj_set_style_text_color(g_url_ta, lv_color_hex(M3_INK), 0);
     lv_obj_set_style_text_color(g_url_ta, lv_color_hex(M3_MUTED), LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_add_event_cb(g_url_ta, url_ready_cb, LV_EVENT_READY, NULL);
     shelf_ime_attach(g_url_ta);
 
-    lv_obj_t * rel = ui_box(top, 370, 17, 42, 42);
-    lv_obj_set_style_bg_color(rel, lv_color_hex(M3_TONAL), 0);
-    lv_obj_set_style_bg_opa(rel, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(rel, 21, 0);
-    lv_obj_add_flag(rel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(rel, reload_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    g_reload_lbl = lv_label_create(rel);
-    lv_label_set_text(g_reload_lbl, LV_SYMBOL_REFRESH);
-    lv_obj_set_style_text_font(g_reload_lbl, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(g_reload_lbl, lv_color_hex(M3_PRIMARY), 0);
-    lv_obj_center(g_reload_lbl);
+    lv_obj_t * b_bm = make_ns_tb_btn(top, 407, 7, 32, 32, bot_btn_cb, (void *) 3);
+    lv_obj_t * bml = lv_label_create(b_bm);
+    lv_label_set_text(bml, "★");
+    lv_obj_set_style_text_font(bml, g_font_18, 0);
+    lv_obj_set_style_text_color(bml, lv_color_hex(M3_PRIMARY), 0);
+    lv_obj_center(bml);
 
-    lv_obj_t * mbtn = ui_box(top, 422, 17, 42, 42);
-    lv_obj_set_style_bg_color(mbtn, lv_color_hex(M3_TONAL), 0);
-    lv_obj_set_style_bg_opa(mbtn, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(mbtn, 21, 0);
-    lv_obj_add_flag(mbtn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(mbtn, menu_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    make_icon(mbtn, "more_vert", 10, 10, 22, M3_PRIMARY);
+    lv_obj_t * mbtn = make_ns_tb_btn(top, 442, 7, 32, 32, menu_btn_cb, NULL);
+    make_icon(mbtn, "more_vert", 6, 6, 20, M3_INK);
 
-    g_progress_track = ui_box(top, 0, TOP_BAR_H - 4, SHELF_W, 4);
-    lv_obj_set_style_bg_color(g_progress_track, lv_color_hex(0xE6DDF5), 0);
+    g_progress_track = ui_box(top, 0, TOP_BAR_H - 3, SHELF_W, 3);
+    lv_obj_set_style_bg_color(g_progress_track, lv_color_hex(0xC9D6E6), 0);
     lv_obj_set_style_bg_opa(g_progress_track, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_progress_track, LV_OBJ_FLAG_HIDDEN);
 
-    g_progress_fill = ui_box(g_progress_track, 0, 0, 48, 4);
+    g_progress_fill = ui_box(g_progress_track, 0, 0, 48, 3);
     lv_obj_set_style_bg_color(g_progress_fill, lv_color_hex(M3_PRIMARY), 0);
     lv_obj_set_style_bg_opa(g_progress_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(g_progress_fill, 2, 0);
 
-    /* 2. NetSurf RGB565 Viewport (480 x 672) */
+    /* 2. NetSurf RGB565 Viewport (480 x 720) */
     memset(&g_view_dsc, 0, sizeof(g_view_dsc));
     g_view_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     g_view_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
@@ -1344,55 +1417,79 @@ static void build_browser_ui(void)
     lv_obj_add_event_cb(g_view_img, viewport_event_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(g_view_img, viewport_event_cb, LV_EVENT_RELEASED, NULL);
 
-    /* 3. Native Material 3 Start Page Overlay */
+    /* 3. Classic NetSurf Native Welcome / Start Page */
     g_start_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
-    lv_obj_set_style_bg_color(g_start_layer, lv_color_hex(M3_BG), 0);
+    lv_obj_set_style_bg_color(g_start_layer, lv_color_hex(0xF8F9FB), 0);
     lv_obj_set_style_bg_opa(g_start_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_start_layer, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(g_start_layer, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_start_layer, LV_SCROLLBAR_MODE_OFF);
 
-    lv_obj_t * hero = ui_box(g_start_layer, 22, 22, 436, 108);
-    lv_obj_set_style_bg_color(hero, lv_color_hex(M3_TONAL), 0);
+    lv_obj_t * hero = ui_box(g_start_layer, 0, 0, SHELF_W, 118);
+    lv_obj_set_style_bg_color(hero, lv_color_hex(M3_PRIMARY), 0);
+    lv_obj_set_style_bg_grad_color(hero, lv_color_hex(NS_HEADER_DK), 0);
+    lv_obj_set_style_bg_grad_dir(hero, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(hero, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(hero, 28, 0);
+    lv_obj_set_style_border_side(hero, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(hero, 2, 0);
+    lv_obj_set_style_border_color(hero, lv_color_hex(0x0E3156), 0);
 
     lv_obj_t * h_title = lv_label_create(hero);
-    lv_label_set_text(h_title, "NetSurf for Shelf");
+    lv_label_set_text(h_title, "NetSurf 3.11");
     lv_obj_set_style_text_font(h_title, g_font_24, 0);
-    lv_obj_set_style_text_color(h_title, lv_color_hex(M3_PRIMARY), 0);
-    lv_obj_set_pos(h_title, 24, 20);
+    lv_obj_set_style_text_color(h_title, lv_color_white(), 0);
+    lv_obj_set_pos(h_title, 20, 20);
+
+    lv_obj_t * nbadge = ui_box(hero, 356, 22, 104, 24);
+    lv_obj_set_style_bg_color(nbadge, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(nbadge, 36, 0);
+    lv_obj_set_style_radius(nbadge, 4, 0);
+    lv_obj_set_style_border_width(nbadge, 1, 0);
+    lv_obj_set_style_border_color(nbadge, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(nbadge, 90, 0);
+    lv_obj_t * nbl = lv_label_create(nbadge);
+    lv_label_set_text(nbl, "NATIVE ELF");
+    lv_obj_set_style_text_font(nbl, g_font_12, 0);
+    lv_obj_set_style_text_color(nbl, lv_color_white(), 0);
+    lv_obj_center(nbl);
 
     lv_obj_t * h_sub = lv_label_create(hero);
-    lv_label_set_text(h_sub, "极速纯 HTML / CSS 浏览器 · HTTPS + 中文排版");
+    lv_label_set_text(h_sub, "独立原生 C 浏览器引擎 · Hubbub HTML5 + LibCSS + mbedTLS");
     lv_obj_set_style_text_font(h_sub, g_font_14, 0);
-    lv_obj_set_style_text_color(h_sub, lv_color_hex(M3_MUTED), 0);
-    lv_obj_set_pos(h_sub, 24, 58);
+    lv_obj_set_style_text_color(h_sub, lv_color_hex(0xD5E5F7), 0);
+    lv_obj_set_pos(h_sub, 20, 56);
+
+    lv_obj_t * h_meta = lv_label_create(hero);
+    lv_label_set_text(h_meta, "纯 HTML/CSS 极速渲染 · 无脚本低内存占用");
+    lv_obj_set_style_text_font(h_meta, g_font_12, 0);
+    lv_obj_set_style_text_color(h_meta, lv_color_hex(0xA9C6E8), 0);
+    lv_obj_set_pos(h_meta, 20, 84);
 
     lv_obj_t * sec = lv_label_create(g_start_layer);
-    lv_label_set_text(sec, "常用极速站点");
+    lv_label_set_text(sec, "Hotlist · 常用轻量站点");
     lv_obj_set_style_text_font(sec, g_font_14, 0);
     lv_obj_set_style_text_color(sec, lv_color_hex(M3_MUTED), 0);
-    lv_obj_set_pos(sec, 28, 148);
+    lv_obj_set_pos(sec, 20, 134);
 
     for (int i = 0; i < QUICK_SITE_COUNT; i++) {
         int col = i % 2;
         int row = i / 2;
-        int cx = 22 + col * 224;
-        int cy = 178 + row * 94;
-        lv_obj_t * card = ui_box(g_start_layer, cx, cy, 212, 82);
-        lv_obj_set_style_bg_color(card, lv_color_hex(M3_CARD_BG), 0);
+        int cx = 18 + col * 226;
+        int cy = 162 + row * 82;
+        lv_obj_t * card = ui_box(g_start_layer, cx, cy, 218, 72);
+        lv_obj_set_style_bg_color(card, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_bg_color(card, lv_color_hex(0xE8EFF7), LV_STATE_PRESSED);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(card, 22, 0);
+        lv_obj_set_style_radius(card, 6, 0);
         lv_obj_set_style_border_width(card, 1, 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(0xEFEAF6), 0);
+        lv_obj_set_style_border_color(card, lv_color_hex(0xCFD6E0), 0);
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(card, quick_site_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
 
-        lv_obj_t * badge = ui_box(card, 14, 19, 44, 44);
+        lv_obj_t * badge = ui_box(card, 12, 16, 38, 38);
         lv_obj_set_style_bg_color(badge, lv_color_hex(g_quick_sites[i].color), 0);
         lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(badge, 22, 0);
+        lv_obj_set_style_radius(badge, 5, 0);
         lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t * bl = lv_label_create(badge);
         lv_label_set_text(bl, g_quick_sites[i].badge);
@@ -1402,74 +1499,84 @@ static void build_browser_ui(void)
 
         lv_obj_t * ct = lv_label_create(card);
         lv_label_set_text(ct, g_quick_sites[i].title);
-        lv_obj_set_style_text_font(ct, g_font_18, 0);
+        lv_obj_set_style_text_font(ct, g_font_14, 0);
         lv_label_set_long_mode(ct, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_color(ct, lv_color_hex(M3_INK), 0);
-        lv_obj_set_pos(ct, 68, 17);
-        lv_obj_set_size(ct, 134, 24);
+        lv_obj_set_pos(ct, 60, 14);
+        lv_obj_set_size(ct, 148, 22);
 
         lv_obj_t * cs = lv_label_create(card);
         lv_label_set_text(cs, g_quick_sites[i].subtitle);
         lv_obj_set_style_text_font(cs, g_font_12, 0);
         lv_label_set_long_mode(cs, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_color(cs, lv_color_hex(M3_MUTED), 0);
-        lv_obj_set_pos(cs, 68, 46);
-        lv_obj_set_size(cs, 134, 18);
+        lv_obj_set_pos(cs, 60, 39);
+        lv_obj_set_size(cs, 148, 18);
     }
 
-    lv_obj_t * tip = lv_label_create(g_start_layer);
-    lv_label_set_text(tip, "提示：顶部搜索框直接输入关键词默认使用必应中文搜索；\n手指滑动浏览网页，点击网页输入框自动弹出中文键盘。");
+    lv_obj_t * info_box = ui_box(g_start_layer, 18, 502, 444, 82);
+    lv_obj_set_style_bg_color(info_box, lv_color_hex(0xEDF2F8), 0);
+    lv_obj_set_style_bg_opa(info_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(info_box, 6, 0);
+    lv_obj_set_style_border_width(info_box, 1, 0);
+    lv_obj_set_style_border_color(info_box, lv_color_hex(0xC9D5E4), 0);
+    lv_obj_t * tip = lv_label_create(info_box);
+    lv_label_set_text(tip, "操作提示：地址栏输入关键词默认使用必应纯 HTML 搜索；\n"
+                           "拖动浏览网页，点击页面输入框弹出键盘，点击底部缩放值可快速切换比例。");
     lv_obj_set_style_text_font(tip, g_font_12, 0);
     lv_label_set_long_mode(tip, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(tip, lv_color_hex(M3_MUTED), 0);
-    lv_obj_set_pos(tip, 28, 568);
-    lv_obj_set_size(tip, 424, 52);
+    lv_obj_set_style_text_color(tip, lv_color_hex(0x3A4759), 0);
+    lv_obj_set_pos(tip, 14, 14);
+    lv_obj_set_size(tip, 416, 56);
 
-    /* 4. Bottom M3 Navigation Bar (480 x 52) */
+    /* 4. Classic NetSurf Bottom Status Bar (480 x 32) */
     lv_obj_t * bot = ui_box(g_root, 0, SHELF_H - BOT_BAR_H, SHELF_W, BOT_BAR_H);
-    lv_obj_set_style_bg_color(bot, lv_color_hex(M3_BAR_BG), 0);
+    lv_obj_set_style_bg_color(bot, lv_color_hex(0xE2E6EC), 0);
     lv_obj_set_style_bg_opa(bot, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(bot, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(bot, 1, 0);
-    lv_obj_set_style_border_color(bot, lv_color_hex(M3_BORDER), 0);
+    lv_obj_set_style_border_color(bot, lv_color_hex(0xA4AEBC), 0);
 
-    static const char * const bot_pngs[5] = {
-        "chevron_left", "chevron_right", "home", "explore", "close"
-    };
-    for (int i = 0; i < 5; i++) {
-        lv_obj_t * b = ui_box(bot, i * 96, 0, 96, BOT_BAR_H);
-        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(b, bot_btn_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
-        if (i == 3) {
-            lv_obj_t * lbl = lv_label_create(b);
-            lv_label_set_text(lbl, "★");
-            lv_obj_set_style_text_font(lbl, g_font_24, 0);
-            lv_obj_set_style_text_color(lbl, lv_color_hex(M3_INK), 0);
-            lv_obj_center(lbl);
-        } else {
-            lv_obj_t * ic = make_icon(b, bot_pngs[i], (96 - 24) / 2, (BOT_BAR_H - 24) / 2, 24,
-                                      i == 4 ? 0xB3261E : M3_INK);
-            if (i == 0) g_bot_back_ic = ic;
-            if (i == 1) g_bot_fwd_ic = ic;
-        }
-    }
+    g_status_bar_lbl = lv_label_create(bot);
+    lv_label_set_text(g_status_bar_lbl, "NetSurf 3.11 · Native HTML5 / CSS3");
+    lv_obj_set_style_text_font(g_status_bar_lbl, g_font_12, 0);
+    lv_label_set_long_mode(g_status_bar_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(g_status_bar_lbl, lv_color_hex(0x313946), 0);
+    lv_obj_set_pos(g_status_bar_lbl, 10, 8);
+    lv_obj_set_size(g_status_bar_lbl, 326, 18);
 
-    /* 5. Bookmarks Overlay */
+    lv_obj_t * zbtn = make_ns_tb_btn(bot, 342, 4, 58, 24, zoom_cycle_cb, NULL);
+    g_zoom_status_lbl = lv_label_create(zbtn);
+    lv_label_set_text(g_zoom_status_lbl, "100%");
+    lv_obj_set_style_text_font(g_zoom_status_lbl, g_font_12, 0);
+    lv_obj_set_style_text_color(g_zoom_status_lbl, lv_color_hex(M3_PRIMARY), 0);
+    lv_obj_center(g_zoom_status_lbl);
+
+    lv_obj_t * qbtn = make_ns_tb_btn(bot, 406, 4, 66, 24, bot_btn_cb, (void *) 4);
+    lv_obj_set_style_border_color(qbtn, lv_color_hex(0xCFA4A1), 0);
+    lv_obj_set_style_bg_color(qbtn, lv_color_hex(0xFCF3F2), 0);
+    lv_obj_t * ql = lv_label_create(qbtn);
+    lv_label_set_text(ql, "退出");
+    lv_obj_set_style_text_font(ql, g_font_12, 0);
+    lv_obj_set_style_text_color(ql, lv_color_hex(0xA6261E), 0);
+    lv_obj_center(ql);
+
+    /* 5. Classic Hotlist / Bookmarks Overlay */
     g_bm_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
-    lv_obj_set_style_bg_color(g_bm_layer, lv_color_hex(M3_BG), 0);
+    lv_obj_set_style_bg_color(g_bm_layer, lv_color_hex(0xF8F9FB), 0);
     lv_obj_set_style_bg_opa(g_bm_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_bm_layer, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t * bmt = lv_label_create(g_bm_layer);
-    lv_label_set_text(bmt, "我的书签");
+    lv_label_set_text(bmt, "Hotlist · 书签");
     lv_obj_set_style_text_font(bmt, g_font_24, 0);
     lv_obj_set_style_text_color(bmt, lv_color_hex(M3_INK), 0);
-    lv_obj_set_pos(bmt, 26, 20);
+    lv_obj_set_pos(bmt, 22, 16);
 
-    lv_obj_t * badd = ui_box(g_bm_layer, 232, 16, 138, 40);
+    lv_obj_t * badd = ui_box(g_bm_layer, 236, 14, 134, 34);
     lv_obj_set_style_bg_color(badd, lv_color_hex(M3_PRIMARY), 0);
     lv_obj_set_style_bg_opa(badd, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(badd, 20, 0);
+    lv_obj_set_style_radius(badd, 5, 0);
     lv_obj_add_flag(badd, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(badd, bm_add_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * bal = lv_label_create(badd);
@@ -1478,50 +1585,47 @@ static void build_browser_ui(void)
     lv_obj_set_style_text_color(bal, lv_color_white(), 0);
     lv_obj_center(bal);
 
-    lv_obj_t * bcls = ui_box(g_bm_layer, 382, 16, 72, 40);
-    lv_obj_set_style_bg_color(bcls, lv_color_hex(M3_TONAL), 0);
-    lv_obj_set_style_bg_opa(bcls, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(bcls, 20, 0);
-    lv_obj_add_flag(bcls, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(bcls, bm_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * bcls = make_ns_tb_btn(g_bm_layer, 380, 14, 74, 34, bm_close_cb, NULL);
     lv_obj_t * bcl = lv_label_create(bcls);
     lv_label_set_text(bcl, "关闭");
     lv_obj_set_style_text_font(bcl, g_font_14, 0);
     lv_obj_set_style_text_color(bcl, lv_color_hex(M3_INK), 0);
     lv_obj_center(bcl);
 
-    g_bm_list = ui_box(g_bm_layer, 32, 74, 416, VIEW_H - 90);
+    g_bm_list = ui_box(g_bm_layer, 32, 62, 416, VIEW_H - 76);
     lv_obj_add_flag(g_bm_list, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(g_bm_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_bm_list, LV_SCROLLBAR_MODE_OFF);
 
-    /* 6. Compact M3 Menu Popover (Zoom + Bookmark + Exit) */
+    /* 6. Classic NetSurf Desktop Menu Popover */
     g_menu_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
     lv_obj_set_style_bg_color(g_menu_layer, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(g_menu_layer, 65, 0);
+    lv_obj_set_style_bg_opa(g_menu_layer, 55, 0);
     lv_obj_add_flag(g_menu_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(g_menu_layer, menu_bg_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    lv_obj_t * card = ui_box(g_menu_layer, 140, 12, 324, 240);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0xFAF8FD), 0);
+    lv_obj_t * card = ui_box(g_menu_layer, 146, 6, 324, 224);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0xF4F6F9), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(card, 24, 0);
+    lv_obj_set_style_radius(card, 6, 0);
     lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, lv_color_hex(M3_BORDER), 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x98A3B3), 0);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t * zt = lv_label_create(card);
-    lv_label_set_text(zt, "页面缩放");
-    lv_obj_set_style_text_font(zt, g_font_14, 0);
+    lv_label_set_text(zt, "页面缩放 (Scale)");
+    lv_obj_set_style_text_font(zt, g_font_12, 0);
     lv_obj_set_style_text_color(zt, lv_color_hex(M3_MUTED), 0);
-    lv_obj_set_pos(zt, 20, 16);
+    lv_obj_set_pos(zt, 16, 14);
 
     static const char * const z_names[4] = { "80%", "100%", "125%", "150%" };
     for (int i = 0; i < 4; i++) {
-        lv_obj_t * zp = ui_box(card, 16 + i * 74, 44, 68, 38);
+        lv_obj_t * zp = ui_box(card, 16 + i * 74, 38, 68, 34);
         lv_obj_set_style_bg_color(zp, lv_color_hex(M3_TONAL), 0);
         lv_obj_set_style_bg_opa(zp, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(zp, 19, 0);
+        lv_obj_set_style_radius(zp, 4, 0);
+        lv_obj_set_style_border_width(zp, 1, 0);
+        lv_obj_set_style_border_color(zp, lv_color_hex(M3_BORDER), 0);
         lv_obj_add_flag(zp, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(zp, zoom_btn_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
         lv_obj_t * zl = lv_label_create(zp);
@@ -1532,66 +1636,65 @@ static void build_browser_ui(void)
         g_zoom_pills[i] = zp;
     }
 
-    lv_obj_t * mbm = ui_box(card, 16, 102, 292, 54);
+    lv_obj_t * mbm = ui_box(card, 16, 90, 292, 48);
     lv_obj_set_style_bg_color(mbm, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_bg_opa(mbm, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(mbm, 16, 0);
+    lv_obj_set_style_radius(mbm, 5, 0);
+    lv_obj_set_style_border_width(mbm, 1, 0);
+    lv_obj_set_style_border_color(mbm, lv_color_hex(0xCFD6E0), 0);
     lv_obj_add_flag(mbm, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(mbm, menu_add_bm_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * mbml = lv_label_create(mbm);
-    lv_label_set_text(mbml, "★  收藏当前网页");
-    lv_obj_set_style_text_font(mbml, g_font_18, 0);
+    lv_label_set_text(mbml, "★  加入书签 (Add to Hotlist)");
+    lv_obj_set_style_text_font(mbml, g_font_14, 0);
     lv_obj_set_style_text_color(mbml, lv_color_hex(M3_INK), 0);
-    lv_obj_set_pos(mbml, 18, 14);
+    lv_obj_set_pos(mbml, 14, 15);
 
-    lv_obj_t * mexit = ui_box(card, 16, 168, 292, 54);
-    lv_obj_set_style_bg_color(mexit, lv_color_hex(0xFCEEEE), 0);
+    lv_obj_t * mexit = ui_box(card, 16, 152, 292, 48);
+    lv_obj_set_style_bg_color(mexit, lv_color_hex(0xFCF1F0), 0);
     lv_obj_set_style_bg_opa(mexit, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(mexit, 16, 0);
+    lv_obj_set_style_radius(mexit, 5, 0);
+    lv_obj_set_style_border_width(mexit, 1, 0);
+    lv_obj_set_style_border_color(mexit, lv_color_hex(0xDFAFA9), 0);
     lv_obj_add_flag(mexit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(mexit, menu_exit_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    make_icon(mexit, "close", 16, 16, 22, 0xB3261E);
+    make_icon(mexit, "close", 14, 14, 20, 0xA6261E);
     lv_obj_t * mexl = lv_label_create(mexit);
-    lv_label_set_text(mexl, "退出返回桌面");
-    lv_obj_set_style_text_font(mexl, g_font_18, 0);
-    lv_obj_set_style_text_color(mexl, lv_color_hex(0xB3261E), 0);
-    lv_obj_set_pos(mexl, 48, 15);
+    lv_label_set_text(mexl, "退出 NetSurf 返回桌面");
+    lv_obj_set_style_text_font(mexl, g_font_14, 0);
+    lv_obj_set_style_text_color(mexl, lv_color_hex(0xA6261E), 0);
+    lv_obj_set_pos(mexl, 42, 15);
 
-    /* 7. Webpage Input Floating Bar (sits right above shelf_ime at y = 800 - 396 - 60) */
-    g_page_input_bar = ui_box(lv_layer_top(), 0, SHELF_H - 396 - 62, SHELF_W, 62);
+    /* 7. Webpage Input Floating Bar */
+    g_page_input_bar = ui_box(lv_layer_top(), 0, SHELF_H - 396 - 56, SHELF_W, 56);
     lv_obj_set_style_bg_color(g_page_input_bar, lv_color_hex(M3_BAR_BG), 0);
     lv_obj_set_style_bg_opa(g_page_input_bar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(g_page_input_bar, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(g_page_input_bar, 1, 0);
-    lv_obj_set_style_border_color(g_page_input_bar, lv_color_hex(M3_BORDER), 0);
+    lv_obj_set_style_border_color(g_page_input_bar, lv_color_hex(0x98A3B3), 0);
     lv_obj_add_flag(g_page_input_bar, LV_OBJ_FLAG_HIDDEN);
 
     g_page_input_ta = lv_textarea_create(g_page_input_bar);
-    lv_obj_set_pos(g_page_input_ta, 12, 10);
-    lv_obj_set_size(g_page_input_ta, 304, 42);
+    lv_obj_set_pos(g_page_input_ta, 10, 9);
+    lv_obj_set_size(g_page_input_ta, 310, 38);
     lv_textarea_set_one_line(g_page_input_ta, true);
     lv_textarea_set_placeholder_text(g_page_input_ta, "输入网页内容…");
     lv_obj_set_style_text_font(g_page_input_ta, g_font_14, 0);
-    lv_obj_set_style_radius(g_page_input_ta, 16, 0);
+    lv_obj_set_style_radius(g_page_input_ta, 4, 0);
     lv_obj_add_event_cb(g_page_input_ta, page_input_ready_cb, LV_EVENT_READY, NULL);
     shelf_ime_attach(g_page_input_ta);
 
-    lv_obj_t * fill_btn = ui_box(g_page_input_bar, 324, 11, 68, 40);
-    lv_obj_set_style_bg_color(fill_btn, lv_color_hex(M3_TONAL), 0);
-    lv_obj_set_style_bg_opa(fill_btn, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(fill_btn, 20, 0);
-    lv_obj_add_flag(fill_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(fill_btn, page_input_fill_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * fill_btn = make_ns_tb_btn(g_page_input_bar, 328, 10, 66, 36, page_input_fill_cb, NULL);
     lv_obj_t * fbl = lv_label_create(fill_btn);
     lv_label_set_text(fbl, "填入");
     lv_obj_set_style_text_font(fbl, g_font_14, 0);
     lv_obj_set_style_text_color(fbl, lv_color_hex(M3_INK), 0);
     lv_obj_center(fbl);
 
-    lv_obj_t * sub_btn = ui_box(g_page_input_bar, 400, 11, 68, 40);
+    lv_obj_t * sub_btn = ui_box(g_page_input_bar, 402, 10, 68, 36);
     lv_obj_set_style_bg_color(sub_btn, lv_color_hex(M3_PRIMARY), 0);
     lv_obj_set_style_bg_opa(sub_btn, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(sub_btn, 20, 0);
+    lv_obj_set_style_radius(sub_btn, 4, 0);
     lv_obj_add_flag(sub_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(sub_btn, page_input_fill_cb, LV_EVENT_SHORT_CLICKED, (void *) 1);
     lv_obj_t * sbl = lv_label_create(sub_btn);
@@ -1600,11 +1703,11 @@ static void build_browser_ui(void)
     lv_obj_set_style_text_color(sbl, lv_color_white(), 0);
     lv_obj_center(sbl);
 
-    /* 8. Toast pill */
-    g_status_toast = ui_box(lv_layer_top(), 90, TOP_BAR_H + 16, 300, 40);
-    lv_obj_set_style_bg_color(g_status_toast, lv_color_hex(0x2B2834), 0);
-    lv_obj_set_style_bg_opa(g_status_toast, 235, 0);
-    lv_obj_set_style_radius(g_status_toast, 20, 0);
+    /* 8. Toast bar */
+    g_status_toast = ui_box(lv_layer_top(), 90, TOP_BAR_H + 12, 300, 36);
+    lv_obj_set_style_bg_color(g_status_toast, lv_color_hex(0x1E2633), 0);
+    lv_obj_set_style_bg_opa(g_status_toast, 232, 0);
+    lv_obj_set_style_radius(g_status_toast, 6, 0);
     lv_obj_add_flag(g_status_toast, LV_OBJ_FLAG_HIDDEN);
     g_status_toast_lbl = lv_label_create(g_status_toast);
     lv_obj_set_style_text_font(g_status_toast_lbl, g_font_14, 0);

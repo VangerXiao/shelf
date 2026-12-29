@@ -37,6 +37,9 @@ typedef struct {
     char error[256];
     char mode[16];     /* sequential, repeat_all, repeat_one, shuffle */
     char rgain[8];     /* off, track, album */
+    float rgain_preamp;
+    float rgain_untagged;
+    bool rgain_clip;
     int queue;         /* active playback queue length, 0 = use whole library */
     int qpos;          /* current position inside the queue */
     bool played;       /* true once playback has started since this boot */
@@ -60,6 +63,7 @@ typedef struct {
 /* Send one command line to shelf-musicd. Returns 0 when accepted. */
 int shelf_audio_command(const char * fmt, ...);
 bool shelf_audio_read_state(shelf_audio_state_t * out);
+bool shelf_audio_read_track(int index, shelf_audio_track_t * out);
 int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count);
 void shelf_audio_free_list(shelf_audio_track_t * tracks, int count);
 

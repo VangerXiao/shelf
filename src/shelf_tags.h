@@ -24,11 +24,15 @@ typedef struct {
     uint64_t duration_ms;
     uint32_t sample_rate;
     uint32_t channels;
-    /* ReplayGain gains in dB; the flags tell whether the file carried them. */
+    /* ReplayGain gains in dB & linear peaks; flags tell whether the file carried them. */
     float rg_track_gain;
     float rg_album_gain;
+    float rg_track_peak;
+    float rg_album_peak;
     uint8_t has_rg_track;
     uint8_t has_rg_album;
+    uint8_t has_rg_track_peak;
+    uint8_t has_rg_album_peak;
 } shelf_tags_t;
 
 void shelf_tags_clear(shelf_tags_t * tags);

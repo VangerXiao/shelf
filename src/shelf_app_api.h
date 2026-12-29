@@ -10,8 +10,10 @@
 typedef struct {
     const char * id;
     void (*create)(lv_obj_t * parent, const shelf_app_t * app);
-    void (*tick)(void);     /* optional; called by the launcher timer */
-    void (*destroy)(void);  /* optional; called before the app view is freed */
+    void (*tick)(void);      /* optional; called by the launcher timer while foreground */
+    void (*destroy)(void);   /* optional; called before the app view is freed */
+    void (*on_pause)(void);  /* optional; called when hidden into recent LRU cache */
+    void (*on_resume)(void); /* optional; called when restored from recent LRU cache */
 } shelf_app_ops_t;
 
 void shelf_app_register(const shelf_app_ops_t * ops);

@@ -94,19 +94,20 @@ bool shelf_ons_launch(const char * gamedir)
 #else
     char src[768] = "";
     const char * run = NULL;
-    if (access("/usr/bin/shelf-ons", X_OK) == 0) {
-        run = "/usr/bin/shelf-ons";
-    } else {
+    shelf_path(src, sizeof(src), "/apps/ons/shelf-ons");
+    if (access(src, R_OK) != 0)
         shelf_path(src, sizeof(src), "/shelf-ons");
-        if (access(src, R_OK) != 0) {
-            shelf_log("ons: %s not installed", src);
-            return false;
-        }
+    if (access(src, R_OK) == 0) {
         run = "/tmp/shelf-ons";
         if (!copy_executable(src, run)) {
             shelf_log("ons: cannot copy %s: %s", src, strerror(errno));
             return false;
         }
+    } else if (access("/usr/bin/shelf-ons", X_OK) == 0) {
+        run = "/usr/bin/shelf-ons";
+    } else {
+        shelf_log("ons: %s not installed", src);
+        return false;
     }
 
     char font[768];

@@ -296,6 +296,97 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "store3-verify") == 0) {
+        extern void shelf_store_preview_load_local(const char * json_path);
+        extern void shelf_store_preview_tab(int tab);
+        shelf_ui_set_hide_app_labels(false);
+        shelf_ui_set_desktop_opa_enabled(false);
+        shelf_ui_refresh_app_labels();
+        shelf_ui_refresh_wallpaper();
+
+        /* 1 & 2. Desktop with MacTahoe & Delta Icons */
+        shelf_ui_set_icon_pack("mactahoe");
+        shelf_ui_refresh_icons();
+        shelf_preview_show_page(0);
+        advance(300);
+        save(dir, "s3_home_mactahoe.raw");
+
+        shelf_ui_set_icon_pack("delta");
+        shelf_ui_refresh_icons();
+        shelf_preview_show_page(0);
+        advance(300);
+        save(dir, "s3_home_delta.raw");
+
+        shelf_ui_set_icon_pack("m3_tonal");
+        shelf_ui_refresh_icons();
+
+        /* 3, 4, 5. Open App Store -> Tab 0 (应用), Tab 1 (个性化), Tab 2 (选项) */
+        shelf_preview_open_app("store");
+        advance(800);
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(250);
+        save(dir, "s3_apps.raw");
+
+        shelf_store_preview_tab(1);
+        advance(250);
+        save(dir, "s3_pers.raw");
+
+        shelf_store_preview_tab(2);
+        advance(250);
+        save(dir, "s3_opts.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "polish8-verify") == 0) {
+        /* 1. Home with hide_app_labels=ON & desktop blur=ON */
+        shelf_ui_set_hide_app_labels(true);
+        shelf_ui_set_desktop_opa_enabled(true);
+        shelf_ui_set_desktop_blur(60);
+        shelf_ui_refresh_app_labels();
+        shelf_ui_refresh_wallpaper();
+        shelf_preview_show_page(0);
+        advance(300);
+        save(dir, "p8_home_hide_labels.raw");
+
+        /* 2. Open Settings -> Personalize scrolled to bottom ("更多" without icon) */
+        shelf_preview_open_app("settings");
+        advance(800);
+        shelf_settings_preview_page("personalize");
+        advance(650);
+        fake_drag(240, 680, 240, 220);
+        advance(450);
+        save(dir, "p8_personalize.raw");
+
+        /* 3. Personalize -> More ("桌面添加不透明效果" + slider + "隐藏应用名称") */
+        shelf_settings_preview_page("personalize-more");
+        advance(650);
+        save(dir, "p8_pers_more.raw");
+
+        /* 4. EQ Menu with PEQ active badge + mutual-exclusion note */
+        {
+            FILE * f = fopen("/tmp/shelf-audiod.state", "w");
+            if (f) {
+                fprintf(f, "version=1\nvolume=50\nmax_volume=100\n"
+                           "tone_mode=1\neq_enabled=0\npeq_enabled=1\nmseb_enabled=0\n");
+                fclose(f);
+            }
+        }
+        shelf_settings_preview_page("eq-menu");
+        advance(650);
+        save(dir, "p8_eq_menu.raw");
+
+        /* 5. Mass Storage entry page (chevron arrow instead of switch) */
+        shelf_settings_preview_page("storage");
+        advance(650);
+        save(dir, "p8_storage_entry.raw");
+
+        /* 6. Fullscreen Gaussian-blurred Mass Storage overlay */
+        shelf_preview_mass_storage_overlay();
+        advance(200);
+        save(dir, "p8_storage_overlay.raw");
+        return 0;
+    }
+
     if (strcmp(only, "round3-settings") == 0) {
         shelf_preview_show_page(0);
         advance(200);
@@ -2217,6 +2308,270 @@ int main(int argc, char ** argv)
         shelf_music_ui_preview_col(3, 0);
         advance(250);
         save(dir, "r22_music_albums_playing.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "cc-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+
+        /* Seed playing state so the Control Center Music card displays rich info */
+        write_fake_home_state();
+
+        /* 1. Merged Half-Expanded (4 tiles + brightness + Music card + notifications) */
+        shelf_preview_show_page(0);
+        advance(250);
+        shelf_drawer_preview_mode(0, 0);
+        advance(300);
+        save(dir, "cc_half.raw");
+
+        /* 2. Peek brightness IN-PLACE from Half mode (mid-upper position!) */
+        shelf_drawer_preview_bright_peek(true);
+        advance(200);
+        save(dir, "cc_bright_peek_half.raw");
+        shelf_drawer_preview_bright_peek(false);
+        advance(200);
+
+        /* 3. Full Control Center Page 1 (8 same-size tiles + dots + Music card + bottom brightness + pencil) */
+        shelf_drawer_preview_mode(1, 0);
+        advance(300);
+        save(dir, "cc_full_p1.raw");
+
+        /* 4. Peek brightness IN-PLACE from Full mode (bottom position!) */
+        shelf_drawer_preview_bright_peek(true);
+        advance(200);
+        save(dir, "cc_bright_peek_full.raw");
+        shelf_drawer_preview_bright_peek(false);
+        advance(200);
+
+        /* 5. Full Control Center Page 2 */
+        shelf_drawer_preview_mode(1, 1);
+        advance(300);
+        save(dir, "cc_full_p2.raw");
+
+        /* 6. Edit Mode (active grid with '-' + bottom Hidden Pool with '+') */
+        shelf_drawer_preview_mode(3, 0);
+        advance(300);
+        save(dir, "cc_edit.raw");
+
+        /* 7. Split mode Notifications-only view (single clean header) */
+        shelf_drawer_preview_mode(2, 0);
+        advance(300);
+        save(dir, "cc_split_notif.raw");
+        shelf_drawer_close();
+        advance(300);
+
+        /* 8. Decoupled WPS Overlay opened directly from Desktop / Control Center
+         * WITHOUT opening Music App (must show real local track, quality badge & cover!) */
+        shelf_ui_open_wps_overlay();
+        advance(500);
+        save(dir, "cc_wps_overlay.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "polish7-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        write_fake_home_state();
+
+        /* 1. Bottom Android M3 Toast with fade-in */
+        shelf_preview_show_page(0);
+        advance(250);
+        shelf_ui_toast("已添加 12 首歌曲到播放队列", 3000);
+        advance(260);
+        save(dir, "p7_toast.raw");
+
+        /* 2. Settings > Developer > 后台界面保留 (0..4) */
+        shelf_preview_open_app("settings");
+        advance(500);
+        shelf_settings_preview_page("dev-bg-apps");
+        advance(450);
+        save(dir, "p7_dev_bg_apps.raw");
+
+        /* 3. Music App -> Light M3 Queue Bottom Sheet */
+        shelf_preview_open_app("music");
+        advance(800);
+        shelf_music_ui_preview_queue();
+        advance(360);
+        save(dir, "p7_queue_light.raw");
+
+        /* 4. WPS -> Dark Frosted M3 Queue Bottom Sheet */
+        shelf_music_ui_preview_wps();
+        advance(500);
+        shelf_music_ui_preview_queue();
+        advance(360);
+        save(dir, "p7_queue_dark.raw");
+
+        /* 5. Direct Artist Detail page (Play All / Shuffle buttons) */
+        shelf_preview_open_app("settings");
+        advance(400);
+        shelf_music_ui_request_open_artist("歌手 D");
+        shelf_preview_open_app("music");
+        advance(500);
+        save(dir, "p7_artist_direct.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-v2") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_settings_preview_scroll(int y);
+
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        save(dir, "sv2_root.raw");
+
+        shelf_settings_preview_scroll(500);
+        advance(200);
+        save(dir, "sv2_root_bot.raw");
+
+        shelf_settings_preview_page("personalize");
+        advance(450);
+        save(dir, "sv2_personalize.raw");
+
+        shelf_settings_preview_page("dev-cover");
+        advance(450);
+        shelf_settings_preview_scroll(460);
+        advance(200);
+        save(dir, "sv2_dev_cover.raw");
+
+        shelf_settings_preview_page("sound");
+        advance(450);
+        shelf_settings_preview_scroll(460);
+        advance(200);
+        save(dir, "sv2_sound_bot.raw");
+
+        shelf_settings_preview_page("output");
+        advance(450);
+        save(dir, "sv2_output.raw");
+
+        {
+            FILE * sf = fopen("/tmp/shelfd.state", "w");
+            if (sf) {
+                fprintf(sf, "state=paused\ntrack=0\ntotal=4\nrgain=track\n"
+                            "rgain_preamp=2\nrgain_untagged=-3\nrgain_clip=1\n");
+                fclose(sf);
+            }
+        }
+        shelf_settings_preview_page("play");
+        advance(450);
+        save(dir, "sv2_rgain.raw");
+
+        shelf_settings_preview_page("more-conn");
+        advance(450);
+        save(dir, "sv2_more_conn.raw");
+
+        shelf_adb_preview_set(false, false, false, "未开启");
+        shelf_mtp_preview_set(true, true, false, "已开启");
+        shelf_settings_preview_page("usb");
+        advance(450);
+        save(dir, "sv2_usb.raw");
+
+        shelf_settings_preview_page("usb-dac-rate");
+        advance(450);
+        save(dir, "sv2_usb_rate.raw");
+
+        shelf_adb_preview_set(true, true, false, "已开启");
+        shelf_settings_preview_page("usb");
+        advance(450);
+        save(dir, "sv2_usb_adb.raw");
+
+        shelf_adb_preview_set(false, false, false, "未开启");
+        shelf_settings_preview_page("storage");
+        advance(450);
+        save(dir, "sv2_storage.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "part2-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+
+        /* 1. Settings Root (new 4-block IA) */
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(500);
+        save(dir, "p2_settings_root.raw");
+
+        shelf_settings_preview_scroll(460);
+        advance(250);
+        save(dir, "p2_settings_root_bot.raw");
+
+        /* 2. Unified 音效与调音 */
+        shelf_settings_preview_page("eq-menu");
+        advance(450);
+        save(dir, "p2_settings_eq.raw");
+
+        /* 3. Expanded 回放增益 DSP page */
+        {
+            FILE * sf = fopen("/tmp/shelfd.state", "w");
+            if (sf) {
+                fprintf(sf, "state=paused\ntrack=0\ntotal=4\nrgain=track\n"
+                            "rgain_preamp=3\nrgain_untagged=-4\nrgain_clip=1\n");
+                fclose(sf);
+            }
+        }
+        shelf_settings_preview_page("play");
+        advance(450);
+        save(dir, "p2_settings_rgain.raw");
+
+        /* 4. Clean USB 声卡 / 文件传输 */
+        shelf_mtp_preview_set(false, false, false, "未开启");
+        shelf_settings_preview_page("mtp");
+        advance(450);
+        save(dir, "p2_settings_mtp.raw");
+
+        /* 5. WLAN scanning spinner + clean Connected text (no middot IP) */
+        shelf_wifi_state_t ws;
+        memset(&ws, 0, sizeof(ws));
+        ws.enabled = true;
+        ws.associated = true;
+        ws.scanning = true;
+        snprintf(ws.ssid, sizeof(ws.ssid), "Home-5G");
+        snprintf(ws.ip, sizeof(ws.ip), "192.168.1.105");
+        ws.signal = 4;
+        ws.ap_count = 2;
+        snprintf(ws.aps[0].ssid, sizeof(ws.aps[0].ssid), "Home-5G");
+        ws.aps[0].signal = 4; ws.aps[0].secured = true; ws.aps[0].saved = true;
+        snprintf(ws.aps[1].ssid, sizeof(ws.aps[1].ssid), "Studio-WiFi");
+        ws.aps[1].signal = 3; ws.aps[1].secured = true;
+        shelf_wifi_preview_set(&ws);
+        shelf_settings_preview_page("wifi");
+        advance(450);
+        save(dir, "p2_settings_wifi.raw");
+
+        /* 6. Data Persistence app page (two-tone 已开启 + translucent 上限) */
+        shelf_settings_preview_page("persist-app");
+        advance(450);
+        save(dir, "p2_settings_persist.raw");
+
+        /* 7. Music App: search history, active search, artist/album detail & sheets */
+        write_fake_home_state();
+        shelf_preview_open_app("music");
+        advance(1000);
+
+        shelf_music_ui_preview_search("", true);
+        advance(250);
+        save(dir, "p2_music_search_hist.raw");
+
+        shelf_music_ui_preview_search("夜空 A", false);
+        advance(250);
+        save(dir, "p2_music_search_active.raw");
+
+        shelf_music_ui_preview_artist_detail();
+        advance(350);
+        save(dir, "p2_music_artist_detail.raw");
+
+        shelf_music_ui_preview_action_sheet(false);
+        advance(250);
+        save(dir, "p2_music_sheet_batch.raw");
+
+        shelf_music_ui_preview_album_detail();
+        advance(350);
+        save(dir, "p2_music_album_detail.raw");
+
+        shelf_music_ui_preview_action_sheet(true);
+        advance(250);
+        save(dir, "p2_music_sheet_song.raw");
         return 0;
     }
 

@@ -1,0 +1,10 @@
+{
+  "id": "netsurf",
+  "name": "NetSurf",
+  "version": "1.1",
+  "type": "external",
+  "exec": "shelf-netsurf",
+  "icon": "icon.png",
+  "order": 10,
+  "color": "#1F5B99"
+}

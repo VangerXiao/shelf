@@ -1,0 +1,10 @@
+{
+  "id": "ons",
+  "name": "ONS",
+  "version": "1.0",
+  "type": "external",
+  "exec": "shelf-ons",
+  "icon": "icon.png",
+  "order": 10,
+  "color": "#E8892B"
+}

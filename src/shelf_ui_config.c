@@ -15,6 +15,11 @@ static int g_cover_prefetch_rows = 4;
 static int g_cover_placeholder = SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
 static char g_icon_pack[64] = "m3_tonal";
 static int g_drawer_order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static int g_cc_style = SHELF_CC_STYLE_MERGED;
+static int g_drawer_active[SHELF_DRAWER_TILE_MAX] = {
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+};
+static int g_drawer_active_count = 12;
 static char g_dock_apps[4][32] = { "music", "settings", "files", "clock" };
 static bool g_perf_overlay = false;
 static bool g_cover_lazy_enabled = true;
@@ -27,7 +32,7 @@ static bool g_bt_dac_pref = false;
 static bool g_bt_enabled_pref = false;
 static bool g_desktop_opa = false;
 static int g_desktop_blur = 45;
-static bool g_desktop_icons = true;
+static bool g_hide_app_labels = false;
 static int g_lyrics_size = 2;
 static bool g_lyrics_split_trans = true;
 static bool g_lyrics_smart_split = true;
@@ -39,8 +44,10 @@ static int g_bt_lyrics_cache_max = 200;
 static bool g_wifi_remember_state = true;
 static bool g_wifi_enabled_pref = false;
 static bool g_gh_proxy_enabled = false;
-static int g_gh_proxy_mode = SHELF_GH_PROXY_GHPROXY_COM;
+static int g_gh_proxy_mode = SHELF_GH_PROXY_JSDELIVR;
 static char g_gh_proxy_custom[192] = "";
+static int g_bg_app_limit = 2;
+static bool g_store_auto_check = true;
 
 static bool is_valid_order(const int order[8])
 {
@@ -80,6 +87,11 @@ static void save_config(void)
     fprintf(f, "drawer_order=%d,%d,%d,%d,%d,%d,%d,%d\n",
             g_drawer_order[0], g_drawer_order[1], g_drawer_order[2], g_drawer_order[3],
             g_drawer_order[4], g_drawer_order[5], g_drawer_order[6], g_drawer_order[7]);
+    fprintf(f, "cc_style=%d\n", g_cc_style);
+    fprintf(f, "drawer_active=");
+    for (int i = 0; i < g_drawer_active_count; i++)
+        fprintf(f, "%s%d", i ? "," : "", g_drawer_active[i]);
+    fprintf(f, "\n");
     fprintf(f, "dock_apps=%s,%s,%s,%s\n",
             g_dock_apps[0], g_dock_apps[1], g_dock_apps[2], g_dock_apps[3]);
     fprintf(f, "perf_overlay=%d\n", g_perf_overlay ? 1 : 0);
@@ -93,7 +105,7 @@ static void save_config(void)
     fprintf(f, "bt_enabled_pref=%d\n", g_bt_enabled_pref ? 1 : 0);
     fprintf(f, "desktop_opa=%d\n", g_desktop_opa ? 1 : 0);
     fprintf(f, "desktop_blur=%d\n", g_desktop_blur);
-    fprintf(f, "desktop_icons=%d\n", g_desktop_icons ? 1 : 0);
+    fprintf(f, "hide_app_labels=%d\n", g_hide_app_labels ? 1 : 0);
     fprintf(f, "lyrics_size=%d\n", g_lyrics_size);
     fprintf(f, "lyrics_split_trans=%d\n", g_lyrics_split_trans ? 1 : 0);
     fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
@@ -106,6 +118,8 @@ static void save_config(void)
     fprintf(f, "gh_proxy_enabled=%d\n", g_gh_proxy_enabled ? 1 : 0);
     fprintf(f, "gh_proxy_mode=%d\n", g_gh_proxy_mode);
     fprintf(f, "gh_proxy_custom=%s\n", g_gh_proxy_custom);
+    fprintf(f, "bg_app_limit=%d\n", g_bg_app_limit);
+    fprintf(f, "store_auto_check=%d\n", g_store_auto_check ? 1 : 0);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -168,6 +182,29 @@ void shelf_ui_config_load(void)
                 is_valid_order(ord)) {
                 memcpy(g_drawer_order, ord, sizeof(ord));
             }
+        } else if (strncmp(line, "cc_style=", 9) == 0) {
+            int v = atoi(line + 9);
+            g_cc_style = (v == SHELF_CC_STYLE_SPLIT) ? SHELF_CC_STYLE_SPLIT : SHELF_CC_STYLE_MERGED;
+        } else if (strncmp(line, "drawer_active=", 14) == 0) {
+            int tmp_ids[SHELF_DRAWER_TILE_MAX];
+            int cnt = 0;
+            uint32_t seen = 0;
+            char buf[128];
+            snprintf(buf, sizeof(buf), "%s", line + 14);
+            char * save = NULL;
+            for (char * tok = strtok_r(buf, ",", &save);
+                 tok && cnt < SHELF_DRAWER_TILE_MAX;
+                 tok = strtok_r(NULL, ",", &save)) {
+                int id = atoi(tok);
+                if (id < 0 || id >= SHELF_DRAWER_TILE_MAX) continue;
+                if (seen & (1u << id)) continue;
+                seen |= (1u << id);
+                tmp_ids[cnt++] = id;
+            }
+            if (cnt >= 4) {
+                memcpy(g_drawer_active, tmp_ids, (size_t) cnt * sizeof(int));
+                g_drawer_active_count = cnt;
+            }
         } else if (strncmp(line, "dock_apps=", 10) == 0) {
             char tmp[128];
             snprintf(tmp, sizeof(tmp), "%s", line + 10);
@@ -202,8 +239,8 @@ void shelf_ui_config_load(void)
             if (v < 0) v = 0;
             if (v > 100) v = 100;
             g_desktop_blur = v;
-        } else if (strncmp(line, "desktop_icons=", 14) == 0) {
-            g_desktop_icons = atoi(line + 14) != 0;
+        } else if (strncmp(line, "hide_app_labels=", 16) == 0) {
+            g_hide_app_labels = atoi(line + 16) != 0;
         } else if (strncmp(line, "lyrics_size=", 12) == 0) {
             int v = atoi(line + 12);
             if (v < 0) v = 0;
@@ -225,7 +262,14 @@ void shelf_ui_config_load(void)
             if (v > 1000) v = 1000;
             g_bt_lyrics_cache_max = ((v + 25) / 50) * 50;
             if (g_bt_lyrics_cache_max < 50) g_bt_lyrics_cache_max = 50;
+        } else if (strncmp(line, "bg_app_limit=", 13) == 0) {
+            int v = atoi(line + 13);
+            if (v < 0) v = 0;
+            if (v > 4) v = 4;
+            g_bg_app_limit = v;
             if (g_bt_lyrics_cache_max > 1000) g_bt_lyrics_cache_max = 1000;
+        } else if (strncmp(line, "store_auto_check=", 17) == 0) {
+            g_store_auto_check = atoi(line + 17) != 0;
         } else if (strncmp(line, "wifi_remember_state=", 20) == 0) {
             g_wifi_remember_state = atoi(line + 20) != 0;
         } else if (strncmp(line, "wifi_enabled_pref=", 18) == 0) {
@@ -363,6 +407,52 @@ void shelf_ui_set_drawer_order(const int order[8])
     if (!order || !is_valid_order(order)) return;
     if (memcmp(g_drawer_order, order, sizeof(g_drawer_order)) == 0) return;
     memcpy(g_drawer_order, order, sizeof(g_drawer_order));
+    save_config();
+}
+
+int shelf_ui_cc_style(void)
+{
+    shelf_ui_config_load();
+    return g_cc_style;
+}
+
+void shelf_ui_set_cc_style(int style)
+{
+    shelf_ui_config_load();
+    int v = (style == SHELF_CC_STYLE_SPLIT) ? SHELF_CC_STYLE_SPLIT : SHELF_CC_STYLE_MERGED;
+    if (v == g_cc_style) return;
+    g_cc_style = v;
+    save_config();
+}
+
+int shelf_ui_drawer_active(int out[SHELF_DRAWER_TILE_MAX])
+{
+    shelf_ui_config_load();
+    if (out) memcpy(out, g_drawer_active, (size_t) g_drawer_active_count * sizeof(int));
+    return g_drawer_active_count;
+}
+
+void shelf_ui_set_drawer_active(const int * ids, int count)
+{
+    shelf_ui_config_load();
+    if (!ids || count < 4) return;
+    if (count > SHELF_DRAWER_TILE_MAX) count = SHELF_DRAWER_TILE_MAX;
+    int clean[SHELF_DRAWER_TILE_MAX];
+    int n = 0;
+    uint32_t seen = 0;
+    for (int i = 0; i < count; i++) {
+        int id = ids[i];
+        if (id < 0 || id >= SHELF_DRAWER_TILE_MAX) continue;
+        if (seen & (1u << id)) continue;
+        seen |= (1u << id);
+        clean[n++] = id;
+    }
+    if (n < 4) return;
+    if (n == g_drawer_active_count &&
+        memcmp(g_drawer_active, clean, (size_t) n * sizeof(int)) == 0)
+        return;
+    memcpy(g_drawer_active, clean, (size_t) n * sizeof(int));
+    g_drawer_active_count = n;
     save_config();
 }
 
@@ -584,17 +674,17 @@ void shelf_ui_set_desktop_blur(int percent)
     save_config();
 }
 
-bool shelf_ui_desktop_icons_enabled(void)
+bool shelf_ui_hide_app_labels(void)
 {
     shelf_ui_config_load();
-    return g_desktop_icons;
+    return g_hide_app_labels;
 }
 
-void shelf_ui_set_desktop_icons_enabled(bool on)
+void shelf_ui_set_hide_app_labels(bool on)
 {
     shelf_ui_config_load();
-    if (g_desktop_icons == on) return;
-    g_desktop_icons = on;
+    if (g_hide_app_labels == on) return;
+    g_hide_app_labels = on;
     save_config();
 }
 
@@ -681,13 +771,54 @@ void shelf_ui_set_gh_proxy_custom(const char * url)
 const char * shelf_ui_gh_proxy_label(int mode)
 {
     switch (mode) {
-    case SHELF_GH_PROXY_GHPROXY_COM: return "gh-proxy.com";
-    case SHELF_GH_PROXY_GHFAST:      return "ghfast.top";
-    case SHELF_GH_PROXY_GHPROXY_NET: return "ghproxy.net";
+    case SHELF_GH_PROXY_GHPROXY_COM: return "gh-proxy.org";
+    case SHELF_GH_PROXY_GHFAST:      return "fastly.jsdelivr.net";
+    case SHELF_GH_PROXY_GHPROXY_NET: return "gh-proxy.com";
     case SHELF_GH_PROXY_JSDELIVR:    return "jsDelivr CDN";
     case SHELF_GH_PROXY_CUSTOM:      return "自定义代理";
-    default:                         return "gh-proxy.com";
+    default:                         return "jsDelivr CDN";
     }
+}
+
+static void rewrite_github_for_mode(const char * raw_url, int mode, char * out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!raw_url || !raw_url[0]) return;
+
+    bool is_raw = strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0;
+    bool is_gh = is_raw || strncmp(raw_url, "https://github.com/", 19) == 0;
+    if (!is_gh) {
+        snprintf(out, cap, "%s", raw_url);
+        return;
+    }
+
+    if ((mode == SHELF_GH_PROXY_JSDELIVR || mode == SHELF_GH_PROXY_GHFAST) && is_raw) {
+        /* https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>
+         * -> https://<cdn|fastly>.jsdelivr.net/gh/<owner>/<repo>@<branch>/<path> */
+        const char * host = (mode == SHELF_GH_PROXY_GHFAST) ? "fastly.jsdelivr.net" : "cdn.jsdelivr.net";
+        const char * p = raw_url + 34;
+        const char * s1 = strchr(p, '/');
+        const char * s2 = s1 ? strchr(s1 + 1, '/') : NULL;
+        const char * s3 = s2 ? strchr(s2 + 1, '/') : NULL;
+        if (s1 && s2 && s3) {
+            snprintf(out, cap, "https://%s/gh/%.*s@%.*s%s",
+                     host, (int) (s2 - p), p, (int) (s3 - (s2 + 1)), s2 + 1, s3);
+            return;
+        }
+    }
+
+    const char * prefix = "https://gh-proxy.org/";
+    if (mode == SHELF_GH_PROXY_GHPROXY_NET)
+        prefix = "https://gh-proxy.com/";
+    else if (mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0])
+        prefix = g_gh_proxy_custom;
+
+    size_t plen = strlen(prefix);
+    if (plen > 0 && prefix[plen - 1] == '/')
+        snprintf(out, cap, "%s%s", prefix, raw_url);
+    else
+        snprintf(out, cap, "%s/%s", prefix, raw_url);
 }
 
 void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap)
@@ -703,33 +834,80 @@ void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap)
         snprintf(out, cap, "%s", raw_url);
         return;
     }
+    rewrite_github_for_mode(raw_url, g_gh_proxy_mode, out, cap);
+}
 
-    if (g_gh_proxy_mode == SHELF_GH_PROXY_JSDELIVR &&
-        strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0) {
-        /* https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>
-         * -> https://cdn.jsdelivr.net/gh/<owner>/<repo>@<branch>/<path> */
-        const char * p = raw_url + 34;
-        const char * s1 = strchr(p, '/');
-        const char * s2 = s1 ? strchr(s1 + 1, '/') : NULL;
-        const char * s3 = s2 ? strchr(s2 + 1, '/') : NULL;
-        if (s1 && s2 && s3) {
-            snprintf(out, cap, "https://cdn.jsdelivr.net/gh/%.*s@%.*s%s",
-                     (int) (s2 - p), p, (int) (s3 - (s2 + 1)), s2 + 1, s3);
-            return;
-        }
+static void add_candidate_uniq(char out[][768], int * count, int max_out, const char * url)
+{
+    if (!url || !url[0] || *count >= max_out) return;
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(out[i], url) == 0) return;
+    }
+    snprintf(out[*count], 768, "%s", url);
+    (*count)++;
+}
+
+int shelf_ui_github_url_candidates(const char * raw_url, char out[][768], int max_out)
+{
+    if (!raw_url || !raw_url[0] || !out || max_out <= 0) return 0;
+    shelf_ui_config_load();
+    int n = 0;
+    bool is_gh = (strncmp(raw_url, "https://github.com/", 19) == 0 ||
+                  strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0);
+    if (!is_gh) {
+        add_candidate_uniq(out, &n, max_out, raw_url);
+        return n;
     }
 
-    const char * prefix = "https://gh-proxy.com/";
-    if (g_gh_proxy_mode == SHELF_GH_PROXY_GHFAST)
-        prefix = "https://ghfast.top/";
-    else if (g_gh_proxy_mode == SHELF_GH_PROXY_GHPROXY_NET)
-        prefix = "https://ghproxy.net/";
-    else if (g_gh_proxy_mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0])
-        prefix = g_gh_proxy_custom;
+    char tmp[768];
+    if (g_gh_proxy_enabled) {
+        rewrite_github_for_mode(raw_url, g_gh_proxy_mode, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+    } else {
+        add_candidate_uniq(out, &n, max_out, raw_url);
+    }
 
-    size_t plen = strlen(prefix);
-    if (plen > 0 && prefix[plen - 1] == '/')
-        snprintf(out, cap, "%s%s", prefix, raw_url);
-    else
-        snprintf(out, cap, "%s/%s", prefix, raw_url);
+    /* Ordered healthy mainland-China mirrors fallback */
+    static const int k_fallbacks[] = {
+        SHELF_GH_PROXY_GHPROXY_COM,  /* gh-proxy.org */
+        SHELF_GH_PROXY_GHFAST,       /* fastly.jsdelivr.net */
+        SHELF_GH_PROXY_JSDELIVR,     /* cdn.jsdelivr.net */
+        SHELF_GH_PROXY_GHPROXY_NET,  /* gh-proxy.com */
+    };
+    for (size_t i = 0; i < sizeof(k_fallbacks) / sizeof(k_fallbacks[0]); i++) {
+        rewrite_github_for_mode(raw_url, k_fallbacks[i], tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+    }
+    add_candidate_uniq(out, &n, max_out, raw_url);
+    return n;
+}
+
+int shelf_ui_bg_app_limit(void)
+{
+    shelf_ui_config_load();
+    return g_bg_app_limit;
+}
+
+void shelf_ui_set_bg_app_limit(int limit)
+{
+    shelf_ui_config_load();
+    if (limit < 0) limit = 0;
+    if (limit > 4) limit = 4;
+    if (g_bg_app_limit == limit) return;
+    g_bg_app_limit = limit;
+    save_config();
+}
+
+bool shelf_ui_store_auto_check(void)
+{
+    shelf_ui_config_load();
+    return g_store_auto_check;
+}
+
+void shelf_ui_set_store_auto_check(bool on)
+{
+    shelf_ui_config_load();
+    if (g_store_auto_check == on) return;
+    g_store_auto_check = on;
+    save_config();
 }

@@ -81,19 +81,20 @@ bool shelf_pymo_launch(const char * gamedir)
 #else
     char src[768] = "";
     const char * run = NULL;
-    if (access("/usr/bin/shelf-pymo", X_OK) == 0) {
-        run = "/usr/bin/shelf-pymo";
-    } else {
+    shelf_path(src, sizeof(src), "/apps/pymo/shelf-pymo");
+    if (access(src, R_OK) != 0)
         shelf_path(src, sizeof(src), "/shelf-pymo");
-        if (access(src, R_OK) != 0) {
-            shelf_log("pymo: %s not installed", src);
-            return false;
-        }
+    if (access(src, R_OK) == 0) {
         run = "/tmp/shelf-pymo";
         if (!copy_executable(src, run)) {
             shelf_log("pymo: cannot copy %s: %s", src, strerror(errno));
             return false;
         }
+    } else if (access("/usr/bin/shelf-pymo", X_OK) == 0) {
+        run = "/usr/bin/shelf-pymo";
+    } else {
+        shelf_log("pymo: %s not installed", src);
+        return false;
     }
 
     char font[768];

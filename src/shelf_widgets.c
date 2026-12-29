@@ -1050,11 +1050,10 @@ static void w_open_music_wps_cb(lv_event_t * e)
     lv_obj_t * src = lv_event_get_current_target_obj(e);
     w_now_playing_t np;
     read_now_playing(&np);
-    if (np.source == 1 || np.source == 2 || np.source == 3 || np.source == 4) {
+    if (np.active || np.source != 0) {
         shelf_ui_open_wps_overlay();
         return;
     }
-    if (np.active) shelf_music_ui_request_open_wps();
     if (g_on_open_app) g_on_open_app("music", src);
 }
 

@@ -19,10 +19,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define LIBRARY_DB_VERSION 3
+#define LIBRARY_DB_VERSION 4
 #define LIBRARY_MAX_DEPTH 8
 #define LIBRARY_MAX_TRACKS 12000
-#define LIBRARY_DB_FIELDS 17
+#define LIBRARY_DB_FIELDS 19
 
 typedef struct {
     char path[SHELF_PATH_LEN];
@@ -591,6 +591,14 @@ static bool cache_load(const char * path, shelf_track_t ** out, int * out_count)
             t.tags.rg_album_gain = strtof(field[16], NULL);
             t.tags.has_rg_album = 1;
         }
+        if (field[17][0]) {
+            t.tags.rg_track_peak = strtof(field[17], NULL);
+            t.tags.has_rg_track_peak = 1;
+        }
+        if (field[18][0]) {
+            t.tags.rg_album_peak = strtof(field[18], NULL);
+            t.tags.has_rg_album_peak = 1;
+        }
 
         if (count == cap) {
             int ncap = cap ? cap * 2 : 64;
@@ -624,18 +632,22 @@ static bool cache_write(const char * path, const shelf_track_t * tracks, int cou
         db_field(fal, sizeof(fal), t->tags.album);
         db_field(faa, sizeof(faa), t->tags.album_artist);
         db_field(fg, sizeof(fg), t->tags.genre);
-        char rg_track[24] = "", rg_album[24] = "";
+        char rg_track[24] = "", rg_album[24] = "", rg_tpk[24] = "", rg_apk[24] = "";
         if (t->tags.has_rg_track)
             snprintf(rg_track, sizeof(rg_track), "%.2f", (double) t->tags.rg_track_gain);
         if (t->tags.has_rg_album)
             snprintf(rg_album, sizeof(rg_album), "%.2f", (double) t->tags.rg_album_gain);
-        fprintf(f, "%s\t%llu\t%lld\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
+        if (t->tags.has_rg_track_peak)
+            snprintf(rg_tpk, sizeof(rg_tpk), "%.5f", (double) t->tags.rg_track_peak);
+        if (t->tags.has_rg_album_peak)
+            snprintf(rg_apk, sizeof(rg_apk), "%.5f", (double) t->tags.rg_album_peak);
+        fprintf(f, "%s\t%llu\t%lld\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n",
                 fp, (unsigned long long) t->size, (long long) t->mtime,
                 t->format, (unsigned long long) t->tags.duration_ms,
                 t->tags.sample_rate, t->tags.channels,
                 ft, fa, fal, faa, fg,
                 t->tags.track, t->tags.disc, t->tags.year,
-                rg_track, rg_album);
+                rg_track, rg_album, rg_tpk, rg_apk);
     }
     if (fflush(f) != 0) { fclose(f); unlink(tmp); return false; }
     int fd = fileno(f);

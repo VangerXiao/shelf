@@ -26,6 +26,8 @@ bool shelf_power_smooth_on_get(void);
 void shelf_power_smooth_on_set(bool on);
 
 bool shelf_power_screen_is_on(void);
+/* True while screen-off is smoothly fading backlight down to 0. */
+bool shelf_power_is_fading_off(void);
 /* True once the screen is fully off (fade finished, fb blanked) so the caller
  * can pause display refresh while the panel is dark. */
 bool shelf_power_screen_is_blanked(void);

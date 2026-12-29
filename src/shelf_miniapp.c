@@ -1725,11 +1725,23 @@ bool shelf_miniapp_is_running(void)
     return g_running;
 }
 
+static void miniapp_on_pause(void)
+{
+    shelf_ime_hide();
+}
+
+static void miniapp_on_resume(void)
+{
+    shelf_ui_raise_home_bar();
+}
+
 static const shelf_app_ops_t g_miniapp_ops = {
     .id = "__miniapp__",
     .create = miniapp_create,
     .tick = miniapp_tick,
     .destroy = miniapp_destroy,
+    .on_pause = miniapp_on_pause,
+    .on_resume = miniapp_on_resume,
 };
 
 const shelf_app_ops_t * shelf_miniapp_ops(void)

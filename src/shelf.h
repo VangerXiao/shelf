@@ -69,14 +69,19 @@ void shelf_ui_open_app_index(int index);
 void shelf_ui_switch_app(const char * id);
 void shelf_ui_open_wps_overlay(void);
 void shelf_settings_open_database(void);
+void shelf_settings_open_page(const char * page_key);
+void shelf_ui_request_screenshot(void);
 void shelf_ui_app_gesture(lv_dir_t dir);
 bool shelf_ui_is_closing(void);
 void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);
 void shelf_ui_refresh_icons(void);
-void shelf_ui_refresh_desktop_icons(void);
+void shelf_ui_refresh_app_labels(void);
+void shelf_ui_enter_mass_storage(void);
 void shelf_ui_reload_apps(void);
 void shelf_ui_toast(const char * text, uint32_t ms);
+void shelf_ui_evict_bg_apps(int keep_max);
+int shelf_ui_bg_app_count(void);
 
 /* Logging (stderr is redirected to shelf.log on the device). */
 void shelf_log(const char * fmt, ...);
@@ -85,6 +90,7 @@ void shelf_log(const char * fmt, ...);
 void shelf_preview_show_page(int page);
 void shelf_preview_open_app(const char * id);
 void shelf_preview_screenshot(void);
+void shelf_preview_mass_storage_overlay(void);
 #endif
 
 #endif

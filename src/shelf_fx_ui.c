@@ -705,6 +705,8 @@ static void peq_toggle_cb(lv_event_t * e)
     g_cfg.peq_enabled = !g_cfg.peq_enabled;
     if (g_cfg.peq_enabled) {
         g_cfg.tone_mode = SHELF_TONE_PEQ;
+        shelf_audioc_command("eq off");
+        shelf_audioc_command("mseb off");
         shelf_audioc_command("tone mode peq");
         shelf_audioc_command("peq on");
     } else {
@@ -815,6 +817,7 @@ void shelf_fx_ui_build_peq(lv_obj_t * parent)
 {
     shelf_fx_ui_reset();
     load_cfg();
+    if (g_cfg.tone_mode != SHELF_TONE_PEQ) g_cfg.peq_enabled = false;
     g_peq_sel = 0;
 
     lv_obj_t * top = new_card(parent, 8, 77);
@@ -963,13 +966,22 @@ static void mseb_apply_expanded(bool expanded)
 
 static void mseb_ensure_active(void)
 {
-    if (!g_cfg.mseb_enabled) {
-        g_cfg.mseb_enabled = true;
-        shelf_audioc_command("mseb on");
-    }
+    bool changed = false;
     if (g_cfg.tone_mode != SHELF_TONE_MSEB) {
         g_cfg.tone_mode = SHELF_TONE_MSEB;
+        shelf_audioc_command("eq off");
+        shelf_audioc_command("peq off");
         shelf_audioc_command("tone mode mseb");
+        changed = true;
+    }
+    if (!g_cfg.mseb_enabled) {
+        g_cfg.mseb_enabled = true;
+        if (!changed) {
+            shelf_audioc_command("eq off");
+            shelf_audioc_command("peq off");
+            shelf_audioc_command("tone mode mseb");
+        }
+        shelf_audioc_command("mseb on");
     }
     mseb_update_toggle();
     mseb_apply_expanded(g_cfg.mseb_enabled);
@@ -981,6 +993,8 @@ static void mseb_toggle_cb(lv_event_t * e)
     g_cfg.mseb_enabled = !g_cfg.mseb_enabled;
     if (g_cfg.mseb_enabled) {
         g_cfg.tone_mode = SHELF_TONE_MSEB;
+        shelf_audioc_command("eq off");
+        shelf_audioc_command("peq off");
         shelf_audioc_command("tone mode mseb");
         shelf_audioc_command("mseb on");
     } else {
@@ -1029,6 +1043,7 @@ void shelf_fx_ui_build_mseb(lv_obj_t * parent)
 {
     shelf_fx_ui_reset();
     load_cfg();
+    if (g_cfg.tone_mode != SHELF_TONE_MSEB) g_cfg.mseb_enabled = false;
 
     lv_obj_t * top = new_card(parent, 8, 77);
     lv_obj_add_flag(top, LV_OBJ_FLAG_CLICKABLE);

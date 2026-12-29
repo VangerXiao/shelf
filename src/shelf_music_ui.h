@@ -29,6 +29,10 @@ void shelf_music_ui_preview_wps(void);
 void shelf_music_ui_preview_wps_lyrics(void);
 void shelf_music_ui_preview_wps_layout(int layout);
 void shelf_music_ui_preview_queue(void);
+void shelf_music_ui_preview_search(const char * query, bool show_hist);
+void shelf_music_ui_preview_artist_detail(void);
+void shelf_music_ui_preview_album_detail(void);
+void shelf_music_ui_preview_action_sheet(bool single_song);
 #endif
 
 #endif

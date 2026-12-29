@@ -43,8 +43,18 @@ void shelf_ui_set_cover_placeholder(int style);
 const char * shelf_ui_icon_pack(void);
 void shelf_ui_set_icon_pack(const char * pack_id);
 
+/* Control Center style (Personalize > 控制中心样式). */
+#define SHELF_CC_STYLE_MERGED 0
+#define SHELF_CC_STYLE_SPLIT  1
+
+#define SHELF_DRAWER_TILE_MAX 16
+
 void shelf_ui_drawer_order(int out[8]);
 void shelf_ui_set_drawer_order(const int order[8]);
+int shelf_ui_cc_style(void);
+void shelf_ui_set_cc_style(int style);
+int shelf_ui_drawer_active(int out[SHELF_DRAWER_TILE_MAX]);
+void shelf_ui_set_drawer_active(const int * ids, int count);
 
 void shelf_ui_dock_apps(char out[4][32]);
 void shelf_ui_set_dock_app(int slot, const char * app_id);
@@ -81,8 +91,8 @@ bool shelf_ui_desktop_opa_enabled(void);
 void shelf_ui_set_desktop_opa_enabled(bool on);
 int shelf_ui_desktop_blur(void);                 /* 0..100 */
 void shelf_ui_set_desktop_blur(int percent);
-bool shelf_ui_desktop_icons_enabled(void);
-void shelf_ui_set_desktop_icons_enabled(bool on);
+bool shelf_ui_hide_app_labels(void);
+void shelf_ui_set_hide_app_labels(bool on);
 
 /* Lyrics display & multi-language splitting settings (Personalize > 歌词). */
 int shelf_ui_lyrics_size(void);                  /* 0..4 (default 2 = 标准) */
@@ -124,5 +134,14 @@ const char * shelf_ui_gh_proxy_custom(void);
 void shelf_ui_set_gh_proxy_custom(const char * url);
 const char * shelf_ui_gh_proxy_label(int mode);
 void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap);
+/* Build ordered deduplicated fallback URL list (primary proxy -> healthy mirrors -> direct). */
+int shelf_ui_github_url_candidates(const char * raw_url, char out[][768], int max_out);
+
+/* Developer option: number of recent app UIs kept resident in RAM (0..4, default 2). */
+int shelf_ui_bg_app_limit(void);
+void shelf_ui_set_bg_app_limit(int limit);
+
+bool shelf_ui_store_auto_check(void);
+void shelf_ui_set_store_auto_check(bool on);
 
 #endif

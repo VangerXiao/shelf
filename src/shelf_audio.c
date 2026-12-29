@@ -48,6 +48,7 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
 {
     if (!out) return false;
     memset(out, 0, sizeof(*out));
+    out->rgain_clip = true;
     FILE * f = fopen(SHELFD_STATE, "r");
     if (!f) return false;
 
@@ -79,6 +80,9 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         else if (strcmp(key, "error") == 0) copy_line(out->error, sizeof(out->error), val);
         else if (strcmp(key, "mode") == 0) copy_line(out->mode, sizeof(out->mode), val);
         else if (strcmp(key, "rgain") == 0) copy_line(out->rgain, sizeof(out->rgain), val);
+        else if (strcmp(key, "rgain_preamp") == 0) out->rgain_preamp = strtof(val, NULL);
+        else if (strcmp(key, "rgain_untagged") == 0) out->rgain_untagged = strtof(val, NULL);
+        else if (strcmp(key, "rgain_clip") == 0) out->rgain_clip = atoi(val) != 0;
         else if (strcmp(key, "queue") == 0) out->queue = atoi(val);
         else if (strcmp(key, "qpos") == 0) out->qpos = atoi(val);
         else if (strcmp(key, "played") == 0) out->played = atoi(val) != 0;
@@ -87,6 +91,63 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
     if (!out->mode[0]) snprintf(out->mode, sizeof(out->mode), "repeat_all");
     if (!out->rgain[0]) snprintf(out->rgain, sizeof(out->rgain), "off");
     return have_state;
+}
+
+static bool parse_list_line(char * line, shelf_audio_track_t * t)
+{
+    char * nl = strpbrk(line, "\r\n");
+    if (nl) *nl = '\0';
+    if (line[0] == '\0') return false;
+
+    char * field[11];
+    int nf = 0;
+    char * p = line;
+    while (nf < 11) {
+        field[nf++] = p;
+        char * tab = strchr(p, '\t');
+        if (!tab) break;
+        *tab = '\0';
+        p = tab + 1;
+    }
+    if (nf < 7) return false;
+
+    memset(t, 0, sizeof(*t));
+    if (snprintf(t->path, sizeof(t->path), "%s", field[0]) >= (int) sizeof(t->path))
+        return false;
+    snprintf(t->title, sizeof(t->title), "%s", field[1]);
+    snprintf(t->artist, sizeof(t->artist), "%s", field[2]);
+    snprintf(t->album, sizeof(t->album), "%s", field[3]);
+    t->duration_ms = strtoull(field[4], NULL, 10);
+    snprintf(t->format, sizeof(t->format), "%s", field[5]);
+    t->track = atoi(field[6]);
+    if (nf > 7) snprintf(t->album_artist, sizeof(t->album_artist), "%s", field[7]);
+    if (nf > 8) t->disc = atoi(field[8]);
+    if (nf > 9) t->sample_rate = (uint32_t) strtoul(field[9], NULL, 10);
+    if (nf > 10) t->year = atoi(field[10]);
+    return true;
+}
+
+bool shelf_audio_read_track(int index, shelf_audio_track_t * out)
+{
+    if (!out || index < 0) return false;
+    FILE * f = fopen(SHELFD_LIST, "r");
+    if (!f) return false;
+
+    int n = 0;
+    char line[4096];
+    shelf_audio_track_t tmp;
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (!parse_list_line(line, &tmp)) continue;
+        if (n == index) {
+            *out = tmp;
+            found = true;
+            break;
+        }
+        n++;
+    }
+    fclose(f);
+    return found;
 }
 
 int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
@@ -101,23 +162,9 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
     int n = 0;
     int cap = 0;
     char line[4096];
+    shelf_audio_track_t tmp;
     while (fgets(line, sizeof(line), f)) {
-        char * nl = strpbrk(line, "\r\n");
-        if (nl) *nl = '\0';
-        if (line[0] == '\0') continue;
-
-        char * field[11];
-        int nf = 0;
-        char * p = line;
-        while (nf < 11) {
-            field[nf++] = p;
-            char * tab = strchr(p, '\t');
-            if (!tab) break;
-            *tab = '\0';
-            p = tab + 1;
-        }
-        if (nf < 7) continue;
-
+        if (!parse_list_line(line, &tmp)) continue;
         if (n == cap) {
             int ncap = cap ? cap * 2 : 64;
             shelf_audio_track_t * grown =
@@ -126,21 +173,7 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
             list = grown;
             cap = ncap;
         }
-        shelf_audio_track_t * t = &list[n];
-        memset(t, 0, sizeof(*t));
-        if (snprintf(t->path, sizeof(t->path), "%s", field[0]) >= (int) sizeof(t->path))
-            continue;
-        snprintf(t->title, sizeof(t->title), "%s", field[1]);
-        snprintf(t->artist, sizeof(t->artist), "%s", field[2]);
-        snprintf(t->album, sizeof(t->album), "%s", field[3]);
-        t->duration_ms = strtoull(field[4], NULL, 10);
-        snprintf(t->format, sizeof(t->format), "%s", field[5]);
-        t->track = atoi(field[6]);
-        if (nf > 7) snprintf(t->album_artist, sizeof(t->album_artist), "%s", field[7]);
-        if (nf > 8) t->disc = atoi(field[8]);
-        if (nf > 9) t->sample_rate = (uint32_t) strtoul(field[9], NULL, 10);
-        if (nf > 10) t->year = atoi(field[10]);
-        n++;
+        list[n++] = tmp;
     }
     fclose(f);
     if (tracks) *tracks = list;

@@ -66,22 +66,18 @@ static bool blur_plane(uint8_t * plane, uint8_t * tmp, int w, int h, int radius,
     return true;
 }
 
-static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int work_h,
-                                       int out_w, int out_h, int radius, int passes,
-                                       int darken_pct, uint32_t tint_rgb, int tint_pct)
+static uint16_t * blur_raw_rgb565(const uint8_t * src_data, int src_w, int src_h,
+                                  uint32_t src_stride, int work_w, int work_h,
+                                  int out_w, int out_h, int radius, int passes,
+                                  int darken_pct, uint32_t tint_rgb, int tint_pct)
 {
-    if (!snap) return NULL;
-    int src_w = (int) snap->header.w;
-    int src_h = (int) snap->header.h;
-    uint32_t src_stride = snap->header.stride;
-    if (src_w <= 0 || src_h <= 0 || src_stride < (uint32_t) src_w * 2 || !snap->data ||
+    if (!src_data || src_w <= 0 || src_h <= 0 || src_stride < (uint32_t) src_w * 2 ||
         work_w < 1 || work_h < 1 || out_w <= 0 || out_h <= 0) {
-        lv_draw_buf_destroy(snap);
         return NULL;
     }
     if (work_w > 480) work_w = 480;
     if (work_h > 800) work_h = 800;
-    if (radius < 1) radius = 1;
+    if (radius < 0) radius = 0;
     if (radius > 48) radius = 48;
     if (passes < 1) passes = 1;
     if (passes > 6) passes = 6;
@@ -94,10 +90,7 @@ static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int wor
     const int h = work_h;
     size_t plane_bytes = (size_t) w * (size_t) h;
     uint8_t * planes = (uint8_t *) malloc(plane_bytes * 4);
-    if (!planes) {
-        lv_draw_buf_destroy(snap);
-        return NULL;
-    }
+    if (!planes) return NULL;
     uint8_t * r = planes;
     uint8_t * g = planes + plane_bytes;
     uint8_t * b = planes + plane_bytes * 2;
@@ -120,7 +113,7 @@ static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int wor
         memset(acc_g, 0, sizeof(uint32_t) * (size_t) w);
         memset(acc_b, 0, sizeof(uint32_t) * (size_t) w);
         for (int sy = sy0; sy < sy1; sy++) {
-            const uint16_t * row = (const uint16_t *) (snap->data + (size_t) sy * src_stride);
+            const uint16_t * row = (const uint16_t *) (src_data + (size_t) sy * src_stride);
             for (int x = 0; x < w; x++) {
                 uint32_t rs = 0, gs = 0, bs = 0;
                 for (int sx = x0[x]; sx < x1[x]; sx++) {
@@ -143,11 +136,12 @@ static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int wor
             b[off + x] = (uint8_t) ((uint64_t) acc_b[x] * 255u / ((uint64_t) count * 31u));
         }
     }
-    lv_draw_buf_destroy(snap);
 
-    blur_plane(r, tmp, w, h, radius, passes);
-    blur_plane(g, tmp, w, h, radius, passes);
-    blur_plane(b, tmp, w, h, radius, passes);
+    if (radius >= 1) {
+        blur_plane(r, tmp, w, h, radius, passes);
+        blur_plane(g, tmp, w, h, radius, passes);
+        blur_plane(b, tmp, w, h, radius, passes);
+    }
 
     uint16_t * out = (uint16_t *) malloc((size_t) out_w * (size_t) out_h * sizeof(uint16_t));
     if (!out) {
@@ -186,6 +180,30 @@ static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int wor
     }
     free(planes);
     return out;
+}
+
+static uint16_t * blur_snapshot_rgb565(lv_draw_buf_t * snap, int work_w, int work_h,
+                                       int out_w, int out_h, int radius, int passes,
+                                       int darken_pct, uint32_t tint_rgb, int tint_pct)
+{
+    if (!snap) return NULL;
+    uint16_t * out = blur_raw_rgb565(snap->data, (int) snap->header.w, (int) snap->header.h,
+                                     snap->header.stride, work_w, work_h, out_w, out_h,
+                                     radius < 1 ? 1 : radius, passes,
+                                     darken_pct, tint_rgb, tint_pct);
+    lv_draw_buf_destroy(snap);
+    return out;
+}
+
+uint16_t * shelf_blur_rgb565_buf(const uint16_t * src, int src_w, int src_h,
+                                 int work_w, int work_h, int out_w, int out_h,
+                                 int radius, int passes, int darken_pct,
+                                 uint32_t tint_rgb, int tint_pct)
+{
+    if (!src || src_w <= 0 || src_h <= 0) return NULL;
+    return blur_raw_rgb565((const uint8_t *) src, src_w, src_h, (uint32_t) src_w * 2u,
+                           work_w, work_h, out_w, out_h, radius, passes,
+                           darken_pct, tint_rgb, tint_pct);
 }
 
 uint16_t * shelf_blur_screen_rgb565(lv_obj_t * source, int out_w, int out_h,

@@ -112,16 +112,10 @@ static void launch_netsurf_async(void * ud)
 #else
     char src[768] = "";
     const char * run = NULL;
-    if (access("/usr/bin/shelf-netsurf", X_OK) == 0) {
-        run = "/usr/bin/shelf-netsurf";
-    } else {
+    shelf_path(src, sizeof(src), "/apps/netsurf/shelf-netsurf");
+    if (access(src, R_OK) != 0)
         shelf_path(src, sizeof(src), "/shelf-netsurf");
-        if (access(src, R_OK) != 0) {
-            shelf_log("netsurf: %s not installed", src);
-            shelf_ui_toast("未找到 NetSurf 程序", 2200);
-            shelf_ui_app_gesture(LV_DIR_TOP);
-            return;
-        }
+    if (access(src, R_OK) == 0) {
         /* Reclaim any previous browser tmpfs binaries before copying */
         unlink("/tmp/shelf-netsurf");
         unlink("/tmp/shelf-web");
@@ -132,6 +126,13 @@ static void launch_netsurf_async(void * ud)
             shelf_ui_app_gesture(LV_DIR_TOP);
             return;
         }
+    } else if (access("/usr/bin/shelf-netsurf", X_OK) == 0) {
+        run = "/usr/bin/shelf-netsurf";
+    } else {
+        shelf_log("netsurf: %s not installed", src);
+        shelf_ui_toast("未找到 NetSurf 程序，请在应用市场重新安装", 2200);
+        shelf_ui_app_gesture(LV_DIR_TOP);
+        return;
     }
 
     ns_ensure_swap();
@@ -174,13 +175,13 @@ static void launch_netsurf_async(void * ud)
 static void app_netsurf_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
-    lv_obj_set_style_bg_color(parent, lv_color_hex(0xF6F2FA), 0);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(0xE6E9EE), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
     lv_obj_t * lbl = lv_label_create(parent);
-    lv_label_set_text(lbl, "正在启动 NetSurf for Shelf…");
+    lv_label_set_text(lbl, "正在启动 NetSurf 3.11…");
     if (g_font_18) lv_obj_set_style_text_font(lbl, g_font_18, 0);
-    lv_obj_set_style_text_color(lbl, lv_color_hex(0x6750A4), 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(0x1F5B99), 0);
     lv_obj_center(lbl);
 
     lv_async_call(launch_netsurf_async, NULL);

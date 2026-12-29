@@ -299,19 +299,86 @@ static void id3_txxx(const uint8_t * data, size_t n, shelf_tags_t * out)
         p += i + 2;
         len -= i + 2;
     }
-    if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") != 0 &&
-        strcasecmp(desc, "REPLAYGAIN_ALBUM_GAIN") != 0)
-        return;
     char value[64];
     decode_text_value(enc, p, len, value, sizeof(value));
-    float db = 0.0f;
-    if (!parse_gain_db(value, strlen(value), &db)) return;
-    if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") == 0) {
-        out->rg_track_gain = db;
-        out->has_rg_track = 1;
-    } else {
-        out->rg_album_gain = db;
-        out->has_rg_album = 1;
+    if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") == 0 ||
+        strcasecmp(desc, "REPLAYGAIN_ALBUM_GAIN") == 0 ||
+        strcasecmp(desc, "REPLAYGAIN_TRACK_PEAK") == 0 ||
+        strcasecmp(desc, "REPLAYGAIN_ALBUM_PEAK") == 0) {
+        float v = 0.0f;
+        if (strcasecmp(desc, "REPLAYGAIN_TRACK_GAIN") == 0) {
+            if (parse_gain_db(value, strlen(value), &v)) {
+                out->rg_track_gain = v; out->has_rg_track = 1;
+            }
+        } else if (strcasecmp(desc, "REPLAYGAIN_ALBUM_GAIN") == 0) {
+            if (parse_gain_db(value, strlen(value), &v)) {
+                out->rg_album_gain = v; out->has_rg_album = 1;
+            }
+        } else if (strcasecmp(desc, "REPLAYGAIN_TRACK_PEAK") == 0) {
+            char * end = NULL;
+            float pk = strtof(value, &end);
+            if (end != value && pk > 0.0f && pk <= 10.0f) {
+                out->rg_track_peak = pk; out->has_rg_track_peak = 1;
+            }
+        } else {
+            char * end = NULL;
+            float pk = strtof(value, &end);
+            if (end != value && pk > 0.0f && pk <= 10.0f) {
+                out->rg_album_peak = pk; out->has_rg_album_peak = 1;
+            }
+        }
+    }
+}
+
+static bool parse_peak_val(const char * s, size_t len, float * out)
+{
+    if (!s || !len || !out) return false;
+    char buf[48];
+    size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    char * end = NULL;
+    float v = strtof(buf, &end);
+    if (end == buf || v <= 0.0f || v > 10.0f) return false;
+    *out = v;
+    return true;
+}
+
+static bool parse_r128_gain_db(const char * s, size_t len, float * out)
+{
+    if (!s || !len || !out) return false;
+    char buf[32];
+    size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    char * end = NULL;
+    long q78 = strtol(buf, &end, 10);
+    if (end == buf || q78 < -32768 || q78 > 32767) return false;
+    /* RFC 7845 R128_*_GAIN is Q7.8 dB relative to -23 LUFS; +5 dB aligns to -18 LUFS RG target. */
+    *out = (float) q78 / 256.0f + 5.0f;
+    return true;
+}
+
+static void apply_rg_kv(const char * key, const char * value, size_t vlen, shelf_tags_t * out)
+{
+    if (!key || !value || !vlen || !out) return;
+    float v = 0.0f;
+    if (strcasecmp(key, "REPLAYGAIN_TRACK_GAIN") == 0) {
+        if (parse_gain_db(value, vlen, &v)) { out->rg_track_gain = v; out->has_rg_track = 1; }
+    } else if (strcasecmp(key, "REPLAYGAIN_ALBUM_GAIN") == 0) {
+        if (parse_gain_db(value, vlen, &v)) { out->rg_album_gain = v; out->has_rg_album = 1; }
+    } else if (strcasecmp(key, "REPLAYGAIN_TRACK_PEAK") == 0) {
+        if (parse_peak_val(value, vlen, &v)) { out->rg_track_peak = v; out->has_rg_track_peak = 1; }
+    } else if (strcasecmp(key, "REPLAYGAIN_ALBUM_PEAK") == 0) {
+        if (parse_peak_val(value, vlen, &v)) { out->rg_album_peak = v; out->has_rg_album_peak = 1; }
+    } else if (strcasecmp(key, "R128_TRACK_GAIN") == 0) {
+        if (!out->has_rg_track && parse_r128_gain_db(value, vlen, &v)) {
+            out->rg_track_gain = v; out->has_rg_track = 1;
+        }
+    } else if (strcasecmp(key, "R128_ALBUM_GAIN") == 0) {
+        if (!out->has_rg_album && parse_r128_gain_db(value, vlen, &v)) {
+            out->rg_album_gain = v; out->has_rg_album = 1;
+        }
     }
 }
 
@@ -647,18 +714,11 @@ static void parse_vorbis_comments(const uint8_t * data, size_t len, size_t off,
             char tmp[32];
             tag_set_len(tmp, sizeof(tmp), value, vlen);
             if (!out->year) out->year = leading_year(tmp);
-        } else if (klen == 21 && strncasecmp((const char *) s, "REPLAYGAIN_TRACK_GAIN", 21) == 0) {
-            float db = 0.0f;
-            if (parse_gain_db(value, vlen, &db)) {
-                out->rg_track_gain = db;
-                out->has_rg_track = 1;
-            }
-        } else if (klen == 21 && strncasecmp((const char *) s, "REPLAYGAIN_ALBUM_GAIN", 21) == 0) {
-            float db = 0.0f;
-            if (parse_gain_db(value, vlen, &db)) {
-                out->rg_album_gain = db;
-                out->has_rg_album = 1;
-            }
+        } else if (klen <= 31) {
+            char keybuf[32];
+            memcpy(keybuf, s, klen);
+            keybuf[klen] = '\0';
+            apply_rg_kv(keybuf, value, vlen, out);
         }
     }
 }
@@ -768,7 +828,39 @@ static void mp4_parse_ilst(FILE * f, mp4_box_t ilst, shelf_tags_t * out)
                        memcmp(item.type, "\xa9" "day", 4) == 0;
         bool is_trkn = memcmp(item.type, "trkn", 4) == 0;
         bool is_disk = memcmp(item.type, "disk", 4) == 0;
-        if (is_text || is_trkn || is_disk) {
+        bool is_free = memcmp(item.type, "----", 4) == 0;
+        if (is_free) {
+            char fname[64] = "";
+            char fval[64] = "";
+            uint64_t dpos = item.data_start;
+            while (dpos + 8 <= item.data_end) {
+                mp4_box_t sub;
+                uint64_t next_sub = dpos;
+                if (!mp4_next_box(f, &next_sub, item.data_end, &sub)) break;
+                uint64_t plen = sub.data_end - sub.data_start;
+                if (memcmp(sub.type, "name", 4) == 0 && plen > 4 && plen <= 68) {
+                    uint8_t b[68];
+                    if (fseeko(f, (off_t) sub.data_start, SEEK_SET) == 0 &&
+                        fread(b, 1, (size_t) plen, f) == (size_t) plen) {
+                        size_t nl = (size_t) (plen - 4);
+                        if (nl >= sizeof(fname)) nl = sizeof(fname) - 1;
+                        memcpy(fname, b + 4, nl);
+                        fname[nl] = '\0';
+                    }
+                } else if (memcmp(sub.type, "data", 4) == 0 && plen > 8 && plen <= 72) {
+                    uint8_t b[72];
+                    if (fseeko(f, (off_t) sub.data_start, SEEK_SET) == 0 &&
+                        fread(b, 1, (size_t) plen, f) == (size_t) plen) {
+                        size_t vl = (size_t) (plen - 8);
+                        if (vl >= sizeof(fval)) vl = sizeof(fval) - 1;
+                        memcpy(fval, b + 8, vl);
+                        fval[vl] = '\0';
+                    }
+                }
+                dpos = next_sub;
+            }
+            if (fname[0] && fval[0]) apply_rg_kv(fname, fval, strlen(fval), out);
+        } else if (is_text || is_trkn || is_disk) {
             uint64_t dpos = item.data_start;
             while (dpos + 8 <= item.data_end) {
                 mp4_box_t data;
