@@ -3623,7 +3623,7 @@ static lv_obj_t * lic_paragraph(lv_obj_t * col, const char * text)
     lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_line_space(l, 4, 0);
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(l, 444);
+    lv_obj_set_width(l, 424);
     return l;
 }
 
@@ -3780,7 +3780,8 @@ static void build_license_project_page(void)
 
     char summary[640];
     snprintf(summary, sizeof(summary), TR("Copyright ©%s。基于%s开源。"), e->holder, e->license_short);
-    lic_paragraph(col, summary);
+    lv_obj_t * sum_lbl = lic_paragraph(col, summary);
+    lv_obj_set_width(sum_lbl, 444);
 
     lic_card(col, e->license_short, NULL, lic_license_cb, NULL);
     if (e->readme_text && e->readme_text[0])
