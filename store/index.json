@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "apps": [
     {
       "id": "netease",
@@ -134,7 +134,7 @@
     {
       "id": "pymo",
       "name": "PyMO",
-      "version": "1.0",
+      "version": "1.1",
       "type": "external",
       "author": "PyMO / Shelf Port",
       "category": "视觉小说引擎",
@@ -160,7 +160,7 @@
         "de": "Klassische PyMO-Visual-Novel-Engine mit Spielscan, Spielständen und Touch-Steuerung.",
         "ru": "Движок визуальных новелл PyMO со сканированием игр, сохранениями и сенсорным управлением."
       },
-      "size_kb": 599,
+      "size_kb": 601,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/icon.png",
       "files": [
         {
@@ -176,7 +176,7 @@
         {
           "path": "shelf-pymo",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/shelf-pymo",
-          "size": 607768,
+          "size": 610072,
           "exec": true
         }
       ],
@@ -194,7 +194,7 @@
     {
       "id": "ons",
       "name": "ONS",
-      "version": "1.0",
+      "version": "1.1",
       "type": "external",
       "author": "ONScripter / Shelf Port",
       "category": "视觉小说引擎",
@@ -220,7 +220,7 @@
         "de": "Nativer ONScripter-Port mit Unterstützung für ONS-Skripte und Gerätetasten.",
         "ru": "Нативный порт ONScripter с поддержкой скриптов ONS и аппаратных кнопок."
       },
-      "size_kb": 976,
+      "size_kb": 979,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/icon.png",
       "files": [
         {
@@ -236,7 +236,7 @@
         {
           "path": "shelf-ons",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/shelf-ons",
-          "size": 993872,
+          "size": 997052,
           "exec": true
         }
       ],
