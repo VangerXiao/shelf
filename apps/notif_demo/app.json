@@ -1,0 +1,8 @@
+{
+  "id": "notif_demo",
+  "name": "通知测试",
+  "exec": "notif_demo",
+  "icon": "icon.png",
+  "order": 22,
+  "color": "#5B6CC9"
+}

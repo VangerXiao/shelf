@@ -27,6 +27,7 @@
 #include "shelf_light.h"
 #include "shelf_media.h"
 #include "shelf_mtp.h"
+#include "shelf_notify_ui.h"
 #include "shelf_power.h"
 #include "shelf_receivers.h"
 #include "shelf_ui_config.h"
@@ -144,6 +145,8 @@ static lv_obj_t * g_notif_card;
 static lv_obj_t * g_notif_hdr;
 static lv_obj_t * g_notif_ic;
 static lv_obj_t * g_notif_empty;
+static lv_obj_t * g_notif_list;
+static bool g_notif_embedded;
 
 /* Album-cover Music Media Control Card (retained in both Half and Full modes!) */
 static lv_obj_t * g_music_card;
@@ -569,6 +572,36 @@ static void layout_hidden_tiles(bool animate)
     (void) rows;
 }
 
+static void drawer_notif_close_cb(void)
+{
+    shelf_drawer_close();
+}
+
+static void sync_notifications_view(void)
+{
+    if (!g_notif_list) return;
+    bool show_mode = g_open && (g_mode == MODE_HALF || g_mode == MODE_NOTIF_ONLY);
+    if (show_mode) {
+        if (!g_notif_embedded) {
+            shelf_notify_ui_embed(g_notif_list, drawer_notif_close_cb);
+            g_notif_embedded = true;
+        }
+        bool has_items = shelf_notify_ui_count() > 0;
+        if (has_items) {
+            lv_obj_remove_flag(g_notif_list, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_ic) lv_obj_add_flag(g_notif_ic, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_empty) lv_obj_add_flag(g_notif_empty, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_ic) lv_obj_remove_flag(g_notif_ic, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_empty) lv_obj_remove_flag(g_notif_empty, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else if (g_notif_embedded) {
+        shelf_notify_ui_embed_close();
+        g_notif_embedded = false;
+    }
+}
+
 static int bright_slot_y_for_mode(int mode)
 {
     if (mode == MODE_HALF) return PANEL_Y + HALF_BRIGHT_Y;
@@ -704,6 +737,16 @@ static void apply_mode_layout(bool animate)
             lv_obj_set_style_opa(g_notif_card, LV_OPA_COVER, 0);
         }
     }
+    if (g_notif_list) {
+        if (g_mode == MODE_HALF) {
+            lv_obj_set_pos(g_notif_list, 8, 48);
+            lv_obj_set_size(g_notif_list, PAGE_W - 16, HALF_NOTIF_H - 56);
+        } else if (g_mode == MODE_NOTIF_ONLY) {
+            lv_obj_set_pos(g_notif_list, 8, 8);
+            lv_obj_set_size(g_notif_list, PAGE_W - 16, 586);
+        }
+    }
+    sync_notifications_view();
     if (g_music_card && !lv_obj_has_flag(g_music_card, LV_OBJ_FLAG_HIDDEN))
         lv_obj_move_foreground(g_music_card);
 
@@ -2080,6 +2123,15 @@ static void build_notifications_placeholder(lv_obj_t * panel)
     lv_obj_set_style_text_color(g_notif_hdr, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(g_notif_hdr, 20, 16);
 
+    g_notif_list = ui_obj(g_notif_card, 8, 48, PAGE_W - 16, HALF_NOTIF_H - 56);
+    lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_notif_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(g_notif_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(g_notif_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_pad_all(g_notif_list, 0, 0);
+    lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_HIDDEN);
+
     g_notif_ic = shelf_icon_create(g_notif_card, "notifications", 196, 132, 32);
     lv_obj_set_style_image_recolor(g_notif_ic, lv_color_hex(0xB3A9C5), 0);
     lv_obj_set_style_image_recolor_opa(g_notif_ic, LV_OPA_COVER, 0);
@@ -2313,6 +2365,11 @@ void shelf_drawer_refresh_theme(void)
         lv_obj_set_style_text_color(g_hid_empty_lbl, lv_color_hex(LIGHT_MUTED), 0);
         lv_label_set_text(g_hid_empty_lbl, TR("所有控制块均已显示"));
     }
+    if (g_notif_embedded && g_notif_list) {
+        shelf_notify_ui_embed_close();
+        g_notif_embedded = false;
+        sync_notifications_view();
+    }
     update_page_dots();
     refresh_states();
 }
@@ -2325,6 +2382,8 @@ void shelf_drawer_init(shelf_drawer_open_app_cb open_app)
     g_open = false;
     g_mode = MODE_HALF;
     g_page = 0;
+    g_notif_list = NULL;
+    g_notif_embedded = false;
     g_bright_peeking = false;
     g_skip_next_click = false;
     g_tile_dragging = false;
@@ -2341,6 +2400,7 @@ void shelf_drawer_init(shelf_drawer_open_app_cb open_app)
 void shelf_drawer_update(void)
 {
     if (!g_open || !g_root) return;
+    sync_notifications_view();
     uint32_t now = lv_tick_get();
     if (now - g_last_refresh < 250) return;
     refresh_states();
@@ -2349,6 +2409,17 @@ void shelf_drawer_update(void)
 static void open_with_mode(int start_mode)
 {
     if (!g_root) return;
+    if (g_open) {
+        if (g_mode != start_mode) {
+            if (g_tile_dragging) finish_edit_drag();
+            if (g_bright_peeking) set_bright_peek(false);
+            g_mode = start_mode;
+            g_page = 0;
+            apply_mode_layout(false);
+            refresh_states();
+        }
+        return;
+    }
     if (!g_open) {
         g_open = true;
         g_mode = start_mode;
@@ -2423,6 +2494,7 @@ void shelf_drawer_close(void)
     if (g_tile_dragging) finish_edit_drag();
     if (g_bright_peeking) set_bright_peek(false);
     g_open = false;
+    sync_notifications_view();
     if (!g_root) return;
     lv_anim_delete(g_panel, anim_y_cb);
     lv_anim_t a;

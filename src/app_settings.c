@@ -35,6 +35,7 @@
 #include "shelf_update.h"
 #include "shelf_uninstall.h"
 #include "shelf_multiboot.h"
+#include "shelf_license_data.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <dirent.h>
@@ -112,6 +113,12 @@ enum {
     PAGE_USB_DAC_RATE,
     PAGE_UI_TRANSITION,
     PAGE_ICON_PACKS,
+    PAGE_ABOUT,
+    PAGE_LICENSE,
+    PAGE_LICENSE_PROJECT,
+    PAGE_LICENSE_DOC,
+    PAGE_LICENSE_SPONSOR,
+    PAGE_LICENSE_LINK,
     PAGE_GROUP_AUDIO,
     PAGE_GROUP_MUSIC,
     PAGE_GROUP_CONNECT,
@@ -645,6 +652,12 @@ static void build_dev_cover_load_page(void);
 static void build_dev_perf_page(void);
 static void build_ui_transition_page(void);
 static void build_icon_packs_page(void);
+static void build_about_page(void);
+static void build_license_page(void);
+static void build_license_project_page(void);
+static void build_license_doc_page(void);
+static void build_license_sponsor_page(void);
+static void build_license_link_page(void);
 static void cover_ph_refresh(void);
 static void cover_ph_cb(lv_event_t * e);
 static void build_group_page(int group_index);
@@ -1050,6 +1063,11 @@ static void page_scroll_in(void)
         lv_anim_delete(g_page_title, page_title_hscroll_exec);
         lv_obj_set_style_translate_x(g_page_title, 0, 0);
         lv_obj_set_style_translate_y(g_page_title, 0, 0);
+    }
+    if (g_page == PAGE_LICENSE_DOC) {
+        page_snapshot_clear();
+        shelf_ui_raise_home_bar();
+        return;
     }
 
     if (shelf_ui_transition_style() == SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH &&
@@ -1460,6 +1478,12 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_USB_DAC_RATE) build_usb_dac_rate_page();
     else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (g_page == PAGE_ICON_PACKS) build_icon_packs_page();
+    else if (g_page == PAGE_ABOUT) build_about_page();
+    else if (g_page == PAGE_LICENSE) build_license_page();
+    else if (g_page == PAGE_LICENSE_PROJECT) build_license_project_page();
+    else if (g_page == PAGE_LICENSE_DOC) build_license_doc_page();
+    else if (g_page == PAGE_LICENSE_SPONSOR) build_license_sponsor_page();
+    else if (g_page == PAGE_LICENSE_LINK) build_license_link_page();
     else if (is_group_page(g_page)) build_group_page(g_page - PAGE_GROUP_AUDIO);
     else build_root_page();
     if (g_restore_scroll_y > 0 && g_cur_scroll) {
@@ -1990,6 +2014,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "keyboard", "输入法", "键盘布局 / 中文拼音", PAGE_IME, "输入法 键盘 keyboard ime 拼音 qwerty azerty qwertz йцукен 法语 德语 俄语"},
     {SETTINGS_COLOR_SYSTEM, "system_update", "系统与更新", "系统更新", PAGE_SYSTEM_UPDATE_MENU, "系统 更新 固件 升级 system update ota upt sup 恢复模式"},
     {SETTINGS_COLOR_SYSTEM, "system_update", "系统更新", "在线 / 本地升级", PAGE_SYSTEM_UPDATE, "系统更新 在线 本地 upt sup 固件 升级 恢复模式 recovery"},
+    {SETTINGS_COLOR_SYSTEM, "description", "关于", "许可证与开源组件", PAGE_ABOUT, "关于 许可证 license 开源 致谢"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -2339,7 +2364,13 @@ static void build_root_page(void)
                    SETTINGS_COLOR_DB, PAGE_SYSTEM_UPDATE_MENU, false);
     build_main_row(b4, 588, "开发者选项", "", "settings",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
-    y += 672 + 24;
+    y += 672 + 16;
+
+    /* Block 5: 关于 */
+    lv_obj_t * b5 = build_main_block(g_root_groups, y, 1);
+    build_main_row(b5, 0, "关于", "", "description",
+                   SETTINGS_COLOR_DB, PAGE_ABOUT, true);
+    y += 84 + 24;
     lv_obj_set_height(g_root_groups, y);
     lv_obj_update_layout(g_set_scroll);
 }
@@ -3565,6 +3596,331 @@ static void upd_local_sup_btn_cb(lv_event_t * e)
              TR("校验通过后将安装系统文件，完成后设备即将自动重启。"));
     upd_show_confirm_modal(TR("确认安装系统更新"), body,
                            TR("校验并更新"), upd_confirm_local_sup_cb, NULL);
+}
+
+
+static int g_lic_index = -1;
+static int g_lic_doc_mode = 0;
+
+static lv_obj_t * lic_column(lv_obj_t * sc)
+{
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 160);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+    return col;
+}
+
+static lv_obj_t * lic_paragraph(lv_obj_t * col, const char * text)
+{
+    lv_obj_t * l = lv_label_create(col);
+    lv_label_set_text(l, text);
+    set_font(l, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_line_space(l, 4, 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(l, 444);
+    return l;
+}
+
+static lv_obj_t * lic_card(lv_obj_t * col, const char * text, const char * right,
+                           lv_event_cb_t cb, void * user_data)
+{
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, cb, LV_EVENT_SHORT_CLICKED, user_data);
+
+    lv_obj_t * tl = lv_label_create(card);
+    lv_label_set_text(tl, text);
+    set_font(tl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(tl, 24, 28);
+    lv_obj_set_size(tl, right ? 190 : 344, 28);
+
+    if (right && right[0]) {
+        lv_obj_t * rl = lv_label_create(card);
+        lv_label_set_text(rl, right);
+        set_font(rl, strlen(right) > 14 ? (g_font_12 ? g_font_12 : g_font_14)
+                                        : (g_font_14 ? g_font_14 : g_font_12));
+        lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(rl, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(rl, LV_LABEL_LONG_MODE_DOTS);
+        if (strlen(right) > 14) lv_obj_set_pos(rl, 214, 32);
+        else lv_obj_set_pos(rl, 226, 31);
+        lv_obj_set_size(rl, 166, 22);
+    }
+
+    lv_obj_t * chev = shelf_icon_create(card, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(chev, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(chev, LV_OPA_COVER, 0);
+    return card;
+}
+
+static void lic_project_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_lic_index = (int) (intptr_t) lv_event_get_user_data(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE_PROJECT);
+}
+
+static void lic_license_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_lic_doc_mode = 0;
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE_DOC);
+}
+
+static void lic_readme_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    g_lic_doc_mode = 1;
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE_DOC);
+}
+
+static void lic_sponsor_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE_SPONSOR);
+}
+
+static void lic_github_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE_LINK);
+}
+
+static void lic_open_license_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_LICENSE);
+}
+
+static const shelf_license_entry_t * lic_current(void)
+{
+    if (g_lic_index < 0 || g_lic_index >= g_shelf_license_entry_count) return NULL;
+    return &g_shelf_license_entries[g_lic_index];
+}
+
+static void build_about_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("关于");
+    lv_obj_t * col = lic_column(sc);
+
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, lic_open_license_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * t = lv_label_create(card);
+    lv_label_set_text(t, TR("许可证"));
+    set_font(t, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(t, 24, 14);
+
+    lv_obj_t * sub = lv_label_create(card);
+    lv_label_set_text(sub, TR("开源组件、许可证与 Readme"));
+    set_font(sub, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
+    lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(sub, 24, 48);
+    lv_obj_set_size(sub, 340, 22);
+
+    lv_obj_t * chev = shelf_icon_create(card, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(chev, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(chev, LV_OPA_COVER, 0);
+}
+
+static void build_license_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("许可证");
+    lv_obj_t * col = lic_column(sc);
+    lic_paragraph(col,
+        TR("ShelfOS绝非从零开始，而是站在了巨人的肩膀上。这些开源的系统或组件为ShelfOS的组成提供了巨大便利。以下是各自组件对应的许可证，ShelfOS本身基于GPL V3开源。"));
+    for (int i = 0; i < g_shelf_license_entry_count; i++) {
+        const shelf_license_entry_t * e = &g_shelf_license_entries[i];
+        lic_card(col, e->name, e->license_short, lic_project_cb, (void *) (intptr_t) i);
+    }
+}
+
+static void build_license_project_page(void)
+{
+    const shelf_license_entry_t * e = lic_current();
+    if (!e) {
+        build_license_page();
+        return;
+    }
+    lv_obj_t * sc = build_db_scroll_page(e->name);
+    lv_obj_t * col = lic_column(sc);
+
+    char summary[640];
+    snprintf(summary, sizeof(summary), TR("Copyright ©%s。基于%s开源。"), e->holder, e->license_short);
+    lic_paragraph(col, summary);
+
+    lic_card(col, e->license_short, NULL, lic_license_cb, NULL);
+    if (e->readme_text && e->readme_text[0])
+        lic_card(col, "Readme", NULL, lic_readme_cb, NULL);
+    if (e->sponsor_url && e->sponsor_url[0]) {
+        char sponsor[160];
+        snprintf(sponsor, sizeof(sponsor), TR("赞助%s"), e->name);
+        lic_card(col, sponsor, NULL, lic_sponsor_cb, NULL);
+    }
+    if (e->github_url && e->github_url[0])
+        lic_card(col, "Github", NULL, lic_github_cb, NULL);
+}
+
+static void lic_add_text_blocks(lv_obj_t * col, const char * body)
+{
+    if (!body || !body[0]) return;
+    size_t len = strlen(body);
+    size_t pos = 0;
+    while (pos < len) {
+        size_t take = len - pos;
+        if (take > 800) {
+            size_t cut = 800;
+            while (cut > 200 && body[pos + cut - 1] != '\n') cut--;
+            if (cut >= 200) {
+                take = cut;
+            } else {
+                take = 800;
+                while (take > 0 && (((unsigned char) body[pos + take]) & 0xC0) == 0x80)
+                    take--;
+                if (take == 0) take = 800;
+            }
+        }
+        char * chunk = (char *) malloc(take + 1);
+        if (!chunk) return;
+        memcpy(chunk, body + pos, take);
+        chunk[take] = '\0';
+        lv_obj_t * l = lv_label_create(col);
+        lv_label_set_text(l, chunk);
+        free(chunk);
+        set_font(l, g_font_14 ? g_font_14 : g_font_12);
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_style_text_line_space(l, 4, 0);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(l, 424);
+        pos += take;
+    }
+}
+
+static void build_license_doc_page(void)
+{
+    const shelf_license_entry_t * e = lic_current();
+    if (!e) {
+        build_license_page();
+        return;
+    }
+    const char * title = g_lic_doc_mode ? "Readme" : e->license_short;
+    const char * body = g_lic_doc_mode ? e->readme_text : e->license_text;
+    lv_obj_t * sc = build_db_scroll_page(title);
+    lv_obj_t * col = lic_column(sc);
+    lv_obj_set_style_pad_row(col, 0, 0);
+    lic_add_text_blocks(col, body);
+}
+
+static void lic_qr_section(lv_obj_t * col, const char * label, const char * url, int qr_size)
+{
+    if (!url || !url[0]) return;
+    if (label && label[0]) {
+        lv_obj_t * lb = lv_label_create(col);
+        lv_label_set_text(lb, label);
+        set_font(lb, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(lb, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_style_text_align(lb, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_width(lb, 424);
+    }
+
+    int box_sz = qr_size + 24;
+    lv_obj_t * box = lv_obj_create(col);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, box_sz, box_sz);
+    lv_obj_set_style_bg_color(box, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(box, 20, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * qr = lv_qrcode_create(box);
+    lv_qrcode_set_size(qr, qr_size);
+    lv_qrcode_set_dark_color(qr, lv_color_black());
+    lv_qrcode_set_light_color(qr, lv_color_white());
+    lv_obj_set_pos(qr, 12, 12);
+    lv_obj_clear_flag(qr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(qr, LV_OBJ_FLAG_SCROLLABLE);
+    if (lv_qrcode_update(qr, url, (uint32_t) strlen(url)) != LV_RESULT_OK) {
+        lv_obj_add_flag(qr, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_t * ul = lv_label_create(col);
+    lv_label_set_text(ul, url);
+    set_font(ul, g_font_12 ? g_font_12 : g_font_14);
+    lv_obj_set_style_text_color(ul, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_align(ul, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(ul, 2, 0);
+    lv_label_set_long_mode(ul, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(ul, 424);
+}
+
+static void build_license_sponsor_page(void)
+{
+    const shelf_license_entry_t * e = lic_current();
+    if (!e || !e->sponsor_url) {
+        build_license_page();
+        return;
+    }
+    char title[160];
+    snprintf(title, sizeof(title), TR("赞助%s"), e->name);
+    lv_obj_t * sc = build_db_scroll_page(title);
+    lv_obj_t * col = lic_column(sc);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lic_paragraph(col, TR("请注意，此赞助和ShelfOS没有任何关系。收款码来自其原项目Github仓库的公开赞助链接，链接可能随时失效。"));
+
+    bool two = e->sponsor_url2 && e->sponsor_url2[0];
+    lic_qr_section(col, two ? e->sponsor_label : NULL, e->sponsor_url, two ? 160 : 200);
+    if (two)
+        lic_qr_section(col, e->sponsor_label2, e->sponsor_url2, 160);
+}
+
+static void build_license_link_page(void)
+{
+    const shelf_license_entry_t * e = lic_current();
+    if (!e || !e->github_url) {
+        build_license_page();
+        return;
+    }
+    lv_obj_t * sc = build_db_scroll_page("Github");
+    lv_obj_t * col = lic_column(sc);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lic_paragraph(col, TR("扫码在手机上打开原项目 GitHub 仓库。"));
+    lic_qr_section(col, NULL, e->github_url, 200);
 }
 
 static void build_system_update_menu_page(void)
@@ -11952,6 +12308,19 @@ static int settings_page_from_key(const char * name)
     if (strcmp(name, "key-action") == 0) return PAGE_KEY_ACTION;
     if (strcmp(name, "play") == 0 || strcmp(name, "rgain") == 0) return PAGE_PLAY;
     if (strcmp(name, "database") == 0) return PAGE_DATABASE;
+    if (strcmp(name, "about") == 0) return PAGE_ABOUT;
+    if (strcmp(name, "license") == 0) return PAGE_LICENSE;
+    if (strncmp(name, "license-", 8) == 0) {
+        g_lic_index = 0;
+        for (int i = 0; i < g_shelf_license_entry_count; i++) {
+            if (strstr(name, g_shelf_license_entries[i].id)) { g_lic_index = i; break; }
+        }
+        if (strstr(name, "sponsor")) return PAGE_LICENSE_SPONSOR;
+        if (strstr(name, "github")) return PAGE_LICENSE_LINK;
+        if (strstr(name, "readme")) { g_lic_doc_mode = 1; return PAGE_LICENSE_DOC; }
+        if (strstr(name, "text")) { g_lic_doc_mode = 0; return PAGE_LICENSE_DOC; }
+        return PAGE_LICENSE_PROJECT;
+    }
     return PAGE_ROOT;
 }
 

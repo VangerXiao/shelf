@@ -39,6 +39,7 @@ APPS = [
     ("health", "健康", "favorite", "#E05A7A", 19),
     ("downloads", "下载", "download", "#5C7C99", 20),
     ("timer", "计时器", "timer", "#B85C3C", 21),
+    ("notif_demo", "通知测试", "notifications", "#5B6CC9", 22),
 ]
 
 ICON = 84

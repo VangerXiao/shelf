@@ -819,6 +819,38 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "settings-license") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        shelf_settings_preview_page("about");
+        advance(650);
+        save(dir, "settings_about.raw");
+        shelf_settings_preview_page("license");
+        advance(650);
+        save(dir, "settings_license.raw");
+        shelf_settings_preview_page("license-compas");
+        advance(650);
+        save(dir, "settings_license_compas.raw");
+        shelf_settings_preview_page("license-cpymo");
+        advance(650);
+        save(dir, "settings_license_cpymo.raw");
+        shelf_settings_preview_page("license-sponsor-cpymo");
+        advance(650);
+        save(dir, "settings_license_sponsor_cpymo.raw");
+        shelf_settings_preview_page("license-sponsor-sonix");
+        advance(650);
+        save(dir, "settings_license_sponsor_sonix.raw");
+        shelf_settings_preview_page("license-readme-cpymo");
+        advance(100);
+        save(dir, "settings_license_readme_cpymo.raw");
+        shelf_settings_preview_page("license-text-cpymo");
+        advance(100);
+        save(dir, "settings_license_text_cpymo.raw");
+        return 0;
+    }
+
     if (strcmp(only, "settings-system-menu") == 0) {
         shelf_preview_show_page(0);
         advance(200);
