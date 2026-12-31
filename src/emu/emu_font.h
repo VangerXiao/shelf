@@ -25,8 +25,9 @@ typedef struct {
     int count;
 } emu_font_set_t;
 
-/* Adds one TTF face (mmap shared by path/dev/ino; CFF OTTO files are skipped
- * because stb_truetype cannot rasterize them). Returns true when usable. */
+/* Adds one TTF/OTF face (mmap shared by path/dev/ino; OpenType CFF/OTTO
+ * payloads are supported by the vendored stb_truetype). Returns true when
+ * usable. */
 bool emu_font_add(emu_font_set_t * set, const char * path);
 
 /* Adds the first matching <name> found in the standard font asset dirs. */

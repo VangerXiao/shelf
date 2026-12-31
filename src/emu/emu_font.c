@@ -39,11 +39,9 @@ static const char * const g_fallback_names[] = {
 
 static bool font_payload_valid(const unsigned char * data, size_t size)
 {
-    if (!data || size < 12) return false;
-    /* OpenType/CFF outlines cannot be rasterized by stb_truetype. */
-    if (data[0] == 'O' && data[1] == 'T' && data[2] == 'T' && data[3] == 'O')
-        return false;
-    return true;
+    /* The vendored stb_truetype includes OpenType/CFF support, so OTTO
+     * payloads (assets/fonts/cjk.ttf) can be used directly. */
+    return data && size >= 12;
 }
 
 static emu_font_file_t * open_font_file(const char * path, const struct stat * st)

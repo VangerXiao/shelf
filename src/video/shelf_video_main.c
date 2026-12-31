@@ -11,6 +11,7 @@
 #include "dr_mp3.h"
 
 #include "src/shelf_audioc.h"
+#include "src/shelf_i18n.h"
 #include "src/video/shelf_mpegps.h"
 #include "third_party/libmpeg2/mpeg2.h"
 
@@ -294,19 +295,25 @@ static bool screen_open(screen_t * s)
     return true;
 }
 
-static void screen_present(screen_t * s)
+static void screen_present_buf(screen_t * s, const uint16_t * src)
 {
+    if (!src) src = s->pixels;
     if (s->fb_map && s->fb_fd >= 0) {
         int w = s->w < s->fb_w ? s->w : s->fb_w;
         int h = s->h < s->fb_h ? s->h : s->fb_h;
         int fbs = s->fb_stride;
         for (int y = 0; y < h; y++)
-            memcpy(s->fb_map + (size_t) y * fbs, s->pixels + (size_t) y * s->stride,
+            memcpy(s->fb_map + (size_t) y * fbs, src + (size_t) y * s->stride,
                    (size_t) w * sizeof(uint16_t));
     }
     if (s->out_fd >= 0)
-        write_all(s->out_fd, s->pixels,
+        write_all(s->out_fd, src,
                   (size_t) s->w * s->h * sizeof(uint16_t));
+}
+
+static void screen_present(screen_t * s)
+{
+    screen_present_buf(s, s->pixels);
 }
 
 static void screen_close(screen_t * s)
@@ -591,11 +598,11 @@ static void osd_build_menu(void)
     g_osd_menu_loop = g_loop;
     if (!osd_panel_begin(&g_osd_menu, 470, 80, 300, 186)) return;
     osd_panel_rect(&g_osd_menu, 0, 0, 300, 186, 0x0862, 238);
-    osd_panel_text(&g_osd_menu, 24, 16, "查看视频信息", 252, 18.0f, 0xFFFF, 255);
-    char loop_text[64];
-    snprintf(loop_text, sizeof(loop_text), "循环播放：%s", g_loop ? "开" : "关");
+    osd_panel_text(&g_osd_menu, 24, 16, TR("查看视频信息"), 252, 18.0f, 0xFFFF, 255);
+    char loop_text[128];
+    snprintf(loop_text, sizeof(loop_text), TR("循环播放：%s"), g_loop ? TR("开") : TR("关"));
     osd_panel_text(&g_osd_menu, 24, 78, loop_text, 252, 18.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_menu, 24, 140, "从头播放", 252, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_menu, 24, 140, TR("从头播放"), 252, 18.0f, 0xFFFF, 255);
     osd_panel_line(&g_osd_menu, 18, 62, 282, 62, 1, 0xFFFF, 40);
     osd_panel_line(&g_osd_menu, 18, 124, 282, 124, 1, 0xFFFF, 40);
 }
@@ -613,9 +620,9 @@ static void osd_format_size(uint64_t bytes, char * out, size_t size)
 static void osd_build_info(void)
 {
     g_osd_info_loop = g_loop;
-    if (!osd_panel_begin(&g_osd_info, 200, 90, 400, 300)) return;
-    osd_panel_rect(&g_osd_info, 0, 0, 400, 300, 0x10C4, 242);
-    osd_panel_text(&g_osd_info, 24, 18, "视频信息", 352, 28.0f, 0xFFFF, 255);
+    if (!osd_panel_begin(&g_osd_info, 180, 90, 440, 300)) return;
+    osd_panel_rect(&g_osd_info, 0, 0, 440, 300, 0x10C4, 242);
+    osd_panel_text(&g_osd_info, 24, 18, TR("视频信息"), 392, 28.0f, 0xFFFF, 255);
     const char * base = strrchr(g_video_path, '/');
     base = base ? base + 1 : g_video_path;
     char size[64] = "";
@@ -625,15 +632,15 @@ static void osd_build_info(void)
     if (g_video_width > 0 && g_video_height > 0)
         snprintf(dims, sizeof(dims), "%d × %d", g_video_width, g_video_height);
     else
-        snprintf(dims, sizeof(dims), "未知");
-    osd_panel_text(&g_osd_info, 24, 74, "文件名", 90, 18.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 120, 74, base, 256, 18.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 122, "大小", 90, 18.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 120, 122, size, 256, 18.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 170, "分辨率", 90, 18.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 120, 170, dims, 256, 18.0f, 0xFFFF, 255);
-    osd_panel_text(&g_osd_info, 24, 218, "循环播放", 90, 18.0f, 0x8D17, 255);
-    osd_panel_text(&g_osd_info, 120, 218, g_loop ? "开" : "关", 256, 18.0f, 0xFFFF, 255);
+        snprintf(dims, sizeof(dims), "%s", TR("未知"));
+    osd_panel_text(&g_osd_info, 24, 74, TR("文件名"), 120, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 150, 74, base, 266, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 122, TR("大小"), 120, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 150, 122, size, 266, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 170, TR("分辨率"), 120, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 150, 170, dims, 266, 18.0f, 0xFFFF, 255);
+    osd_panel_text(&g_osd_info, 24, 218, TR("循环播放"), 120, 18.0f, 0x8D17, 255);
+    osd_panel_text(&g_osd_info, 150, 218, g_loop ? TR("开") : TR("关"), 266, 18.0f, 0xFFFF, 255);
 }
 
 static void osd_composite_panel(screen_t * s, osd_panel_t * p, int y,
@@ -643,17 +650,21 @@ static void osd_composite_panel(screen_t * s, osd_panel_t * p, int y,
     for (int yy = 0; yy < p->h; yy++) {
         int ly = y + yy;
         if (ly < 0 || ly >= OSD_H) continue;
+        int sx = OSD_H - 1 - ly;
+        if (sx < 0 || sx >= s->w) continue;
+        const uint8_t * arow = p->alpha + (size_t) yy * p->w;
+        const uint16_t * crow = p->rgb + (size_t) yy * p->w;
         for (int xx = 0; xx < p->w; xx++) {
             int lx = p->x + xx;
-            if (lx < 0 || lx >= OSD_W) continue;
-            unsigned a = (unsigned) p->alpha[(size_t) yy * p->w + xx] * alpha_mul / 255u;
+            if (lx < 0 || lx >= OSD_W || lx >= s->h) continue;
+            unsigned a = arow[xx];
             if (!a) continue;
-            int sx = OSD_H - 1 - ly;
-            int sy = lx;
-            if (sx < 0 || sx >= s->w || sy < 0 || sy >= s->h) continue;
-            size_t di = (size_t) sy * s->stride + sx;
-            s->pixels[di] = osd_blend(s->pixels[di],
-                                      p->rgb[(size_t) yy * p->w + xx], a);
+            if (alpha_mul < 255) {
+                a = a * alpha_mul / 255u;
+                if (!a) continue;
+            }
+            size_t di = (size_t) lx * s->stride + sx;
+            s->pixels[di] = osd_blend(s->pixels[di], crow[xx], a);
         }
     }
 }
@@ -677,14 +688,13 @@ static void osd_screen_rect(screen_t * s, int x, int y, int w, int h,
     }
 }
 
-static void osd_render(screen_t * s)
+static bool osd_overlay_needed(void)
 {
-    if (!g_osd_ready || !g_clean_frame) {
-        screen_present(s);
-        return;
-    }
-    memcpy(s->pixels, g_clean_frame,
-           (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
+    return g_osd_ready && (g_nav_alpha > 0 || g_menu_open || g_info_open);
+}
+
+static void osd_draw_panels(screen_t * s)
+{
     if (g_nav_alpha > 0) {
         int top_y = -((255 - g_nav_alpha) * OSD_TOP_H / 255);
         int bottom_y = (OSD_H - OSD_BOTTOM_H) +
@@ -701,6 +711,21 @@ static void osd_render(screen_t * s)
     }
     if (g_menu_open) osd_composite_panel(s, &g_osd_menu, g_osd_menu.y, 255);
     if (g_info_open) osd_composite_panel(s, &g_osd_info, g_osd_info.y, 255);
+}
+
+static void osd_render(screen_t * s)
+{
+    if (!g_osd_ready || !g_clean_frame) {
+        screen_present(s);
+        return;
+    }
+    if (!osd_overlay_needed()) {
+        screen_present_buf(s, g_clean_frame);
+        return;
+    }
+    memcpy(s->pixels, g_clean_frame,
+           (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
+    osd_draw_panels(s);
     screen_present(s);
 }
 
@@ -861,30 +886,42 @@ static void render_frame(screen_t * s, const mpeg2_sequence_t * seq,
     int x0 = (sw - dest_w) / 2;
     int y0 = (sh - dest_h) / 2;
 
+    uint16_t * dst = g_clean_frame ? g_clean_frame : s->pixels;
     for (int y = 0; y < sh; y++) {
-        uint16_t * row = s->pixels + (size_t) y * s->stride;
+        uint16_t * row = dst + (size_t) y * s->stride;
         memset(row, 0, (size_t) sw * sizeof(uint16_t));
     }
-    if (dest_w <= 0 || dest_h <= 0) return;
+    if (dest_w <= 0 || dest_h <= 0) {
+        osd_render(s);
+        return;
+    }
+
+    /* Precompute source offsets once per frame instead of one integer
+     * division per output pixel (the MIPS core has no fast divider). */
+    int y_off[SCREEN_W];
+    int uv_off[SCREEN_W];
+    for (int sx = 0; sx < dest_w; sx++) {
+        int rx = sx * rot_w / dest_w;
+        int sy_src = dh - 1 - rx;
+        int cy = sy_src < 0 ? 0 : (sy_src >= ch ? ch - 1 : sy_src);
+        y_off[sx] = cy * cw;
+        uv_off[sx] = (cy >> 1) * cw_chroma;
+    }
 
     for (int sy = 0; sy < dest_h; sy++) {
-        uint16_t * row = s->pixels + (size_t) (y0 + sy) * s->stride + x0;
+        uint16_t * row = dst + (size_t) (y0 + sy) * s->stride + x0;
         int sx_src = sy * rot_h / dest_h;
         if (sx_src < 0) sx_src = 0;
         if (sx_src >= cw) sx_src = cw - 1;
+        int sx_chroma = sx_src >> 1;
         for (int sx = 0; sx < dest_w; sx++) {
-            int rx = sx * rot_w / dest_w;
-            int sy_src = dh - 1 - rx;
-            int cy = sy_src < 0 ? 0 : (sy_src >= ch ? ch - 1 : sy_src);
-            int yv = yp[(size_t) cy * cw + sx_src];
-            int cu = up[(size_t) (cy >> 1) * cw_chroma + (sx_src >> 1)];
-            int cv = vp[(size_t) (cy >> 1) * cw_chroma + (sx_src >> 1)];
+            int yv = yp[y_off[sx] + sx_src];
+            int uv = uv_off[sx] + sx_chroma;
+            int cu = up[uv];
+            int cv = vp[uv];
             row[sx] = yuv_to_rgb565(yv, cu, cv);
         }
     }
-    if (g_clean_frame)
-        memcpy(g_clean_frame, s->pixels,
-               (size_t) SCREEN_W * SCREEN_H * sizeof(uint16_t));
     osd_render(s);
 }
 
@@ -1322,6 +1359,7 @@ int main(int argc, char ** argv)
         }
         return thumbnail_main(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]));
     }
+    shelf_i18n_init();
     const char * path = NULL;
     double start_fraction = 0.0;
     bool loop = false;
@@ -1437,16 +1475,14 @@ int main(int argc, char ** argv)
                         if (info->display_fbuf != last_fbuf) {
                             last_fbuf = info->display_fbuf;
                             int64_t t = now_us();
-                            bool behind = (t - next_frame) > (int64_t) period_us * 2;
+                            bool behind = displayed > 0 && (t - next_frame) > (int64_t) period_us * 2;
                             if (!behind || fast) {
                                 g_play_progress = shelf_mpegps_progress(ps);
                                 render_frame(&scr, seq, last_fbuf);
                                 displayed++;
                             }
-                            if (!fast) {
+                            if (!fast)
                                 next_frame += period_us;
-                                if (next_frame < t) next_frame = t;
-                            }
                             if (max_frames && displayed >= max_frames) {
                                 g_stop = 1;
                                 break;
