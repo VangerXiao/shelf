@@ -474,9 +474,13 @@ static lv_obj_t * g_upd_stage_lbl;
 static lv_obj_t * g_upd_bytes_lbl;
 static lv_obj_t * g_upd_check_spin;
 static lv_obj_t * g_upd_check_lbl;
+static lv_obj_t * g_upd_check_btn;
 static lv_obj_t * g_upd_status_lbl;
-static lv_obj_t * g_upd_sys_sub_lbl;
-static lv_obj_t * g_upd_upt_sub_lbl;
+static lv_obj_t * g_upd_found_box;
+static lv_obj_t * g_upd_badge_box;
+static lv_obj_t * g_upd_badge_lbl;
+static lv_obj_t * g_upd_ver_lbl;
+static lv_obj_t * g_upd_chg_lbl;
 static void build_lyrics_page(void);
 static void build_persist_page(void);
 static void build_persist_app_page(void);
@@ -1261,9 +1265,13 @@ static void switch_page_async(void * user_data)
     g_upd_bytes_lbl = NULL;
     g_upd_check_spin = NULL;
     g_upd_check_lbl = NULL;
+    g_upd_check_btn = NULL;
     g_upd_status_lbl = NULL;
-    g_upd_sys_sub_lbl = NULL;
-    g_upd_upt_sub_lbl = NULL;
+    g_upd_found_box = NULL;
+    g_upd_badge_box = NULL;
+    g_upd_badge_lbl = NULL;
+    g_upd_ver_lbl = NULL;
+    g_upd_chg_lbl = NULL;
     g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
@@ -3081,8 +3089,7 @@ static void * upd_worker_main(void * arg)
     (void) arg;
     pthread_mutex_lock(&g_upd.lock);
     int job = g_upd.job;
-    shelf_update_entry_t sys_e = g_upd.manifest.sys;
-    shelf_update_entry_t upt_e = g_upd.manifest.upt;
+    shelf_update_entry_t tgt_e = g_upd.manifest.target;
     char lpath[512];
     snprintf(lpath, sizeof(lpath), "%s", g_upd.local_path);
     pthread_mutex_unlock(&g_upd.lock);
@@ -3100,11 +3107,11 @@ static void * upd_worker_main(void * arg)
         if (!ok) snprintf(err, sizeof(err), "%s", mf.error);
         pthread_mutex_unlock(&g_upd.lock);
     } else if (job == UPD_JOB_ONLINE_SUP) {
-        ok = shelf_update_download_and_apply_sup(&sys_e, upd_progress_cb, NULL,
+        ok = shelf_update_download_and_apply_sup(&tgt_e, upd_progress_cb, NULL,
                                                  &g_upd.cancel, err, sizeof(err));
         if (ok) trig_reboot = true;
     } else if (job == UPD_JOB_ONLINE_UPT) {
-        ok = shelf_update_download_upt(&upt_e, upd_progress_cb, NULL,
+        ok = shelf_update_download_upt(&tgt_e, upd_progress_cb, NULL,
                                        &g_upd.cancel, err, sizeof(err));
         if (ok) trig_rec = true;
     } else if (job == UPD_JOB_LOCAL_SUP) {
@@ -3163,53 +3170,73 @@ static bool upd_start_job(int job, const char * local_path)
 static void upd_refresh_manifest_labels(void)
 {
     if (!g_upd.manifest.checked) return;
-    if (g_upd_status_lbl && lv_obj_is_valid(g_upd_status_lbl)) {
-        lv_obj_remove_flag(g_upd_status_lbl, LV_OBJ_FLAG_HIDDEN);
-        if (g_upd.manifest.ok) {
-            char cur_v[32];
-            shelf_update_current_version(cur_v, sizeof(cur_v), NULL, 0);
-            char msg[128];
-            if (g_upd.manifest.sys.available &&
-                strcmp(g_upd.manifest.sys.version, cur_v) != 0) {
-                snprintf(msg, sizeof(msg), "v%s", g_upd.manifest.sys.version);
-            } else {
-                snprintf(msg, sizeof(msg), "v%s", cur_v);
-            }
-            lv_label_set_text(g_upd_status_lbl, msg);
-            lv_obj_set_style_text_color(g_upd_status_lbl, lv_color_hex(LIGHT_PRIMARY), 0);
-        } else {
+
+    if (!g_upd.manifest.ok) {
+        if (g_upd_found_box && lv_obj_is_valid(g_upd_found_box))
+            lv_obj_add_flag(g_upd_found_box, LV_OBJ_FLAG_HIDDEN);
+        if (g_upd_status_lbl && lv_obj_is_valid(g_upd_status_lbl)) {
+            lv_obj_remove_flag(g_upd_status_lbl, LV_OBJ_FLAG_HIDDEN);
             lv_label_set_text(g_upd_status_lbl, g_upd.manifest.error[0]
                               ? g_upd.manifest.error : TR("更新失败"));
             lv_obj_set_style_text_color(g_upd_status_lbl, lv_color_hex(0xD32F2F), 0);
         }
-    }
-    if (g_upd_sys_sub_lbl && lv_obj_is_valid(g_upd_sys_sub_lbl) && g_upd.manifest.ok) {
-        if (g_upd.manifest.sys.available) {
-            char sz[32] = "";
-            if (g_upd.manifest.sys.size > 0) upd_format_size(g_upd.manifest.sys.size, sz, sizeof(sz));
-            char txt[384];
-            if (sz[0])
-                snprintf(txt, sizeof(txt), "v%s (%s)\n%s",
-                         g_upd.manifest.sys.version, sz, g_upd.manifest.sys.changelog);
-            else
-                snprintf(txt, sizeof(txt), "v%s\n%s",
-                         g_upd.manifest.sys.version, g_upd.manifest.sys.changelog);
-            lv_label_set_text(g_upd_sys_sub_lbl, txt);
+        if (g_upd_check_btn && lv_obj_is_valid(g_upd_check_btn))
+            light_surface(g_upd_check_btn, LIGHT_PRIMARY, 24);
+        if (g_upd_check_lbl && lv_obj_is_valid(g_upd_check_lbl)) {
+            lv_label_set_text(g_upd_check_lbl, TR("检查在线更新"));
+            lv_obj_set_style_text_color(g_upd_check_lbl, lv_color_white(), 0);
         }
+        return;
     }
-    if (g_upd_upt_sub_lbl && lv_obj_is_valid(g_upd_upt_sub_lbl) && g_upd.manifest.ok) {
-        if (g_upd.manifest.upt.available) {
-            char sz[32] = "";
-            if (g_upd.manifest.upt.size > 0) upd_format_size(g_upd.manifest.upt.size, sz, sizeof(sz));
-            char txt[384];
-            if (sz[0])
-                snprintf(txt, sizeof(txt), "v%s (%s)\n%s",
-                         g_upd.manifest.upt.version, sz, g_upd.manifest.upt.changelog);
-            else
-                snprintf(txt, sizeof(txt), "v%s\n%s",
-                         g_upd.manifest.upt.version, g_upd.manifest.upt.changelog);
-            lv_label_set_text(g_upd_upt_sub_lbl, txt);
+
+    if (!g_upd.manifest.has_update) {
+        if (g_upd_found_box && lv_obj_is_valid(g_upd_found_box))
+            lv_obj_add_flag(g_upd_found_box, LV_OBJ_FLAG_HIDDEN);
+        if (g_upd_status_lbl && lv_obj_is_valid(g_upd_status_lbl)) {
+            lv_obj_remove_flag(g_upd_status_lbl, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(g_upd_status_lbl, TR("当前已是最新版本"));
+            lv_obj_set_style_text_color(g_upd_status_lbl, lv_color_hex(LIGHT_PRIMARY), 0);
         }
+        if (g_upd_check_btn && lv_obj_is_valid(g_upd_check_btn))
+            light_surface(g_upd_check_btn, LIGHT_PRIMARY, 24);
+        if (g_upd_check_lbl && lv_obj_is_valid(g_upd_check_lbl)) {
+            lv_label_set_text(g_upd_check_lbl, TR("检查在线更新"));
+            lv_obj_set_style_text_color(g_upd_check_lbl, lv_color_white(), 0);
+        }
+        return;
+    }
+
+    /* Update available: auto-distinguish Major (UPT) vs Minor (.sup) */
+    bool is_major = (g_upd.manifest.kind == SHELF_UPD_KIND_MAJOR_UPT);
+    if (g_upd_status_lbl && lv_obj_is_valid(g_upd_status_lbl))
+        lv_obj_add_flag(g_upd_status_lbl, LV_OBJ_FLAG_HIDDEN);
+    if (g_upd_found_box && lv_obj_is_valid(g_upd_found_box))
+        lv_obj_remove_flag(g_upd_found_box, LV_OBJ_FLAG_HIDDEN);
+    if (g_upd_badge_box && lv_obj_is_valid(g_upd_badge_box))
+        light_surface(g_upd_badge_box, is_major ? 0xC66A15 : LIGHT_PRIMARY, 11);
+    if (g_upd_badge_lbl && lv_obj_is_valid(g_upd_badge_lbl))
+        lv_label_set_text(g_upd_badge_lbl, is_major ? TR("重大固件更新") : TR("系统更新"));
+    if (g_upd_ver_lbl && lv_obj_is_valid(g_upd_ver_lbl)) {
+        char sz[32] = "", vline[96];
+        if (g_upd.manifest.target.size > 0)
+            upd_format_size(g_upd.manifest.target.size, sz, sizeof(sz));
+        if (sz[0])
+            snprintf(vline, sizeof(vline), "v%s  (%s)", g_upd.manifest.target.version, sz);
+        else
+            snprintf(vline, sizeof(vline), "v%s", g_upd.manifest.target.version);
+        lv_label_set_text(g_upd_ver_lbl, vline);
+    }
+    if (g_upd_chg_lbl && lv_obj_is_valid(g_upd_chg_lbl)) {
+        lv_label_set_text(g_upd_chg_lbl, g_upd.manifest.target.changelog[0]
+                          ? g_upd.manifest.target.changelog
+                          : (is_major ? TR("重大底层更新，下载至根目录后重启进入恢复模式")
+                                      : TR("仅更新系统文件，保留全部数据与设置")));
+    }
+    if (g_upd_check_btn && lv_obj_is_valid(g_upd_check_btn))
+        light_surface(g_upd_check_btn, LIGHT_SURFACE, 24);
+    if (g_upd_check_lbl && lv_obj_is_valid(g_upd_check_lbl)) {
+        lv_label_set_text(g_upd_check_lbl, TR("重新检查"));
+        lv_obj_set_style_text_color(g_upd_check_lbl, lv_color_hex(LIGHT_PRIMARY), 0);
     }
 }
 
@@ -3239,7 +3266,9 @@ static void upd_poll_tick(void)
     }
     if (g_upd_check_lbl && lv_obj_is_valid(g_upd_check_lbl)) {
         const char * want = (busy && job == UPD_JOB_CHECK)
-                            ? TR("正在检查更新…") : TR("检查在线更新");
+                            ? TR("正在检查更新…")
+                            : ((g_upd.manifest.checked && g_upd.manifest.ok && g_upd.manifest.has_update)
+                               ? TR("重新检查") : TR("检查在线更新"));
         if (strcmp(lv_label_get_text(g_upd_check_lbl), want) != 0)
             lv_label_set_text(g_upd_check_lbl, want);
     }
@@ -3305,45 +3334,46 @@ static void upd_check_btn_cb(lv_event_t * e)
 static void upd_confirm_online_sup_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    upd_show_progress_modal(TR("在线系统更新"), TR("正在下载系统更新包…"), true);
+    upd_show_progress_modal(TR("系统更新"), TR("正在下载系统更新包…"), true);
     upd_start_job(UPD_JOB_ONLINE_SUP, NULL);
-}
-
-static void upd_online_sup_btn_cb(lv_event_t * e)
-{
-    lv_event_stop_bubbling(e);
-    if (!g_upd.manifest.checked || !g_upd.manifest.ok || !g_upd.manifest.sys.available) {
-        upd_show_info_modal(TR("在线系统更新"), TR("请先检查在线更新"));
-        return;
-    }
-    char body[512];
-    snprintf(body, sizeof(body), "v%s (%s)\n%s",
-             g_upd.manifest.sys.version, g_upd.manifest.sys.build,
-             g_upd.manifest.sys.changelog);
-    upd_show_confirm_modal(TR("确认安装系统更新"), body,
-                           TR("下载并更新"), upd_confirm_online_sup_cb, NULL);
 }
 
 static void upd_confirm_online_upt_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    upd_show_progress_modal(TR("在线下载 UPT 固件"), TR("正在下载 UPT 固件包…"), true);
+    upd_show_progress_modal(TR("重大固件更新"), TR("正在下载 UPT 固件包…"), true);
     upd_start_job(UPD_JOB_ONLINE_UPT, NULL);
 }
 
-static void upd_online_upt_btn_cb(lv_event_t * e)
+static void upd_online_install_btn_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    if (!g_upd.manifest.checked || !g_upd.manifest.ok || !g_upd.manifest.upt.available) {
-        upd_show_info_modal(TR("在线下载 UPT 固件"), TR("请先检查在线更新"));
+    if (!g_upd.manifest.checked || !g_upd.manifest.ok || !g_upd.manifest.has_update) {
+        upd_show_info_modal(TR("系统更新"), TR("请先检查在线更新"));
         return;
     }
-    char body[512];
-    snprintf(body, sizeof(body), "v%s (%s)\n%s",
-             g_upd.manifest.upt.version, g_upd.manifest.upt.build,
-             g_upd.manifest.upt.changelog);
-    upd_show_confirm_modal(TR("确认重启进入恢复模式"), body,
-                           TR("下载 UPT 并重启"), upd_confirm_online_upt_cb, NULL);
+    bool is_major = (g_upd.manifest.kind == SHELF_UPD_KIND_MAJOR_UPT);
+    char sz[32] = "";
+    if (g_upd.manifest.target.size > 0)
+        upd_format_size(g_upd.manifest.target.size, sz, sizeof(sz));
+    char body[768];
+    if (is_major) {
+        snprintf(body, sizeof(body), "v%s%s%s%s\n%s\n\n%s",
+                 g_upd.manifest.target.version,
+                 sz[0] ? " (" : "", sz, sz[0] ? ")" : "",
+                 g_upd.manifest.target.changelog,
+                 TR("此次为重大更新，下载完成后需要重启进入设备恢复界面刷写固件。此过程中请勿关机或拔出内存卡。"));
+        upd_show_confirm_modal(TR("重大固件更新"), body,
+                               TR("下载并更新"), upd_confirm_online_upt_cb, NULL);
+    } else {
+        snprintf(body, sizeof(body), "v%s%s%s%s\n%s\n\n%s",
+                 g_upd.manifest.target.version,
+                 sz[0] ? " (" : "", sz, sz[0] ? ")" : "",
+                 g_upd.manifest.target.changelog,
+                 TR("此次仅更新系统文件，保留您的数据与设置。更新完成后设备即将自动重启。"));
+        upd_show_confirm_modal(TR("确认安装系统更新"), body,
+                               TR("下载并更新"), upd_confirm_online_sup_cb, NULL);
+    }
 }
 
 static void upd_confirm_local_upt_cb(lv_event_t * e)
@@ -3367,10 +3397,11 @@ static void upd_local_upt_btn_cb(lv_event_t * e)
         upd_show_info_modal(TR("校验失败"), err);
         return;
     }
-    char sz[32], body[320];
+    char sz[32], body[420];
     upd_format_size(info.size_bytes, sz, sizeof(sz));
-    snprintf(body, sizeof(body), "%s (%s)\n%s",
-             info.filename, sz, TR("自动校验 TF 卡根目录 r1.upt 并重启进入海贝恢复模式"));
+    snprintf(body, sizeof(body), "%s (%s)\n\n%s",
+             info.filename, sz,
+             TR("重启进入设备恢复界面后将自动刷写固件，此过程中请勿关机或拔出内存卡。"));
     upd_show_confirm_modal(TR("确认重启进入恢复模式"), body,
                            TR("立即重启安装"), upd_confirm_local_upt_cb, NULL);
 }
@@ -3394,10 +3425,11 @@ static void upd_local_sup_btn_cb(lv_event_t * e)
         return;
     }
     snprintf(g_upd_local_sup_path, sizeof(g_upd_local_sup_path), "%s", info.path);
-    char sz[32], body[512];
+    char sz[32], body[640];
     upd_format_size(info.archive_bytes, sz, sizeof(sz));
-    snprintf(body, sizeof(body), "%s · v%s (%s)\n%s",
-             info.filename, info.version, sz, info.changelog);
+    snprintf(body, sizeof(body), "%s · v%s (%s)\n%s\n\n%s",
+             info.filename, info.version, sz, info.changelog,
+             TR("校验通过后将安装系统文件，完成后设备即将自动重启。"));
     upd_show_confirm_modal(TR("确认安装系统更新"), body,
                            TR("校验并更新"), upd_confirm_local_sup_cb, NULL);
 }
@@ -3564,21 +3596,80 @@ static void build_system_update_page(void)
     lv_label_set_long_mode(g_upd_status_lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_add_flag(g_upd_status_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t * cbtn = lv_obj_create(hero);
-    lv_obj_remove_style_all(cbtn);
-    lv_obj_set_size(cbtn, 392, 48);
-    light_surface(cbtn, LIGHT_PRIMARY, 24);
-    lv_obj_add_flag(cbtn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(cbtn, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(cbtn, upd_check_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    /* Auto-detected online update panel (hidden until a newer Major/Minor update is found) */
+    g_upd_found_box = lv_obj_create(hero);
+    lv_obj_remove_style_all(g_upd_found_box);
+    lv_obj_set_size(g_upd_found_box, 392, LV_SIZE_CONTENT);
+    light_surface(g_upd_found_box, LIGHT_SURFACE, 18);
+    lv_obj_set_layout(g_upd_found_box, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(g_upd_found_box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(g_upd_found_box, 14, 0);
+    lv_obj_set_style_pad_row(g_upd_found_box, 8, 0);
+    lv_obj_clear_flag(g_upd_found_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(g_upd_found_box, LV_OBJ_FLAG_HIDDEN);
 
-    g_upd_check_lbl = lv_label_create(cbtn);
+    lv_obj_t * ftop = lv_obj_create(g_upd_found_box);
+    lv_obj_remove_style_all(ftop);
+    lv_obj_set_size(ftop, 364, LV_SIZE_CONTENT);
+    lv_obj_set_layout(ftop, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(ftop, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ftop, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(ftop, 10, 0);
+    lv_obj_clear_flag(ftop, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    g_upd_badge_box = lv_obj_create(ftop);
+    lv_obj_remove_style_all(g_upd_badge_box);
+    lv_obj_set_size(g_upd_badge_box, LV_SIZE_CONTENT, 24);
+    light_surface(g_upd_badge_box, LIGHT_PRIMARY, 12);
+    lv_obj_set_style_pad_left(g_upd_badge_box, 10, 0);
+    lv_obj_set_style_pad_right(g_upd_badge_box, 10, 0);
+    lv_obj_set_style_pad_top(g_upd_badge_box, 4, 0);
+    lv_obj_clear_flag(g_upd_badge_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    g_upd_badge_lbl = lv_label_create(g_upd_badge_box);
+    lv_label_set_text(g_upd_badge_lbl, TR("系统更新"));
+    set_font(g_upd_badge_lbl, g_font_12);
+    lv_obj_set_style_text_color(g_upd_badge_lbl, lv_color_white(), 0);
+
+    g_upd_ver_lbl = lv_label_create(ftop);
+    lv_label_set_text(g_upd_ver_lbl, "");
+    set_font(g_upd_ver_lbl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(g_upd_ver_lbl, lv_color_hex(LIGHT_INK), 0);
+
+    g_upd_chg_lbl = lv_label_create(g_upd_found_box);
+    lv_label_set_text(g_upd_chg_lbl, "");
+    set_font(g_upd_chg_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_upd_chg_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(g_upd_chg_lbl, 364);
+    lv_label_set_long_mode(g_upd_chg_lbl, LV_LABEL_LONG_MODE_WRAP);
+
+    lv_obj_t * dl_btn = lv_obj_create(g_upd_found_box);
+    lv_obj_remove_style_all(dl_btn);
+    lv_obj_set_size(dl_btn, 364, 46);
+    light_surface(dl_btn, LIGHT_PRIMARY, 23);
+    lv_obj_add_flag(dl_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(dl_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(dl_btn, upd_online_install_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * dll = lv_label_create(dl_btn);
+    lv_label_set_text(dll, TR("下载并更新"));
+    set_font(dll, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(dll, lv_color_white(), 0);
+    lv_obj_center(dll);
+
+    g_upd_check_btn = lv_obj_create(hero);
+    lv_obj_remove_style_all(g_upd_check_btn);
+    lv_obj_set_size(g_upd_check_btn, 392, 48);
+    light_surface(g_upd_check_btn, LIGHT_PRIMARY, 24);
+    lv_obj_add_flag(g_upd_check_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_upd_check_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_upd_check_btn, upd_check_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    g_upd_check_lbl = lv_label_create(g_upd_check_btn);
     lv_label_set_text(g_upd_check_lbl, TR("检查在线更新"));
     set_font(g_upd_check_lbl, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(g_upd_check_lbl, lv_color_white(), 0);
     lv_obj_center(g_upd_check_lbl);
 
-    g_upd_check_spin = lv_spinner_create(cbtn);
+    g_upd_check_spin = lv_spinner_create(g_upd_check_btn);
     lv_spinner_set_anim_params(g_upd_check_spin, 900, 220);
     lv_obj_set_size(g_upd_check_spin, 24, 24);
     lv_obj_set_pos(g_upd_check_spin, 352, 12);
@@ -3589,23 +3680,7 @@ static void build_system_update_page(void)
     lv_obj_set_style_arc_color(g_upd_check_spin, lv_color_white(), LV_PART_INDICATOR);
     lv_obj_add_flag(g_upd_check_spin, LV_OBJ_FLAG_HIDDEN);
 
-    /* Section 1: Online Updates (Method 1 & Method 2) */
-    lv_obj_t * s1 = lv_label_create(col);
-    lv_label_set_text(s1, TR("在线更新"));
-    set_font(s1, g_font_14);
-    lv_obj_set_style_text_color(s1, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_pad_left(s1, 6, 0);
-    lv_obj_set_style_pad_top(s1, 4, 0);
-
-    build_update_action_card(col, "在线系统更新",
-                             "仅更新系统文件，保留全部数据与设置",
-                             "下载并更新", upd_online_sup_btn_cb, &g_upd_sys_sub_lbl);
-
-    build_update_action_card(col, "在线下载 UPT 固件",
-                             "重大底层更新，下载至根目录后重启进入恢复模式",
-                             "下载 UPT 并重启", upd_online_upt_btn_cb, &g_upd_upt_sub_lbl);
-
-    /* Section 2: Local Updates from TF Card Root (Method 3 & Method 4) */
+    /* Local Updates from TF Card Root (UPT + .sup) */
     lv_obj_t * s2 = lv_label_create(col);
     lv_label_set_text(s2, TR("本地升级（TF 卡根目录）"));
     set_font(s2, g_font_14);

@@ -257,7 +257,66 @@ static bool is_exec_binary(const char * rel)
            strcmp(rel, "shelf-pymo") == 0;
 }
 
-/* ---------------- Version Persistence ---------------- */
+/* ---------------- Version Persistence & Comparison ---------------- */
+int shelf_update_version_compare(const char * a, const char * b)
+{
+    if (!a) a = "";
+    if (!b) b = "";
+    if (*a == 'v' || *a == 'V') a++;
+    if (*b == 'v' || *b == 'V') b++;
+    const char * pa = a;
+    const char * pb = b;
+    for (int part = 0; part < 6; part++) {
+        long va = 0, vb = 0;
+        bool has_a = false, has_b = false;
+        while (*pa && isdigit((unsigned char) *pa)) {
+            va = va * 10 + (*pa - '0');
+            pa++;
+            has_a = true;
+        }
+        while (*pb && isdigit((unsigned char) *pb)) {
+            vb = vb * 10 + (*pb - '0');
+            pb++;
+            has_b = true;
+        }
+        if (va != vb) return va > vb ? 1 : -1;
+        if (*pa == '.') pa++;
+        if (*pb == '.') pb++;
+        if (!has_a && !has_b) break;
+    }
+    return 0;
+}
+
+static bool entry_is_newer(const shelf_update_entry_t * e,
+                           const char * cur_ver, const char * cur_build)
+{
+    if (!e || !e->available || !e->version[0]) return false;
+    int vc = shelf_update_version_compare(e->version, cur_ver);
+    if (vc > 0) return true;
+    if (vc < 0) return false;
+    if (e->build[0] && cur_build && cur_build[0] && strcmp(e->build, cur_build) > 0)
+        return true;
+    return false;
+}
+
+static void read_current_upt_version(char * out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    snprintf(out, cap, "%s", SHELF_UPT_VERSION_DEFAULT);
+    char path[640];
+    shelf_path(path, sizeof(path), "/system_version.cfg");
+    FILE * f = fopen(path, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char * nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        if (strncmp(line, "upt_version=", 12) == 0 && line[12])
+            snprintf(out, cap, "%s", line + 12);
+    }
+    fclose(f);
+}
+
 void shelf_update_current_version(char * ver_out, size_t ver_cap,
                                   char * build_out, size_t build_cap)
 {
@@ -347,6 +406,51 @@ static void parse_manifest_entry(const cJSON * node, shelf_update_entry_t * out)
                      out->changelog, sizeof(out->changelog));
 }
 
+static void resolve_manifest_update(const cJSON * root, shelf_update_manifest_t * out)
+{
+    parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "system"), &out->sys);
+    parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "upt"), &out->upt);
+
+    char cur_ver[32], cur_build[32], cur_upt[32];
+    shelf_update_current_version(cur_ver, sizeof(cur_ver), cur_build, sizeof(cur_build));
+    read_current_upt_version(cur_upt, sizeof(cur_upt));
+
+    out->has_update = false;
+    out->kind = SHELF_UPD_KIND_NONE;
+    memset(&out->target, 0, sizeof(out->target));
+
+    /* Schema v2: explicit "latest" block with "type": "major" (UPT) or "minor" (.sup) */
+    const cJSON * latest = cJSON_GetObjectItemCaseSensitive(root, "latest");
+    if (cJSON_IsObject(latest)) {
+        shelf_update_entry_t le;
+        parse_manifest_entry(latest, &le);
+        if (le.available) {
+            const cJSON * tp = cJSON_GetObjectItemCaseSensitive(latest, "type");
+            bool is_major = cJSON_IsString(tp) && tp->valuestring &&
+                            (strcasecmp(tp->valuestring, "major") == 0 ||
+                             strcasecmp(tp->valuestring, "upt") == 0);
+            const char * base_ver = is_major ? cur_upt : cur_ver;
+            if (entry_is_newer(&le, base_ver, cur_build)) {
+                out->has_update = true;
+                out->kind = is_major ? SHELF_UPD_KIND_MAJOR_UPT : SHELF_UPD_KIND_MINOR_SUP;
+                out->target = le;
+                return;
+            }
+        }
+    }
+
+    /* Fallback / Schema v1: prioritize newer major UPT, then newer minor .sup */
+    if (entry_is_newer(&out->upt, cur_upt, cur_build)) {
+        out->has_update = true;
+        out->kind = SHELF_UPD_KIND_MAJOR_UPT;
+        out->target = out->upt;
+    } else if (entry_is_newer(&out->sys, cur_ver, cur_build)) {
+        out->has_update = true;
+        out->kind = SHELF_UPD_KIND_MINOR_SUP;
+        out->target = out->sys;
+    }
+}
+
 bool shelf_update_fetch_manifest(shelf_update_manifest_t * out)
 {
     if (!out) return false;
@@ -371,8 +475,7 @@ bool shelf_update_fetch_manifest(shelf_update_manifest_t * out)
                 buf[sz] = '\0';
                 cJSON * root = cJSON_ParseWithLength(buf, (size_t) sz);
                 if (root) {
-                    parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "system"), &out->sys);
-                    parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "upt"), &out->upt);
+                    resolve_manifest_update(root, out);
                     cJSON_Delete(root);
                     free(buf);
                     fclose(f);
@@ -401,14 +504,12 @@ bool shelf_update_fetch_manifest(shelf_update_manifest_t * out)
             cJSON * root = cJSON_ParseWithLength(body, body_len);
             free(body);
             if (root) {
-                parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "system"), &out->sys);
-                parse_manifest_entry(cJSON_GetObjectItemCaseSensitive(root, "upt"), &out->upt);
+                resolve_manifest_update(root, out);
                 cJSON_Delete(root);
                 out->ok = true;
-                shelf_log("update: manifest fetched via %s (sys=%s upt=%s)",
-                          cands[i],
-                          out->sys.available ? out->sys.version : "none",
-                          out->upt.available ? out->upt.version : "none");
+                shelf_log("update: manifest fetched via %s (has=%d kind=%d ver=%s)",
+                          cands[i], out->has_update ? 1 : 0, (int) out->kind,
+                          out->target.available ? out->target.version : "none");
                 return true;
             }
         } else {

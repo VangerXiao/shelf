@@ -1,6 +1,7 @@
 {
-  "schema": 1,
-  "system": {
+  "schema": 2,
+  "latest": {
+    "type": "minor",
     "version": "0.9.5",
     "build": "20261230",
     "url": "https://github.com/VangerXiao/shelf/releases/latest/download/shelf-update.sup",
@@ -18,8 +19,20 @@
       "ru": "Виртуализированная очередь, многоязычные клавиатуры, мгновенная перемотка и обновления системы."
     }
   },
+  "system": {
+    "version": "0.9.5",
+    "build": "20261230",
+    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/shelf-update.sup",
+    "sha256": "",
+    "size": 0,
+    "changelog": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+    "changelog_i18n": {
+      "zh-CN": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+      "en": "Virtualized full play queue, multi-language keyboards & expanded Chinese dictionary, zero-latency seek, and System Updates."
+    }
+  },
   "upt": {
-    "version": "2.0.0-shelf",
+    "version": "2.0.0",
     "build": "20261230",
     "url": "https://github.com/VangerXiao/shelf/releases/latest/download/r1.upt",
     "sha256": "",
@@ -27,13 +40,7 @@
     "changelog": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
     "changelog_i18n": {
       "zh-CN": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
-      "zh-TW": "重大底層韌體包（包含核心與開機環境），下載到 TF 卡根目錄後自動進入海貝恢復模式安裝。",
-      "en": "Major firmware image (kernel & boot environment). Downloads to TF card root and reboots into HiBy Recovery.",
-      "ja": "メジャーファームウェア（カーネル・ブート環境）。TFルートに保存後リカバリで更新します。",
-      "ko": "메이저 펌웨어(커널 및 부트 환경). TF 루트에 저장 후 복구 모드로 재부팅합니다.",
-      "fr": "Firmware majeur (noyau et démarrage). Téléchargé à la racine TF puis installé en mode récupération.",
-      "de": "Großes Firmware-Update (Kernel & Boot). Wird ins TF-Stammverzeichnis geladen und per Recovery installiert.",
-      "ru": "Крупная прошивка (ядро и загрузчик). Скачивается в корень TF и устанавливается через Recovery."
+      "en": "Major firmware image (kernel & boot environment). Downloads to TF card root and reboots into HiBy Recovery."
     }
   }
 }
