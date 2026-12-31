@@ -1628,8 +1628,9 @@ static int play_from(daemon_t * d, int index, int generation)
             uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
             if (duration_ms && pos_ms > duration_ms) pos_ms = duration_ms;
             pthread_mutex_lock(&d->lock);
-            if (d->generation == generation) d->position_ms = pos_ms;
+            if (d->generation == generation && !d->seek_req) d->position_ms = pos_ms;
             pthread_mutex_unlock(&d->lock);
+            write_state(d);
             shelf_log("seek to %llu ms", (unsigned long long) pos_ms);
             continue;
         }
@@ -1758,6 +1759,12 @@ static int play_from(daemon_t * d, int index, int generation)
             apply_fade_frames(out, frames, fade_frames, &fade_in_left,
                               pos_frames, total_seg_frames);
         apply_gain_ramp(out, frames, &gain_q16, target_gain_q16);
+        {
+            pthread_mutex_lock(&d->lock);
+            bool pre_seek = (d->seek_req != 0) || (d->generation != generation) || d->quit;
+            pthread_mutex_unlock(&d->lock);
+            if (pre_seek) continue;
+        }
         if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
             result = TRACK_FAILED;
             break;
@@ -1774,7 +1781,8 @@ static int play_from(daemon_t * d, int index, int generation)
         uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
         if (duration_ms && pos_ms > duration_ms) pos_ms = duration_ms;
         pthread_mutex_lock(&d->lock);
-        if (d->generation == generation && !d->quit && d->state != SHELF_AUDIO_STOPPED)
+        if (d->generation == generation && !d->quit && d->state != SHELF_AUDIO_STOPPED &&
+            !d->seek_req)
             d->position_ms = pos_ms;
         pthread_mutex_unlock(&d->lock);
     }
@@ -1898,8 +1906,9 @@ static int play_from_stream(daemon_t * d, int generation)
                 was_paused = false;
                 uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
                 pthread_mutex_lock(&d->lock);
-                if (d->generation == generation) d->position_ms = pos_ms;
+                if (d->generation == generation && !d->seek_req) d->position_ms = pos_ms;
                 pthread_mutex_unlock(&d->lock);
+                write_state(d);
                 shelf_log("stream seek to %llu ms", (unsigned long long) pos_ms);
             }
             continue;
@@ -1930,6 +1939,12 @@ static int play_from_stream(daemon_t * d, int generation)
 
         if (frames > 0 && fade_frames > 0 && fade_in_left > 0)
             apply_fade_frames(out, frames, fade_frames, &fade_in_left, pos_frames, 0);
+        {
+            pthread_mutex_lock(&d->lock);
+            bool pre_seek = (d->seek_req != 0) || (d->generation != generation) || d->quit;
+            pthread_mutex_unlock(&d->lock);
+            if (pre_seek) continue;
+        }
         if (shelf_audioc_stream_write(stream, out, frames, 2) != 0) {
             result = TRACK_FAILED;
             break;
@@ -1939,7 +1954,8 @@ static int play_from_stream(daemon_t * d, int generation)
         uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
         if (duration_ms && pos_ms > duration_ms) duration_ms = pos_ms;
         pthread_mutex_lock(&d->lock);
-        if (d->generation == generation && !d->quit && d->state != SHELF_AUDIO_STOPPED) {
+        if (d->generation == generation && !d->quit && d->state != SHELF_AUDIO_STOPPED &&
+            !d->seek_req) {
             d->position_ms = pos_ms;
             if (duration_ms) d->duration_ms = duration_ms;
         }
@@ -2468,6 +2484,27 @@ static void handle_command(daemon_t * d, char * line)
             save = true;
             save_queue = true;
         }
+    } else if (strncmp(line, "queue_move ", 11) == 0) {
+        int from = -1, to = -1;
+        if (sscanf(line + 11, "%d %d", &from, &to) == 2 &&
+            d->queue_count > 1 &&
+            from >= 0 && from < d->queue_count &&
+            to >= 0 && to < d->queue_count && from != to) {
+            int moved = d->queue[from];
+            if (from < to) {
+                for (int i = from; i < to; i++) d->queue[i] = d->queue[i + 1];
+            } else {
+                for (int i = from; i > to; i--) d->queue[i] = d->queue[i - 1];
+            }
+            d->queue[to] = moved;
+            if (d->qpos == from) d->qpos = to;
+            else if (from < d->qpos && to >= d->qpos) d->qpos--;
+            else if (from > d->qpos && to <= d->qpos) d->qpos++;
+            if (d->mode == MODE_SHUFFLE) qshuffle_build(d, -1);
+            save = true;
+            save_queue = true;
+            shelf_log("queue_move %d -> %d (qpos=%d)", from, to, d->qpos);
+        }
     } else if (strcmp(line, "queue_insert_next") == 0 ||
                strcmp(line, "queue_append_req") == 0) {
         bool ins_next = (strcmp(line, "queue_insert_next") == 0);
@@ -2759,7 +2796,7 @@ int main(void)
         if (quit) break;
 
         uint64_t now = monotonic_ms();
-        if (now - last_state >= 250) {
+        if (now - last_state >= 150) {
             write_state(&d);
             last_state = now;
         }

@@ -10,11 +10,81 @@
 #include "src/drivers/display/fb/lv_linux_fbdev.h"
 #include "src/drivers/evdev/lv_evdev.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/swap.h>
 #include <time.h>
 #include <unistd.h>
+
+static bool write_sysfs_str(const char * path, const char * val)
+{
+    FILE * f = fopen(path, "w");
+    if (!f) return false;
+    bool ok = (fputs(val, f) != EOF);
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+
+static bool zram0_swap_active(void)
+{
+    FILE * f = fopen("/proc/swaps", "r");
+    if (!f) return false;
+    char line[256];
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "/dev/zram0", 10) == 0) {
+            found = true;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+/* Activate the kernel's 24 MiB LZ4 ZRAM compressed swap device at priority 100
+ * (same 24 MiB budget as Sonix/Compas S31compas_zram, higher priority than any
+ * SD-card swapfile so Linux uses zero-wear RAM compression first). */
+static void shelf_boot_enable_zram(void)
+{
+    if (zram0_swap_active()) {
+        (void) write_sysfs_str("/proc/sys/vm/swappiness", "100\n");
+        shelf_log("zram: /dev/zram0 already active");
+        return;
+    }
+    if (access("/dev/zram0", F_OK) != 0 || access("/sys/block/zram0/disksize", W_OK) != 0) {
+        shelf_log("zram: /dev/zram0 unavailable");
+        return;
+    }
+    unsigned long cur_sz = 0;
+    FILE * f = fopen("/sys/block/zram0/disksize", "r");
+    if (f) {
+        (void) fscanf(f, "%lu", &cur_sz);
+        fclose(f);
+    }
+    if (cur_sz == 0) {
+        (void) write_sysfs_str("/sys/block/zram0/comp_algorithm", "lz4\n");
+        if (!write_sysfs_str("/sys/block/zram0/disksize", "25165824\n")) {
+            shelf_log("zram: failed to set disksize=24MiB");
+            return;
+        }
+    }
+    if (system("mkswap /dev/zram0 >/dev/null 2>&1") != 0) {
+        shelf_log("zram: mkswap failed");
+        (void) write_sysfs_str("/sys/block/zram0/reset", "1\n");
+        return;
+    }
+    int flags = SWAP_FLAG_PREFER | ((100 << SWAP_FLAG_PRIO_SHIFT) & SWAP_FLAG_PRIO_MASK);
+    if (swapon("/dev/zram0", flags) != 0 && swapon("/dev/zram0", 0) != 0) {
+        shelf_log("zram: swapon failed (%s)", strerror(errno));
+        if (!zram0_swap_active()) (void) write_sysfs_str("/sys/block/zram0/reset", "1\n");
+        return;
+    }
+    (void) write_sysfs_str("/proc/sys/vm/swappiness", "100\n");
+    shelf_log("zram: enabled 24MiB LZ4 swap on /dev/zram0 (prio=100, swappiness=100)");
+}
 
 static uint32_t tick_get_cb(void)
 {
@@ -59,6 +129,7 @@ int main(void)
     lv_tick_set_cb(tick_get_cb);
 
     fprintf(stderr, "\n=== Shelf starting ===\n");
+    shelf_boot_enable_zram();
     shelf_log("display: opening /dev/fb0");
 
     lv_display_t * disp = lv_linux_fbdev_create();

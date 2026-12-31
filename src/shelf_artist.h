@@ -7,21 +7,22 @@
 #define SHELF_ARTIST_PARTS_MAX 16
 
 enum {
-    SHELF_ARTIST_SEP_SEMICOLON = 1u << 0, /* ; and full-width ； */
-    SHELF_ARTIST_SEP_SLASH     = 1u << 1, /* / and full-width ／ */
-    SHELF_ARTIST_SEP_AMPERSAND = 1u << 2, /* & and full-width ＆ */
-    SHELF_ARTIST_SEP_COMMA     = 1u << 3, /* , ， 、 */
-    SHELF_ARTIST_SEP_FEAT      = 1u << 4, /* feat. ft. featuring */
-    SHELF_ARTIST_SEP_VS        = 1u << 5, /* vs. versus */
-    SHELF_ARTIST_SEP_X         = 1u << 6, /* x (lowercase), × */
-    SHELF_ARTIST_SEP_PLUS      = 1u << 7, /* + and full-width ＋ */
-    SHELF_ARTIST_SEP_WITH      = 1u << 8, /* with (outside brackets) */
-    SHELF_ARTIST_SEP_AND       = 1u << 9, /* and (outside brackets) */
+    SHELF_ARTIST_SEP_SEMICOLON  = 1u << 0, /* ; and full-width ； */
+    SHELF_ARTIST_SEP_SLASH      = 1u << 1, /* / and full-width ／ */
+    SHELF_ARTIST_SEP_AMPERSAND  = 1u << 2, /* & and full-width ＆ */
+    SHELF_ARTIST_SEP_COMMA      = 1u << 3, /* , and full-width ， */
+    SHELF_ARTIST_SEP_FEAT       = 1u << 4, /* feat. ft. featuring */
+    SHELF_ARTIST_SEP_IDEO_COMMA = 1u << 5, /* 、 ideographic comma */
+    SHELF_ARTIST_SEP_X          = 1u << 6, /* x (lowercase), × */
+    SHELF_ARTIST_SEP_PLUS       = 1u << 7, /* + and full-width ＋ */
+    SHELF_ARTIST_SEP_WITH       = 1u << 8, /* with (outside brackets) */
+    SHELF_ARTIST_SEP_AND        = 1u << 9, /* and (outside brackets) */
 };
 
 #define SHELF_ARTIST_SEP_DEFAULT \
     (SHELF_ARTIST_SEP_SEMICOLON | SHELF_ARTIST_SEP_SLASH | \
-     SHELF_ARTIST_SEP_AMPERSAND | SHELF_ARTIST_SEP_COMMA | SHELF_ARTIST_SEP_FEAT)
+     SHELF_ARTIST_SEP_AMPERSAND | SHELF_ARTIST_SEP_COMMA | \
+     SHELF_ARTIST_SEP_IDEO_COMMA | SHELF_ARTIST_SEP_FEAT)
 
 void shelf_artist_config_load(void);
 bool shelf_artist_split_artists(void);

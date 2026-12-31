@@ -321,6 +321,18 @@ void shelf_vol_hud_init(void)
     lv_obj_add_event_cb(g_touch_zone, touch_zone_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(g_touch_zone, touch_zone_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(g_touch_zone, touch_zone_cb, LV_EVENT_PRESS_LOST, NULL);
+    shelf_vol_hud_refresh_theme();
+}
+
+void shelf_vol_hud_refresh_theme(void)
+{
+    if (!g_pill) return;
+    bool dark = shelf_ui_dark_mode();
+    lv_obj_set_style_bg_color(g_pill, lv_color_hex(dark ? 0x231F2E : 0xFAF9FC), 0);
+    if (g_track) lv_obj_set_style_bg_color(g_track, lv_color_hex(LIGHT_SELECTED), 0);
+    if (g_fill) lv_obj_set_style_bg_color(g_fill, lv_color_hex(LIGHT_PRIMARY), 0);
+    if (g_icon) lv_obj_set_style_image_recolor(g_icon, lv_color_hex(dark ? LIGHT_ACCENT : LIGHT_PRIMARY), 0);
+    if (g_pct) lv_obj_set_style_text_color(g_pct, lv_color_hex(LIGHT_INK), 0);
 }
 
 void shelf_vol_hud_on_key(int volume_pct)

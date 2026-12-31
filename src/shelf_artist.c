@@ -23,7 +23,7 @@ static void normalize_separators(void)
 {
     g_separators &= (SHELF_ARTIST_SEP_SEMICOLON | SHELF_ARTIST_SEP_SLASH |
                      SHELF_ARTIST_SEP_AMPERSAND | SHELF_ARTIST_SEP_COMMA |
-                     SHELF_ARTIST_SEP_FEAT | SHELF_ARTIST_SEP_VS |
+                     SHELF_ARTIST_SEP_IDEO_COMMA | SHELF_ARTIST_SEP_FEAT |
                      SHELF_ARTIST_SEP_X | SHELF_ARTIST_SEP_PLUS |
                      SHELF_ARTIST_SEP_WITH | SHELF_ARTIST_SEP_AND);
 }
@@ -174,8 +174,6 @@ static int word_at(const char * text, const char * p, unsigned separators, bool 
         {SHELF_ARTIST_SEP_FEAT, "featuring", true, false, false},
         {SHELF_ARTIST_SEP_FEAT, "feat", true, false, false},
         {SHELF_ARTIST_SEP_FEAT, "ft", true, false, false},
-        {SHELF_ARTIST_SEP_VS, "versus", true, false, false},
-        {SHELF_ARTIST_SEP_VS, "vs", true, false, false},
         {SHELF_ARTIST_SEP_X, "x", false, true, true},
         {SHELF_ARTIST_SEP_WITH, "with", false, false, true},
         {SHELF_ARTIST_SEP_AND, "and", false, false, true},
@@ -208,7 +206,7 @@ static int symbol_at(const char * p, unsigned separators)
         {SHELF_ARTIST_SEP_AMPERSAND, "\xef\xbc\x86"}, /* & */
         {SHELF_ARTIST_SEP_COMMA, ","},
         {SHELF_ARTIST_SEP_COMMA, "\xef\xbc\x8c"},     /* , */
-        {SHELF_ARTIST_SEP_COMMA, "\xe3\x80\x81"},     /* ideographic comma */
+        {SHELF_ARTIST_SEP_IDEO_COMMA, "\xe3\x80\x81"},/* ideographic comma 、 */
         {SHELF_ARTIST_SEP_PLUS, "+"},
         {SHELF_ARTIST_SEP_PLUS, "\xef\xbc\x8b"},      /* + */
         {SHELF_ARTIST_SEP_X, "\xc3\x97"},             /* multiplication sign */

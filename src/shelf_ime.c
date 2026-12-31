@@ -1,10 +1,13 @@
 #include "shelf_light.h"
 #include "shelf_ime.h"
 #include "shelf_icon.h"
+#include "shelf_ui_config.h"
 #include "widgets/ime/lv_ime_pinyin_private.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#include "shelf_pinyin_dict.inc"
 
 #define IME_W 480
 #define IME_H 396
@@ -14,108 +17,200 @@
 #define KB_W (IME_W - 16)
 #define KB_H (IME_H - KB_Y - 12)
 
-/* Scalable multi-language registry (Gboard globe-key model). */
-enum {
-    IME_LANG_EN = 0,
-    IME_LANG_ZH_PINYIN,
-    IME_LANG_COUNT,
-};
-
 enum {
     KB_SUBMODE_LOWER = 0,
     KB_SUBMODE_UPPER,
     KB_SUBMODE_SPEC,
+    KB_SUBMODE_ACCENT,
 };
 
-typedef struct {
-    const char * code;
-    const char * space_label;
-    bool pinyin;
-} ime_lang_t;
-
-static const ime_lang_t g_langs[IME_LANG_COUNT] = {
-    { "EN", "English",  false },
-    { "中", "中文拼音", true  },
+static const shelf_ime_info_t g_ime_infos[SHELF_IME_COUNT] = {
+    { SHELF_IME_EN, "en", "EN", "English",   "QWERTY" },
+    { SHELF_IME_ZH, "zh", "中", "中文拼音",  "拼音 (3938 字)" },
+    { SHELF_IME_FR, "fr", "FR", "Français",  "AZERTY" },
+    { SHELF_IME_DE, "de", "DE", "Deutsch",   "QWERTZ" },
+    { SHELF_IME_RU, "ru", "RU", "Русский",   "ЙЦУКЕН" },
 };
 
-#define KEY_SPACE_EN "English"
-#define KEY_SPACE_ZH "中文拼音"
-
-/* Authentic Gboard 4-row layouts (per-language so EN and ZH never clobber each other). */
+/* ---------------- English (QWERTY) ---------------- */
 static const char * const g_map_lc_en[] = {
     "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
     "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
     "ABC", "z", "x", "c", "v", "b", "n", "m", "←", "\n",
-    "1#", ",", "EN/中", KEY_SPACE_EN, ".", "✓", ""
+    "1#", ",", "EN", "English", ".", "✓", ""
 };
-
-static const char * const g_map_lc_zh[] = {
-    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
-    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
-    "ABC", "z", "x", "c", "v", "b", "n", "m", "←", "\n",
-    "1#", "，", "中/EN", KEY_SPACE_ZH, "。", "✓", ""
-};
-
 static const char * const g_map_uc_en[] = {
     "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
     "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
     "abc", "Z", "X", "C", "V", "B", "N", "M", "←", "\n",
-    "1#", ",", "EN/中", KEY_SPACE_EN, ".", "✓", ""
+    "1#", ",", "EN", "English", ".", "✓", ""
 };
-
-static const char * const g_map_uc_zh[] = {
-    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
-    "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
-    "abc", "Z", "X", "C", "V", "B", "N", "M", "←", "\n",
-    "1#", "，", "中/EN", KEY_SPACE_ZH, "。", "✓", ""
-};
-
 static const char * const g_map_spec_en[] = {
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
     "@", "#", "$", "_", "&", "-", "+", "(", ")", "/", "\n",
     "*", "\"", "'", ":", ";", "!", "?", "←", "\n",
-    "abc", ",", "EN/中", KEY_SPACE_EN, ".", "✓", ""
+    "abc", ",", "EN", "English", ".", "✓", ""
 };
 
+/* ---------------- Chinese Pinyin ---------------- */
+static const char * const g_map_lc_zh[] = {
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
+    "ABC", "z", "x", "c", "v", "b", "n", "m", "←", "\n",
+    "1#", "，", "中", "中文拼音", "。", "✓", ""
+};
+static const char * const g_map_uc_zh[] = {
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
+    "abc", "Z", "X", "C", "V", "B", "N", "M", "←", "\n",
+    "1#", "，", "中", "中文拼音", "。", "✓", ""
+};
 static const char * const g_map_spec_zh[] = {
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
     "@", "#", "$", "_", "&", "-", "+", "(", ")", "/", "\n",
     "*", "\"", "'", "：", "；", "！", "？", "←", "\n",
-    "abc", "，", "中/EN", KEY_SPACE_ZH, "。", "✓", ""
+    "abc", "，", "中", "中文拼音", "。", "✓", ""
 };
 
-static const lv_buttonmatrix_ctrl_t g_ctrl_alpha[] = {
+/* ---------------- French (AZERTY + diacritics layer) ---------------- */
+static const char * const g_map_lc_fr[] = {
+    "a", "z", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "q", "s", "d", "f", "g", "h", "j", "k", "l", "m", "\n",
+    "ABC", "w", "x", "c", "v", "b", "n", "é", "è", "←", "\n",
+    "1#", "éàç", "FR", "Français", ".", "✓", ""
+};
+static const char * const g_map_uc_fr[] = {
+    "A", "Z", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "Q", "S", "D", "F", "G", "H", "J", "K", "L", "M", "\n",
+    "abc", "W", "X", "C", "V", "B", "N", "É", "È", "←", "\n",
+    "1#", "éàç", "FR", "Français", ".", "✓", ""
+};
+static const char * const g_map_acc_fr[] = {
+    "é", "è", "ê", "ë", "à", "â", "ä", "ç", "ù", "û", "\n",
+    "î", "ï", "ô", "ö", "ÿ", "œ", "æ", "É", "È", "Ê", "\n",
+    "abc", "À", "Â", "Ç", "Ù", "Ô", "Î", "Œ", "←", "\n",
+    "1#", ",", "FR", "Français", "'", "✓", ""
+};
+static const char * const g_map_spec_fr[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "@", "#", "€", "_", "&", "-", "+", "(", ")", "/", "\n",
+    "*", "«", "»", ":", ";", "!", "?", "←", "\n",
+    "abc", ",", "FR", "Français", ".", "✓", ""
+};
+
+/* ---------------- German (QWERTZ + ä ö ü ß) ---------------- */
+static const char * const g_map_lc_de[] = {
+    "q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä", "\n",
+    "ABC", "y", "x", "c", "v", "b", "n", "m", "ß", "←", "\n",
+    "1#", ",", "DE", "Deutsch", ".", "✓", ""
+};
+static const char * const g_map_uc_de[] = {
+    "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ü", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ö", "Ä", "\n",
+    "abc", "Y", "X", "C", "V", "B", "N", "M", "ß", "←", "\n",
+    "1#", ",", "DE", "Deutsch", ".", "✓", ""
+};
+static const char * const g_map_spec_de[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "@", "#", "€", "_", "&", "-", "+", "(", ")", "/", "\n",
+    "*", "\"", "'", ":", ";", "!", "?", "←", "\n",
+    "abc", ",", "DE", "Deutsch", ".", "✓", ""
+};
+
+/* ---------------- Russian (ЙЦУКЕН Cyrillic) ---------------- */
+static const char * const g_map_lc_ru[] = {
+    "й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х", "ъ", "\n",
+    "ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э", "\n",
+    "АБВ", "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", "←", "\n",
+    "1#", "ё", "RU", "Русский", ".", "✓", ""
+};
+static const char * const g_map_uc_ru[] = {
+    "Й", "Ц", "У", "К", "Е", "Н", "Г", "Ш", "Щ", "З", "Х", "Ъ", "\n",
+    "Ф", "Ы", "В", "А", "П", "Р", "О", "Л", "Д", "Ж", "Э", "\n",
+    "абв", "Я", "Ч", "С", "М", "И", "Т", "Ь", "Б", "Ю", "←", "\n",
+    "1#", "Ё", "RU", "Русский", ".", "✓", ""
+};
+static const char * const g_map_spec_ru[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "@", "#", "₽", "_", "&", "-", "+", "(", ")", "/", "\n",
+    "*", "«", "»", ":", ";", "!", "?", "←", "\n",
+    "абв", ",", "RU", "Русский", ".", "✓", ""
+};
+
+/* Button width/check control maps (exact button counts verified per layout) */
+static const lv_buttonmatrix_ctrl_t g_ctrl_alpha[34] = {
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2,
     LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
     LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 7, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
 };
 
-static const lv_buttonmatrix_ctrl_t g_ctrl_spec[] = {
+static const lv_buttonmatrix_ctrl_t g_ctrl_spec[34] = {
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
     LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 7, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
 };
 
+static const lv_buttonmatrix_ctrl_t g_ctrl_fr[36] = {
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, 2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, LV_BUTTONMATRIX_CTRL_CHECKED | 3, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 6, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+};
+
+static const lv_buttonmatrix_ctrl_t g_ctrl_fr_acc[35] = {
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 7, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+};
+
+static const lv_buttonmatrix_ctrl_t g_ctrl_de[38] = {
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, 2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 7, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+};
+
+static const lv_buttonmatrix_ctrl_t g_ctrl_ru[40] = {
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+    LV_BUTTONMATRIX_CTRL_CHECKED | 3, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3, 7, 2, LV_BUTTONMATRIX_CTRL_CHECKED | 3,
+};
+
 static lv_obj_t * g_root;
-static lv_obj_t * g_kb_en;
-static lv_obj_t * g_kb_cn;
+static lv_obj_t * g_grab;
+static lv_obj_t * g_kb_direct; /* EN / FR / DE / RU direct layouts */
+static lv_obj_t * g_kb_cn;     /* Chinese Pinyin (wired to lv_ime_pinyin) */
 static lv_obj_t * g_ime;
 static lv_obj_t * g_cand_host;
 static lv_obj_t * g_cand_panel;
 static lv_obj_t * g_hide_btn;
+static lv_obj_t * g_hide_icon;
 static lv_obj_t * g_target;
 static lv_timer_t * g_outside_timer;
 static bool g_prev_pressed;
-static int g_lang = IME_LANG_EN;
-static int g_en_submode = KB_SUBMODE_LOWER;
-static int g_cn_submode = KB_SUBMODE_LOWER;
+static int g_lang = SHELF_IME_EN;
+static int g_submode = KB_SUBMODE_LOWER;
 static bool g_open;
 static bool g_animating;
 static lv_pinyin_dict_t * g_custom_dict;
 
 static void switch_language(int lang);
+
+int shelf_ime_count(void)
+{
+    return SHELF_IME_COUNT;
+}
+
+const shelf_ime_info_t * shelf_ime_info(int id)
+{
+    if (id < 0 || id >= SHELF_IME_COUNT) return NULL;
+    return &g_ime_infos[id];
+}
 
 static lv_obj_t * ime_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -127,22 +222,72 @@ static lv_obj_t * ime_obj(lv_obj_t * parent, int x, int y, int w, int h)
     return o;
 }
 
-static void apply_kb_submode(lv_obj_t * kb, bool is_cn, int submode)
+static int next_enabled_lang(int cur)
+{
+    unsigned mask = shelf_ui_ime_mask();
+    for (int step = 1; step <= SHELF_IME_COUNT; step++) {
+        int cand = (cur + step) % SHELF_IME_COUNT;
+        if (mask & (1u << cand)) return cand;
+    }
+    return shelf_ui_ime_default();
+}
+
+static bool is_lang_switch_key(const char * txt)
+{
+    if (!txt) return false;
+    for (int i = 0; i < SHELF_IME_COUNT; i++) {
+        if (strcmp(txt, g_ime_infos[i].short_label) == 0) return true;
+    }
+    return false;
+}
+
+static bool is_space_key(const char * txt)
+{
+    if (!txt) return false;
+    for (int i = 0; i < SHELF_IME_COUNT; i++) {
+        if (strcmp(txt, g_ime_infos[i].native_name) == 0) return true;
+    }
+    return false;
+}
+
+static void apply_kb_layout(lv_obj_t * kb, int lang, int submode)
 {
     if (!kb) return;
-    if (is_cn) g_cn_submode = submode;
-    else g_en_submode = submode;
+    g_submode = submode;
 
-    const char * const * map = NULL;
+    const char * const * map = g_map_lc_en;
     const lv_buttonmatrix_ctrl_t * ctrl = g_ctrl_alpha;
-    if (submode == KB_SUBMODE_UPPER) {
-        map = is_cn ? g_map_uc_zh : g_map_uc_en;
-    } else if (submode == KB_SUBMODE_SPEC) {
-        map = is_cn ? g_map_spec_zh : g_map_spec_en;
-        ctrl = g_ctrl_spec;
+    int col_pad = 5;
+    lv_font_t * fnt = g_font_18 ? g_font_18 : &lv_font_montserrat_14;
+
+    if (lang == SHELF_IME_ZH) {
+        if (submode == KB_SUBMODE_UPPER) map = g_map_uc_zh;
+        else if (submode == KB_SUBMODE_SPEC) { map = g_map_spec_zh; ctrl = g_ctrl_spec; }
+        else map = g_map_lc_zh;
+    } else if (lang == SHELF_IME_FR) {
+        if (submode == KB_SUBMODE_UPPER) { map = g_map_uc_fr; ctrl = g_ctrl_fr; }
+        else if (submode == KB_SUBMODE_ACCENT) { map = g_map_acc_fr; ctrl = g_ctrl_fr_acc; }
+        else if (submode == KB_SUBMODE_SPEC) { map = g_map_spec_fr; ctrl = g_ctrl_spec; }
+        else { map = g_map_lc_fr; ctrl = g_ctrl_fr; }
+    } else if (lang == SHELF_IME_DE) {
+        col_pad = 4;
+        if (submode == KB_SUBMODE_UPPER) { map = g_map_uc_de; ctrl = g_ctrl_de; }
+        else if (submode == KB_SUBMODE_SPEC) { map = g_map_spec_de; ctrl = g_ctrl_spec; col_pad = 5; }
+        else { map = g_map_lc_de; ctrl = g_ctrl_de; }
+    } else if (lang == SHELF_IME_RU) {
+        col_pad = 3;
+        if (submode == KB_SUBMODE_UPPER) { map = g_map_uc_ru; ctrl = g_ctrl_ru; }
+        else if (submode == KB_SUBMODE_SPEC) { map = g_map_spec_ru; ctrl = g_ctrl_spec; col_pad = 5; }
+        else { map = g_map_lc_ru; ctrl = g_ctrl_ru; }
+        if (g_font_14 && submode != KB_SUBMODE_SPEC) fnt = g_font_18 ? g_font_18 : g_font_14;
     } else {
-        map = is_cn ? g_map_lc_zh : g_map_lc_en;
+        if (submode == KB_SUBMODE_UPPER) map = g_map_uc_en;
+        else if (submode == KB_SUBMODE_SPEC) { map = g_map_spec_en; ctrl = g_ctrl_spec; }
+        else map = g_map_lc_en;
     }
+
+    lv_obj_set_style_pad_column(kb, col_pad, 0);
+    lv_obj_set_style_text_font(kb, fnt, LV_PART_ITEMS);
     lv_buttonmatrix_set_map(kb, (const char * const *) map);
     lv_buttonmatrix_set_ctrl_map(kb, ctrl);
 }
@@ -186,16 +331,21 @@ static void ime_pinyin_recompute(void)
     size_t len = strlen(s);
     const lv_pinyin_dict_t * entry = &py->dict[py->py_pos[off]];
     uint16_t count = py->py_num[off];
-    const char * found = NULL;
-    uint16_t found_num = 0;
+    const char * exact = NULL;
+    const char * prefix = NULL;
     while (count--) {
-        if (entry->py && strncmp(entry->py, s, len) == 0) {
-            found = entry->py_mb;
-            found_num = (uint16_t) (strlen(entry->py_mb) / 3);
-            break;
+        if (entry->py) {
+            if (strcmp(entry->py, s) == 0) {
+                exact = entry->py_mb;
+                break;
+            }
+            if (!prefix && strncmp(entry->py, s, len) == 0)
+                prefix = entry->py_mb;
         }
         entry++;
     }
+    const char * found = exact ? exact : prefix;
+    uint16_t found_num = found ? (uint16_t) (strlen(found) / 3) : 0;
     py->cand_str = (char *) found;
     py->cand_num = found_num;
     py->py_page = 0;
@@ -229,40 +379,43 @@ static void kb_custom_value_cb(lv_event_t * e)
     const char * txt = lv_buttonmatrix_get_button_text(kb, btn_id);
     if (!txt) return;
 
-    /* Per-keyboard mode switching (never uses LVGL's shared static kb_map[]). */
-    if (strcmp(txt, "ABC") == 0) {
+    if (strcmp(txt, "ABC") == 0 || strcmp(txt, "АБВ") == 0) {
         lv_event_stop_processing(e);
         if (is_cn) ime_pinyin_reset();
-        apply_kb_submode(kb, is_cn, KB_SUBMODE_UPPER);
+        apply_kb_layout(kb, g_lang, KB_SUBMODE_UPPER);
         return;
     }
-    if (strcmp(txt, "abc") == 0) {
+    if (strcmp(txt, "abc") == 0 || strcmp(txt, "абв") == 0) {
         lv_event_stop_processing(e);
         if (is_cn) ime_pinyin_reset();
-        apply_kb_submode(kb, is_cn, KB_SUBMODE_LOWER);
+        apply_kb_layout(kb, g_lang, KB_SUBMODE_LOWER);
         return;
     }
     if (strcmp(txt, "1#") == 0) {
         lv_event_stop_processing(e);
         if (is_cn) ime_pinyin_reset();
-        apply_kb_submode(kb, is_cn, KB_SUBMODE_SPEC);
+        apply_kb_layout(kb, g_lang, KB_SUBMODE_SPEC);
+        return;
+    }
+    if (strcmp(txt, "éàç") == 0 && g_lang == SHELF_IME_FR) {
+        lv_event_stop_processing(e);
+        apply_kb_layout(kb, g_lang, KB_SUBMODE_ACCENT);
         return;
     }
 
-    if (strcmp(txt, "EN/中") == 0 || strcmp(txt, "中/EN") == 0) {
+    if (is_lang_switch_key(txt)) {
         lv_event_stop_processing(e);
         ime_pinyin_reset();
-        switch_language((g_lang + 1) % IME_LANG_COUNT);
+        switch_language(next_enabled_lang(g_lang));
         return;
     }
 
-    if (strcmp(txt, KEY_SPACE_EN) == 0 || strcmp(txt, KEY_SPACE_ZH) == 0) {
+    if (is_space_key(txt)) {
         lv_event_stop_processing(e);
         if (is_cn && g_ime && g_cand_panel &&
             !lv_obj_has_flag(g_cand_panel, LV_OBJ_FLAG_HIDDEN)) {
             lv_ime_pinyin_t * py = (lv_ime_pinyin_t *) g_ime;
             if (py->ta_count > 0 && py->cand_num > 0) {
-                /* Space commits the first Chinese candidate, matching Gboard. */
                 lv_buttonmatrix_set_selected_button(g_cand_panel, 1);
                 lv_obj_send_event(g_cand_panel, LV_EVENT_VALUE_CHANGED, NULL);
                 return;
@@ -305,11 +458,9 @@ static void kb_custom_value_cb(lv_event_t * e)
         return;
     }
 
-    /* Non-letter keys in Chinese mode (punctuation, digits, uppercase) reset pending pinyin. */
     if (is_cn && !(txt[0] >= 'a' && txt[0] <= 'z' && txt[1] == '\0')) {
         ime_pinyin_reset();
     } else if (is_cn && g_ime) {
-        /* Guard against overflowing lv_ime_pinyin's 16-byte input_char buffer. */
         lv_ime_pinyin_t * py = (lv_ime_pinyin_t *) g_ime;
         if (strlen(py->input_char) >= sizeof(py->input_char) - 2) {
             ime_pinyin_reset();
@@ -317,7 +468,7 @@ static void kb_custom_value_cb(lv_event_t * e)
     }
 }
 
-static void style_keyboard(lv_obj_t * kb, bool is_cn)
+static void style_keyboard(lv_obj_t * kb, int lang)
 {
     if (!kb) return;
     lv_obj_remove_style_all(kb);
@@ -345,9 +496,8 @@ static void style_keyboard(lv_obj_t * kb, bool is_cn)
     lv_obj_set_style_bg_color(kb, lv_color_hex(LIGHT_SELECTED), LV_PART_ITEMS | LV_STATE_PRESSED);
     lv_keyboard_set_popovers(kb, false);
 
-    apply_kb_submode(kb, is_cn, KB_SUBMODE_LOWER);
+    apply_kb_layout(kb, lang, KB_SUBMODE_LOWER);
 
-    /* Run our custom dispatcher BEFORE LVGL's default handler (and before lv_ime_pinyin_kb_event). */
     lv_obj_remove_event_cb(kb, lv_keyboard_def_event_cb);
     lv_obj_add_event_cb(kb, kb_custom_value_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(kb, lv_keyboard_def_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
@@ -383,36 +533,48 @@ static void animate_to(bool open)
 
 static void apply_keyboard_target(lv_obj_t * ta)
 {
-    bool cn = g_langs[g_lang].pinyin;
-    lv_obj_t * inactive = cn ? g_kb_en : g_kb_cn;
-    lv_obj_t * active = cn ? g_kb_cn : g_kb_en;
-    /* Detach inactive first so attaching active restores LV_STATE_FOCUSED cleanly. */
+    bool cn = (g_lang == SHELF_IME_ZH);
+    lv_obj_t * inactive = cn ? g_kb_direct : g_kb_cn;
+    lv_obj_t * active = cn ? g_kb_cn : g_kb_direct;
     if (inactive) lv_keyboard_set_textarea(inactive, NULL);
     if (active) lv_keyboard_set_textarea(active, ta);
 }
 
 static void switch_language(int lang)
 {
-    if (lang < 0 || lang >= IME_LANG_COUNT) lang = IME_LANG_EN;
+    if (lang < 0 || lang >= SHELF_IME_COUNT) lang = shelf_ui_ime_default();
     g_lang = lang;
-    bool cn = g_langs[g_lang].pinyin;
+    bool cn = (g_lang == SHELF_IME_ZH);
     ime_pinyin_reset();
-    if (g_kb_en) {
-        if (cn) lv_obj_add_flag(g_kb_en, LV_OBJ_FLAG_HIDDEN);
-        else {
-            apply_kb_submode(g_kb_en, false, KB_SUBMODE_LOWER);
-            lv_obj_remove_flag(g_kb_en, LV_OBJ_FLAG_HIDDEN);
+    if (g_kb_direct) {
+        if (cn) {
+            lv_obj_add_flag(g_kb_direct, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            apply_kb_layout(g_kb_direct, g_lang, KB_SUBMODE_LOWER);
+            lv_obj_remove_flag(g_kb_direct, LV_OBJ_FLAG_HIDDEN);
         }
     }
     if (g_kb_cn) {
         if (cn) {
-            apply_kb_submode(g_kb_cn, true, KB_SUBMODE_LOWER);
+            apply_kb_layout(g_kb_cn, SHELF_IME_ZH, KB_SUBMODE_LOWER);
             lv_obj_remove_flag(g_kb_cn, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(g_kb_cn, LV_OBJ_FLAG_HIDDEN);
         }
     }
     if (g_target) apply_keyboard_target(g_target);
+}
+
+void shelf_ime_reload_config(void)
+{
+    unsigned mask = shelf_ui_ime_mask();
+    int def = shelf_ui_ime_default();
+    if (!(mask & (1u << g_lang))) {
+        g_lang = def;
+    } else {
+        g_lang = def;
+    }
+    if (g_root) switch_language(g_lang);
 }
 
 /* Auto-dismiss keyboard whenever user taps any blank area outside keyboard & textarea. */
@@ -468,10 +630,12 @@ void shelf_ime_show(lv_obj_t * textarea)
     if (!textarea || !lv_obj_is_valid(textarea)) return;
     bool was_open = g_open;
     g_target = textarea;
-    g_prev_pressed = true; /* Prevent the opening tap itself from dismissing */
+    g_prev_pressed = true;
     lv_obj_remove_flag(g_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(g_root);
     g_open = true;
+    if (!(shelf_ui_ime_mask() & (1u << g_lang)))
+        g_lang = shelf_ui_ime_default();
     switch_language(g_lang);
     if (g_animating) {
         animate_to(true);
@@ -488,7 +652,7 @@ void shelf_ime_hide(void)
     if (!g_root) return;
     g_open = false;
     ime_pinyin_reset();
-    if (g_kb_en) lv_keyboard_set_textarea(g_kb_en, NULL);
+    if (g_kb_direct) lv_keyboard_set_textarea(g_kb_direct, NULL);
     if (g_kb_cn) lv_keyboard_set_textarea(g_kb_cn, NULL);
     g_target = NULL;
     if (lv_obj_has_flag(g_root, LV_OBJ_FLAG_HIDDEN)) return;
@@ -508,18 +672,24 @@ lv_obj_t * shelf_ime_target(void)
 void shelf_ime_set_dict(lv_pinyin_dict_t * dict)
 {
     g_custom_dict = dict;
-    if (g_ime && dict) lv_ime_pinyin_set_dict(g_ime, dict);
+    if (g_ime)
+        lv_ime_pinyin_set_dict(g_ime, dict ? dict : (lv_pinyin_dict_t *) k_shelf_pinyin_dict);
 }
 
 #ifdef HOST_PREVIEW
 void shelf_ime_preview_set_cn(bool cn)
 {
-    switch_language(cn ? IME_LANG_ZH_PINYIN : IME_LANG_EN);
+    switch_language(cn ? SHELF_IME_ZH : SHELF_IME_EN);
+}
+
+void shelf_ime_preview_set_lang(int lang)
+{
+    switch_language(lang);
 }
 
 void shelf_ime_preview_type(const char * letters)
 {
-    lv_obj_t * kb = g_langs[g_lang].pinyin ? g_kb_cn : g_kb_en;
+    lv_obj_t * kb = (g_lang == SHELF_IME_ZH) ? g_kb_cn : g_kb_direct;
     if (!kb || !letters) return;
     for (const char * p = letters; *p; p++) {
         for (uint32_t i = 0; i < 48; i++) {
@@ -534,7 +704,7 @@ void shelf_ime_preview_type(const char * letters)
 
 void shelf_ime_preview_press_key(const char * label)
 {
-    lv_obj_t * kb = g_langs[g_lang].pinyin ? g_kb_cn : g_kb_en;
+    lv_obj_t * kb = (g_lang == SHELF_IME_ZH) ? g_kb_cn : g_kb_direct;
     if (!kb || !label) return;
     for (uint32_t i = 0; i < 48; i++) {
         const char * txt = lv_buttonmatrix_get_button_text(kb, i);
@@ -570,7 +740,7 @@ static void ta_delete_cb(lv_event_t * e)
 {
     lv_obj_t * ta = (lv_obj_t *) lv_event_get_user_data(e);
     if (g_target == ta) {
-        if (g_kb_en) lv_keyboard_set_textarea(g_kb_en, NULL);
+        if (g_kb_direct) lv_keyboard_set_textarea(g_kb_direct, NULL);
         if (g_kb_cn) lv_keyboard_set_textarea(g_kb_cn, NULL);
         g_target = NULL;
         shelf_ime_hide();
@@ -608,6 +778,8 @@ void shelf_ime_detach(lv_obj_t * textarea)
 void shelf_ime_init(void)
 {
     if (g_root) return;
+    g_lang = shelf_ui_ime_default();
+
     g_root = ime_obj(lv_layer_top(), 0, SHELF_H, IME_W, IME_H);
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_root, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
@@ -622,13 +794,12 @@ void shelf_ime_init(void)
     lv_obj_set_style_shadow_opa(g_root, 48, 0);
     lv_obj_set_style_shadow_ofs_y(g_root, -4, 0);
 
-    lv_obj_t * grab = ime_obj(g_root, (IME_W - 38) / 2, 6, 38, 4);
-    lv_obj_clear_flag(grab, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(grab, lv_color_hex(0xBDB6CA), 0);
-    lv_obj_set_style_bg_opa(grab, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(grab, 2, 0);
+    g_grab = ime_obj(g_root, (IME_W - 38) / 2, 6, 38, 4);
+    lv_obj_clear_flag(g_grab, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_grab, lv_color_hex(0xBDB6CA), 0);
+    lv_obj_set_style_bg_opa(g_grab, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_grab, 2, 0);
 
-    /* Clean top toolbar: Pinyin candidate strip only (no hint text) + collapse button. */
     lv_obj_t * bar = ime_obj(g_root, 0, 12, IME_W, 38);
     lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_opa(bar, LV_OPA_TRANSP, 0);
@@ -645,27 +816,29 @@ void shelf_ime_init(void)
     lv_obj_set_style_bg_opa(g_hide_btn, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_hide_btn, 17, 0);
     lv_obj_add_event_cb(g_hide_btn, hide_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * hic = shelf_icon_create(g_hide_btn, "expand_more", 12, 5, 24);
-    lv_obj_set_style_image_recolor(hic, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_image_recolor_opa(hic, LV_OPA_COVER, 0);
+    g_hide_icon = shelf_icon_create(g_hide_btn, "expand_more", 12, 5, 24);
+    lv_obj_set_style_image_recolor(g_hide_icon, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_image_recolor_opa(g_hide_icon, LV_OPA_COVER, 0);
 
-    /* English keyboard (Gboard layout) */
-    g_kb_en = lv_keyboard_create(g_root);
-    style_keyboard(g_kb_en, false);
-    lv_obj_add_event_cb(g_kb_en, kb_done_cb, LV_EVENT_READY, NULL);
-    lv_obj_add_event_cb(g_kb_en, kb_done_cb, LV_EVENT_CANCEL, NULL);
+    /* Direct alphabetical keyboard (EN / FR / DE / RU) */
+    g_kb_direct = lv_keyboard_create(g_root);
+    style_keyboard(g_kb_direct, SHELF_IME_EN);
+    lv_obj_add_event_cb(g_kb_direct, kb_done_cb, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(g_kb_direct, kb_done_cb, LV_EVENT_CANCEL, NULL);
 
-    /* Chinese Pinyin keyboard (Gboard layout) */
+    /* Chinese Pinyin keyboard */
     g_kb_cn = lv_keyboard_create(g_root);
-    style_keyboard(g_kb_cn, true);
+    style_keyboard(g_kb_cn, SHELF_IME_ZH);
     lv_obj_add_event_cb(g_kb_cn, kb_done_cb, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(g_kb_cn, kb_done_cb, LV_EVENT_CANCEL, NULL);
     lv_obj_add_flag(g_kb_cn, LV_OBJ_FLAG_HIDDEN);
 
+    lv_font_t * ime_font = g_font_18 ? g_font_18 : (g_font_14 ? g_font_14 : &lv_font_montserrat_14);
     g_ime = lv_ime_pinyin_create(g_root);
-    lv_obj_set_style_text_font(g_ime, g_font_18 ? g_font_18 : g_font_14, 0);
+    lv_obj_set_style_text_font(g_ime, ime_font, 0);
     lv_ime_pinyin_set_keyboard(g_ime, g_kb_cn);
-    if (g_custom_dict) lv_ime_pinyin_set_dict(g_ime, g_custom_dict);
+    lv_ime_pinyin_set_dict(g_ime, g_custom_dict ? g_custom_dict
+                                                : (lv_pinyin_dict_t *) k_shelf_pinyin_dict);
     g_cand_panel = lv_ime_pinyin_get_cand_panel(g_ime);
     if (g_cand_panel) {
         lv_obj_set_parent(g_cand_panel, g_cand_host);
@@ -674,8 +847,8 @@ void shelf_ime_init(void)
         lv_obj_clear_flag(g_cand_panel, LV_OBJ_FLAG_CLICK_FOCUSABLE);
         lv_obj_set_style_pad_all(g_cand_panel, 2, 0);
         lv_obj_set_style_pad_column(g_cand_panel, 3, 0);
-        lv_obj_set_style_text_font(g_cand_panel, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_font(g_cand_panel, g_font_18 ? g_font_18 : g_font_14, LV_PART_ITEMS);
+        lv_obj_set_style_text_font(g_cand_panel, ime_font, 0);
+        lv_obj_set_style_text_font(g_cand_panel, ime_font, LV_PART_ITEMS);
         lv_obj_set_style_text_color(g_cand_panel, lv_color_hex(LIGHT_INK), LV_PART_ITEMS);
         lv_obj_set_style_bg_color(g_cand_panel, lv_color_white(), LV_PART_ITEMS);
         lv_obj_set_style_bg_opa(g_cand_panel, LV_OPA_COVER, LV_PART_ITEMS);
@@ -686,6 +859,40 @@ void shelf_ime_init(void)
     }
 
     g_outside_timer = lv_timer_create(outside_tap_timer_cb, 40, NULL);
-    switch_language(IME_LANG_EN);
+    switch_language(g_lang);
+    shelf_ime_refresh_theme();
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void refresh_kb_colors(lv_obj_t * kb)
+{
+    if (!kb) return;
+    bool dark = shelf_ui_dark_mode();
+    lv_obj_set_style_bg_color(kb, lv_color_hex(dark ? 0x2B2736 : 0xFAF9FC), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(kb, lv_color_hex(LIGHT_INK), LV_PART_ITEMS);
+    lv_obj_set_style_shadow_color(kb, lv_color_hex(dark ? 0x09070F : 0x2A2142), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(kb, lv_color_hex(dark ? 0x3D354F : 0xDDD4EE), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(kb, lv_color_hex(dark ? LIGHT_ACCENT : LIGHT_PRIMARY), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(kb, lv_color_hex(LIGHT_SELECTED), LV_PART_ITEMS | LV_STATE_PRESSED);
+}
+
+void shelf_ime_refresh_theme(void)
+{
+    if (!g_root) return;
+    bool dark = shelf_ui_dark_mode();
+    lv_obj_set_style_bg_color(g_root, lv_color_hex(dark ? 0x1A1722 : 0xECE7F4), 0);
+    lv_obj_set_style_border_color(g_root, lv_color_hex(dark ? 0x332D42 : 0xDCD5E8), 0);
+    if (g_grab)
+        lv_obj_set_style_bg_color(g_grab, lv_color_hex(dark ? 0x524A63 : 0xBDB6CA), 0);
+    if (g_hide_btn)
+        lv_obj_set_style_bg_color(g_hide_btn, lv_color_hex(dark ? 0x383149 : 0xDDD4EE), 0);
+    if (g_hide_icon)
+        lv_obj_set_style_image_recolor(g_hide_icon, lv_color_hex(dark ? LIGHT_ACCENT : LIGHT_PRIMARY), 0);
+    refresh_kb_colors(g_kb_direct);
+    refresh_kb_colors(g_kb_cn);
+    if (g_cand_panel) {
+        lv_obj_set_style_text_color(g_cand_panel, lv_color_hex(LIGHT_INK), LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(g_cand_panel, lv_color_hex(dark ? 0x2B2736 : 0xFFFFFF), LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(g_cand_panel, lv_color_hex(LIGHT_SELECTED), LV_PART_ITEMS | LV_STATE_PRESSED);
+    }
 }

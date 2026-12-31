@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "system": {
+    "version": "0.9.5",
+    "build": "20261230",
+    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/shelf-update.sup",
+    "sha256": "",
+    "size": 0,
+    "changelog": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+    "changelog_i18n": {
+      "zh-CN": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+      "zh-TW": "虛擬化全量播放佇列、多語言輸入法與擴充中文詞庫、進度跳轉最佳化、系統更新通道。",
+      "en": "Virtualized full play queue, multi-language keyboards & expanded Chinese dictionary, zero-latency seek, and System Updates.",
+      "ja": "仮想化フル再生キュー、多言語キーボードと中国語辞書拡張、即時シーク、システムアップデート。",
+      "ko": "가상화 전체 재생 대기열, 다국어 키보드 및 확장 중국어 사전, 즉시 탐색, 시스템 업데이트.",
+      "fr": "File de lecture virtualisée, claviers multilingues, recherche instantanée et mises à jour système.",
+      "de": "Virtualisierte Warteschlange, mehrsprachige Tastaturen, sofortiges Spulen und Systemupdates.",
+      "ru": "Виртуализированная очередь, многоязычные клавиатуры, мгновенная перемотка и обновления системы."
+    }
+  },
+  "upt": {
+    "version": "2.0.0-shelf",
+    "build": "20261230",
+    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/r1.upt",
+    "sha256": "",
+    "size": 0,
+    "changelog": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
+    "changelog_i18n": {
+      "zh-CN": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
+      "zh-TW": "重大底層韌體包（包含核心與開機環境），下載到 TF 卡根目錄後自動進入海貝恢復模式安裝。",
+      "en": "Major firmware image (kernel & boot environment). Downloads to TF card root and reboots into HiBy Recovery.",
+      "ja": "メジャーファームウェア（カーネル・ブート環境）。TFルートに保存後リカバリで更新します。",
+      "ko": "메이저 펌웨어(커널 및 부트 환경). TF 루트에 저장 후 복구 모드로 재부팅합니다.",
+      "fr": "Firmware majeur (noyau et démarrage). Téléchargé à la racine TF puis installé en mode récupération.",
+      "de": "Großes Firmware-Update (Kernel & Boot). Wird ins TF-Stammverzeichnis geladen und per Recovery installiert.",
+      "ru": "Крупная прошивка (ядро и загрузчик). Скачивается в корень TF и устанавливается через Recovery."
+    }
+  }
+}

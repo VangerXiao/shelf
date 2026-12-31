@@ -4,6 +4,7 @@
 #include "shelf.h"
 
 void shelf_vol_hud_init(void);
+void shelf_vol_hud_refresh_theme(void);
 void shelf_vol_hud_on_key(int volume_pct);
 void shelf_vol_hud_dismiss(void);
 

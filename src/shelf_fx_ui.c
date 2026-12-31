@@ -89,7 +89,7 @@ static void load_cfg(void)
 static lv_obj_t * new_card(lv_obj_t * parent, int y, int h)
 {
     lv_obj_t * card = ui_obj(parent, 22, y, 436, h);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_CARD), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
     return card;
@@ -99,7 +99,7 @@ static lv_obj_t * add_label(lv_obj_t * parent, int x, int y, int w, int h,
                             const char * text, lv_font_t * font, uint32_t color)
 {
     lv_obj_t * l = lv_label_create(parent);
-    lv_label_set_text(l, text);
+    lv_label_set_text(l, TR(text));
     set_font(l, font);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_obj_set_pos(l, x, y);
@@ -185,7 +185,7 @@ static void update_fx_state(int id)
     if (id < 0 || id >= FX_COUNT || !g_fx_state[id]) return;
     bool on = fx_enabled(id);
     lv_obj_set_style_bg_color(g_fx_state[id],
-                              lv_color_hex(on ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+                              lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_SWITCH_OFF), 0);
     lv_obj_set_style_bg_opa(g_fx_state[id], LV_OPA_COVER, 0);
     if (g_fx_knob[id]) lv_obj_set_x(g_fx_knob[id], on ? 23 : 3);
 }
@@ -425,8 +425,8 @@ static void build_fx_block(lv_obj_t * parent, int y, int id, const char * title,
     if (id == FX_CF) {
         add_label(card, 20, 112, 90, 22, "延迟角度", g_font_12, LIGHT_MUTED);
         for (int i = 0; i < 5; i++) {
-            char buf[12];
-            if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "无延迟");
+            char buf[24];
+            if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "%s", TR("无延迟"));
             else snprintf(buf, sizeof(buf), "%d°", cf_angles[i]);
             lv_obj_t * p = ui_obj(card, 108 + i * 64, 108, 58, 32);
             lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
@@ -461,7 +461,7 @@ void shelf_fx_ui_build_master(lv_obj_t * parent)
         lv_obj_set_style_radius(p, 18, 0);
         lv_obj_add_event_cb(p, mode_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * l = lv_label_create(p);
-        lv_label_set_text(l, tone_mode_names[i]);
+        lv_label_set_text(l, TR(tone_mode_names[i]));
         set_font(l, g_font_14);
         lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(l);
@@ -504,8 +504,8 @@ static void fx_effect_detail_build(lv_obj_t * card, int id,
     if (id == FX_CF) {
         add_label(detail, 20, 74, 140, 26, "延迟角度", g_font_18 ? g_font_18 : g_font_14, LIGHT_INK);
         for (int i = 0; i < 5; i++) {
-            char buf[12];
-            if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "无延迟");
+            char buf[24];
+            if (cf_angles[i] == 0) snprintf(buf, sizeof(buf), "%s", TR("无延迟"));
             else snprintf(buf, sizeof(buf), "%d°", cf_angles[i]);
             lv_obj_t * p = ui_obj(detail, 18 + i * 82, 108, 76, 40);
             lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
@@ -558,9 +558,11 @@ void shelf_fx_ui_build_effect(lv_obj_t * parent, int id)
     lv_obj_clear_flag(header, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(header, fx_header_cb, LV_EVENT_SHORT_CLICKED,
                         (void *) (intptr_t) id);
-    char title[64];
-    snprintf(title, sizeof(title), "启用%s", titles[id]);
-    add_label(header, 18, 20, 320, 36, title,
+    char title[96];
+    const char * lc = shelf_i18n_lang();
+    bool cjk = lc && (strncmp(lc, "zh", 2) == 0 || strcmp(lc, "ja") == 0);
+    snprintf(title, sizeof(title), cjk ? "%s%s" : "%s %s", TR("启用"), TR(titles[id]));
+    add_label(header, 18, 20, 326, 36, title,
               g_font_24 ? g_font_24 : g_font_18, LIGHT_INK);
     g_fx_state[id] = ui_obj(header, 360, 22, 52, 32);
     lv_obj_clear_flag(g_fx_state[id], LV_OBJ_FLAG_CLICKABLE);
@@ -577,12 +579,12 @@ void shelf_fx_ui_build_effect(lv_obj_t * parent, int id)
     fx_effect_detail_build(card, id, mins[id], maxs[id], heights[id]);
     if (notes[id]) {
         lv_obj_t * note = lv_label_create(parent);
-        lv_label_set_text(note, notes[id]);
+        lv_label_set_text(note, TR(notes[id]));
         set_font(note, g_font_14);
         lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(note, 32, card_h + 16);
-        lv_obj_set_size(note, 424, 60);
+        lv_obj_set_size(note, 424, 72);
         g_fx_note[id] = note;
     }
     update_fx_state(id);
@@ -597,9 +599,9 @@ void shelf_fx_ui_build_effect(lv_obj_t * parent, int id)
 
 static const char * peq_type_name(int type)
 {
-    if (type == SHELF_PEQ_TYPE_LOW_SHELF) return "低架";
-    if (type == SHELF_PEQ_TYPE_HIGH_SHELF) return "高架";
-    return "峰值";
+    if (type == SHELF_PEQ_TYPE_LOW_SHELF) return TR("低架");
+    if (type == SHELF_PEQ_TYPE_HIGH_SHELF) return TR("高架");
+    return TR("峰值");
 }
 
 static int freq_to_slider(int hz)
@@ -619,7 +621,7 @@ static void peq_update_toggle(void)
 {
     if (g_peq_switch) {
         lv_obj_set_style_bg_color(g_peq_switch,
-                                  lv_color_hex(g_cfg.peq_enabled ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+                                  lv_color_hex(g_cfg.peq_enabled ? LIGHT_PRIMARY : LIGHT_SWITCH_OFF), 0);
         lv_obj_set_style_bg_opa(g_peq_switch, LV_OPA_COVER, 0);
     }
     if (g_peq_knob) lv_obj_set_x(g_peq_knob, g_cfg.peq_enabled ? 23 : 3);
@@ -664,7 +666,7 @@ static void peq_update_band_ui(void)
 {
     const shelf_peq_band_t * b = &g_cfg.peq[g_peq_sel];
     char buf[64];
-    snprintf(buf, sizeof(buf), "频段 %d · %s", g_peq_sel + 1, peq_type_name(b->type));
+    snprintf(buf, sizeof(buf), "%s %d · %s", TR("频段"), g_peq_sel + 1, peq_type_name(b->type));
     if (g_peq_band_title) lv_label_set_text(g_peq_band_title, buf);
     if (g_peq_type_label) lv_label_set_text(g_peq_type_label, peq_type_name(b->type));
     g_syncing = true;
@@ -929,7 +931,7 @@ void shelf_fx_ui_build_peq(lv_obj_t * parent)
     lv_obj_set_style_radius(reset, 22, 0);
     lv_obj_add_event_cb(reset, peq_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(reset);
-    lv_label_set_text(rl, "恢复默认 PEQ");
+    lv_label_set_text(rl, TR("恢复默认 PEQ"));
     set_font(rl, g_font_14);
     lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(rl);
@@ -945,7 +947,7 @@ static void mseb_update_toggle(void)
 {
     if (g_mseb_switch) {
         lv_obj_set_style_bg_color(g_mseb_switch,
-                                  lv_color_hex(g_cfg.mseb_enabled ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+                                  lv_color_hex(g_cfg.mseb_enabled ? LIGHT_PRIMARY : LIGHT_SWITCH_OFF), 0);
         lv_obj_set_style_bg_opa(g_mseb_switch, LV_OPA_COVER, 0);
     }
     if (g_mseb_knob) lv_obj_set_x(g_mseb_knob, g_cfg.mseb_enabled ? 23 : 3);
@@ -1098,7 +1100,7 @@ void shelf_fx_ui_build_mseb(lv_obj_t * parent)
     lv_obj_set_style_radius(reset, 22, 0);
     lv_obj_add_event_cb(reset, mseb_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(reset);
-    lv_label_set_text(rl, "恢复中性");
+    lv_label_set_text(rl, TR("恢复中性"));
     set_font(rl, g_font_14);
     lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(rl);

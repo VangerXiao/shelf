@@ -20,6 +20,7 @@
 #include "shelf_gallery.h"
 #include "shelf_lockscreen.h"
 #include "shelf_ui_config.h"
+#include "shelf_i18n.h"
 #include "shelf_vol_hud.h"
 
 void shelf_settings_preview_scroll(int y);
@@ -2696,6 +2697,445 @@ int main(int argc, char ** argv)
         shelf_settings_preview_page("persist");
         advance(500);
         save(dir, "r19_persist.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r26-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        /* 1. Home with Perf HUD ON + status bar icons (Wi-Fi/BT OFF by default -> hidden!) */
+        shelf_ui_set_perf_overlay(true);
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        advance(1200);
+        save(dir, "p26_home_hud_clean.raw");
+
+        /* 2. Open Settings -> Language (clean cards without subtitle) */
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("language");
+        advance(450);
+        save(dir, "p26_lang_page.raw");
+
+        /* 3. Click 日本語 directly inside Language page -> verify IMMEDIATE refresh! */
+        click_label("日本語");
+        advance(350);
+        save(dir, "p26_lang_ja_instant.raw");
+
+        /* 4. Check Settings Root Block 4 in Japanese -> must show "言語 / Language" */
+        shelf_settings_preview_page("root");
+        advance(450);
+        shelf_settings_preview_scroll(560);
+        advance(200);
+        save(dir, "p26_root_ja_b4.raw");
+
+        /* 5. Check Display page & toggle Dark Mode -> verify IMMEDIATE Light switch! */
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("display");
+        advance(450);
+        click_label("深色模式");
+        advance(350);
+        save(dir, "p26_display_instant_light.raw");
+
+        /* Toggle back to Dark Mode */
+        click_label("深色模式");
+        advance(350);
+
+        /* 6. Keys page (no power key) & 2nd-level key action page */
+        shelf_settings_preview_page("keys");
+        advance(450);
+        save(dir, "p26_keys_list.raw");
+        shelf_settings_preview_page("key-action");
+        advance(450);
+        save(dir, "p26_keys_action.raw");
+
+        /* 7. Wi-Fi Settings in zh-CN (proxy ON, clean nodes, dark dividers, no ghfast.top) */
+        shelf_ui_set_gh_proxy_enabled(true);
+        shelf_settings_preview_page("wifi-settings");
+        advance(450);
+        save(dir, "p26_wifi_proxy_zh.raw");
+
+        /* 8. Wi-Fi Settings in English (proxy completely hidden!) + Sound in English */
+        shelf_i18n_set_lang("en");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("wifi-settings");
+        advance(450);
+        save(dir, "p26_wifi_proxy_en.raw");
+        shelf_settings_preview_page("sound");
+        advance(450);
+        save(dir, "p26_sound_en.raw");
+
+        /* 9. Restore zh-CN & check App Store */
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_apply_language();
+        shelf_preview_open_app("store");
+        advance(550);
+        save(dir, "p26_store_dark.raw");
+
+        shelf_ui_set_perf_overlay(false);
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r28-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_store_preview_load_local(const char * json_path);
+        extern void shelf_store_preview_tab(int tab);
+        extern void shelf_store_preview_scroll(int y);
+        extern void shelf_files_preview_open_pkg(const char * path);
+
+        /* 1. Database Artist Split pills (zh-CN Light: comma & ideographic comma split, vs. removed) */
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        shelf_ui_apply_theme();
+        shelf_ui_apply_language();
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("database");
+        advance(450);
+        shelf_settings_preview_scroll(520);
+        advance(200);
+        save(dir, "p28_db_sep_zh.raw");
+
+        /* 2. Gain Mode (EN Dark: pure Ultra Low / Standard / High with no notes) */
+        shelf_i18n_set_lang("en");
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        shelf_ui_apply_language();
+        advance(150);
+        shelf_settings_preview_page("gain");
+        advance(450);
+        save(dir, "p28_gain_en_dark.raw");
+
+        /* 3. App Store: Apps tab, scrolled, Personalize tab (4 packs), Options tab in EN Dark */
+        shelf_preview_open_app("store");
+        advance(450);
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(350);
+        save(dir, "p28_store_apps_en_dark.raw");
+        shelf_store_preview_scroll(260);
+        advance(200);
+        save(dir, "p28_store_apps_scrolled.raw");
+        shelf_store_preview_tab(1);
+        advance(350);
+        save(dir, "p28_store_packs_top.raw");
+        shelf_store_preview_scroll(420);
+        advance(200);
+        save(dir, "p28_store_packs_new.raw");
+        shelf_store_preview_tab(2);
+        advance(350);
+        save(dir, "p28_store_opts_en_dark.raw");
+
+        /* 4. File Manager local package install modals (.spkg & .sipk) */
+        shelf_preview_open_app("files");
+        advance(450);
+        shelf_files_preview_open_pkg("/tmp/prev_pkgs/netsurf.spkg");
+        advance(250);
+        save(dir, "p28_files_spkg_modal.raw");
+        shelf_files_preview_open_pkg("/tmp/prev_pkgs/mcmojave-circle.sipk");
+        advance(250);
+        save(dir, "p28_files_sipk_modal.raw");
+
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r27-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_settings_preview_wifi_detail(void);
+
+        /* English + Dark Mode comprehensive verification */
+        shelf_i18n_set_lang("en");
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        shelf_ui_apply_language();
+        advance(200);
+
+        /* 1. Redesigned Wi-Fi Detail Modal (Security & IP blocks above Auto-Reconnect) */
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("wifi");
+        advance(350);
+        shelf_settings_preview_wifi_detail();
+        advance(250);
+        save(dir, "p27_wifi_detail_en_dark.raw");
+
+        /* 2. Date & Time + Manual Date/Time in EN Dark Mode */
+        shelf_settings_preview_page("time");
+        advance(450);
+        save(dir, "p27_time_en_dark.raw");
+        shelf_settings_preview_page("time-manual");
+        advance(450);
+        save(dir, "p27_time_manual_en_dark.raw");
+
+        /* 3. Developer Keep-Alive (fixed pill Dark Mode!) + Cover Load + Transition */
+        shelf_settings_preview_page("dev-bg-apps");
+        advance(450);
+        save(dir, "p27_dev_bg_en_dark.raw");
+        shelf_settings_preview_page("dev-cover");
+        advance(450);
+        save(dir, "p27_dev_cover_en_dark.raw");
+        shelf_settings_preview_page("dev-trans");
+        advance(450);
+        save(dir, "p27_dev_trans_en_dark.raw");
+
+        /* 4. Audio FX 2nd-level (Crossfeed & PEQ) in EN Dark Mode */
+        shelf_settings_preview_page("fx-cf");
+        advance(450);
+        save(dir, "p27_fx_cf_en_dark.raw");
+        shelf_settings_preview_page("peq");
+        advance(450);
+        save(dir, "p27_peq_en_dark.raw");
+
+        /* 5. Gallery, Video, PyMO, ONS in EN Dark Mode */
+        shelf_preview_open_app("photos");
+        advance(500);
+        save(dir, "p27_photos_en_dark.raw");
+        shelf_preview_open_app("video");
+        advance(500);
+        save(dir, "p27_video_en_dark.raw");
+        shelf_preview_open_app("pymo");
+        advance(500);
+        save(dir, "p27_pymo_en_dark.raw");
+        shelf_preview_open_app("ons");
+        advance(500);
+        save(dir, "p27_ons_en_dark.raw");
+
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "dark-i18n-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        /* 1. Turn on Dark Mode live */
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        advance(200);
+
+        /* Settings Root in Dark Mode (zh-CN) */
+        shelf_preview_open_app("settings");
+        advance(500);
+        save(dir, "di_settings_dark.raw");
+
+        /* Scroll down to Block 4 so Language row is visible */
+        shelf_settings_preview_scroll(420);
+        advance(200);
+        save(dir, "di_settings_b4_dark.raw");
+
+        /* Display & Brightness page showing Dark Mode switch ON */
+        shelf_settings_preview_page("display");
+        advance(450);
+        save(dir, "di_display_dark.raw");
+
+        /* Language page showing all 8 Sonix languages */
+        shelf_settings_preview_page("language");
+        advance(450);
+        save(dir, "di_language_dark.raw");
+
+        /* Control Center drawer in Dark Mode showing active Dark Mode tile */
+        shelf_drawer_open();
+        advance(450);
+        save(dir, "di_drawer_dark.raw");
+        shelf_drawer_close();
+        advance(350);
+
+        /* Music Home in Dark Mode */
+        shelf_preview_open_app("music");
+        advance(650);
+        save(dir, "di_music_dark.raw");
+
+        /* App Store in Dark Mode */
+        shelf_preview_open_app("store");
+        advance(650);
+        save(dir, "di_store_dark.raw");
+
+        /* Switch to English live and open Settings Root */
+        shelf_i18n_set_lang("en");
+        shelf_ui_apply_language();
+        shelf_preview_open_app("settings");
+        advance(500);
+        save(dir, "di_settings_en.raw");
+
+        /* Switch to Japanese live and rebuild Settings Root cleanly */
+        shelf_i18n_set_lang("ja");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("language");
+        advance(250);
+        shelf_settings_preview_page("root");
+        advance(450);
+        save(dir, "di_settings_ja.raw");
+
+        /* Also verify Korean on Settings Root! */
+        shelf_i18n_set_lang("ko");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("language");
+        advance(250);
+        shelf_settings_preview_page("root");
+        advance(450);
+        save(dir, "di_settings_ko.raw");
+
+        /* Restore defaults */
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r29-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_music_ui_preview_library(void);
+        extern void shelf_music_ui_preview_album_detail(void);
+
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        shelf_i18n_set_lang("en");
+        shelf_ui_apply_language();
+        advance(200);
+
+        /* 1. Dark Mode Music Library (single track cards dark) */
+        shelf_preview_open_app("music");
+        advance(500);
+        shelf_music_ui_preview_library();
+        advance(350);
+        save(dir, "p29_lib_dark.raw");
+
+        /* 2. Dark Mode Album Detail (square cover, dark rows, playing bars, FAB) */
+        shelf_music_ui_preview_album_detail();
+        advance(350);
+        save(dir, "p29_album_dark.raw");
+
+        /* 3. English ReplayGain Gain Mode */
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("play");
+        advance(350);
+        save(dir, "p29_rgain_en_dark.raw");
+
+        /* 4. English Database page (no Pinyin initial search) */
+        shelf_settings_preview_page("database");
+        advance(300);
+        shelf_settings_preview_scroll(260);
+        advance(200);
+        save(dir, "p29_db_en_dark.raw");
+
+        /* 5. English Personalize (Shelf Default) */
+        shelf_settings_preview_page("personalize");
+        advance(350);
+        save(dir, "p29_pers_en_dark.raw");
+
+        /* 6. English Widget Picker Previews */
+        shelf_ui_app_gesture(LV_DIR_TOP);
+        advance(450);
+        shelf_preview_widget_picker(true);
+        advance(350);
+        save(dir, "p29_wpicker_en_dark.raw");
+        shelf_preview_widget_picker(false);
+
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r30-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+        extern void shelf_music_ui_preview_queue_r30(bool show_clear_modal);
+
+        shelf_ui_set_dark_mode(true);
+        shelf_ui_apply_theme();
+        shelf_i18n_set_lang("en");
+        shelf_ui_apply_language();
+        advance(200);
+
+        /* 1. New Play Queue Sheet (no subtitle, wider cards, larger text, drag handle, pure-icon mode btn) */
+        shelf_preview_open_app("music");
+        advance(500);
+        shelf_music_ui_preview_queue_r30(false);
+        advance(350);
+        save(dir, "p30_queue_en_dark.raw");
+
+        /* 2. Clear Queue Confirmation Modal (English wrap check) */
+        shelf_music_ui_preview_queue_r30(true);
+        advance(250);
+        save(dir, "p30_queue_clear_en.raw");
+
+        /* 3. Developer -> Background Keep-Alive (7 pills up to 8 + ZRAM note) */
+        shelf_preview_open_app("settings");
+        advance(450);
+        shelf_settings_preview_page("dev_bg_apps");
+        advance(350);
+        save(dir, "p30_bg_apps_en_dark.raw");
+
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_set_dark_mode(false);
+        return 0;
+    }
+
+    if (strcmp(only, "polish-r31-verify") == 0) {
+        extern void shelf_settings_preview_page(const char * name);
+
+        shelf_ui_set_dark_mode(false);
+        shelf_ui_apply_theme();
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_apply_language();
+        advance(150);
+
+        shelf_preview_open_app("settings");
+        advance(450);
+
+        /* 1. Lyrics preview (zh-CN) */
+        shelf_settings_preview_page("lyrics");
+        advance(350);
+        save(dir, "p31_lyrics_zh.raw");
+
+        /* 2. Lyrics preview (en: Chinese as original, English as translation) */
+        shelf_i18n_set_lang("en");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("lyrics");
+        advance(350);
+        save(dir, "p31_lyrics_en.raw");
+
+        /* 3. Input Method Settings (zh-CN) */
+        shelf_i18n_set_lang("zh-CN");
+        shelf_ui_apply_language();
+        shelf_settings_preview_page("ime");
+        advance(350);
+        save(dir, "p31_ime_page.raw");
+
+        /* 4. System Update page */
+        shelf_settings_preview_page("system-update");
+        advance(350);
+        save(dir, "p31_sys_update.raw");
+
+        /* 5-8. Keyboards: ZH (expanded dict 'bang'), FR, DE, RU */
+        lv_obj_t * ta = lv_textarea_create(lv_screen_active());
+        lv_obj_set_pos(ta, 24, 140);
+        lv_obj_set_size(ta, 432, 56);
+        lv_textarea_set_one_line(ta, true);
+        shelf_ime_show(ta);
+        advance(250);
+
+        shelf_ime_preview_set_lang(SHELF_IME_ZH);
+        advance(80);
+        shelf_ime_preview_type("bang");
+        advance(120);
+        save(dir, "p31_kb_zh.raw");
+
+        shelf_ime_preview_set_lang(SHELF_IME_FR);
+        advance(120);
+        save(dir, "p31_kb_fr.raw");
+
+        shelf_ime_preview_set_lang(SHELF_IME_DE);
+        advance(120);
+        save(dir, "p31_kb_de.raw");
+
+        shelf_ime_preview_set_lang(SHELF_IME_RU);
+        advance(120);
+        save(dir, "p31_kb_ru.raw");
+
+        shelf_ime_hide();
+        lv_obj_delete(ta);
         return 0;
     }
 

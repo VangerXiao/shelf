@@ -80,6 +80,13 @@ ICONS = [
     "alarm_add",
     "create_new_folder",
     "more_vert",
+    "refresh",
+    "inventory_2",
+    "drag_handle",
+    "repeat",
+    "repeat_one",
+    "cast",
+    "system_update",
 ]
 
 FILLED = ["thumb_up", "wifi", "bluetooth", "notifications", "play_arrow", "pause",

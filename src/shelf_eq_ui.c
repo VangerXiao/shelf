@@ -49,14 +49,14 @@ static void update_value_label(int band)
 
 static void update_preset_label(void)
 {
-    if (g_preset_label) lv_label_set_text(g_preset_label, shelf_eq_preset_name(g_cfg.preset));
+    if (g_preset_label) lv_label_set_text(g_preset_label, TR(shelf_eq_preset_name(g_cfg.preset)));
 }
 
 static void update_toggle_label(void)
 {
     if (g_eq_switch) {
         lv_obj_set_style_bg_color(g_eq_switch,
-                                  lv_color_hex(g_cfg.enabled ? LIGHT_PRIMARY : 0xDAD4E2), 0);
+                                  lv_color_hex(g_cfg.enabled ? LIGHT_PRIMARY : LIGHT_SWITCH_OFF), 0);
         lv_obj_set_style_bg_opa(g_eq_switch, LV_OPA_COVER, 0);
     }
     if (g_eq_knob) lv_obj_set_x(g_eq_knob, g_cfg.enabled ? 23 : 3);
@@ -207,13 +207,13 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_t * toggle = ui_obj(parent, 22, 140, 436, 77);
     lv_obj_add_flag(toggle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(toggle, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(toggle, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(LIGHT_CARD), 0);
     lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(toggle, 24, 0);
     lv_obj_add_event_cb(toggle, toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * tlabel = lv_label_create(toggle);
-    lv_label_set_text(tlabel, "均衡器");
+    lv_label_set_text(tlabel, TR("均衡器"));
     set_font(tlabel, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(tlabel, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(tlabel, 18, 20);
@@ -236,7 +236,7 @@ static void build_panel(lv_obj_t * parent)
     g_eq_parent = parent;
 
     lv_obj_t * preset = ui_obj(lower, 22, 0, 436, 64);
-    lv_obj_set_style_bg_color(preset, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(preset, lv_color_hex(LIGHT_CARD), 0);
     lv_obj_set_style_bg_opa(preset, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(preset, 24, 0);
 
@@ -261,7 +261,7 @@ static void build_panel(lv_obj_t * parent)
     light_icon(right, "chevron_right", 12, 12, 24);
 
     lv_obj_t * plabel = lv_label_create(preset);
-    lv_label_set_text(plabel, "预设");
+    lv_label_set_text(plabel, TR("预设"));
     set_font(plabel, g_font_12);
     lv_obj_set_style_text_color(plabel, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(plabel, 84, 9);
@@ -283,7 +283,7 @@ static void build_panel(lv_obj_t * parent)
     lv_obj_add_event_cb(reset, reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * rlabel = lv_label_create(reset);
-    lv_label_set_text(rlabel, "恢复平直");
+    lv_label_set_text(rlabel, TR("恢复平直"));
     set_font(rlabel, g_font_14);
     lv_obj_set_style_text_color(rlabel, lv_color_hex(LIGHT_INK), 0);
     lv_obj_align(rlabel, LV_ALIGN_CENTER, 0, 0);

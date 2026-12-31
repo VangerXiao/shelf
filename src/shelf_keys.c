@@ -1,4 +1,5 @@
 #include "shelf_keys.h"
+#include "shelf_i18n.h"
 #include "shelf.h"
 
 #include <errno.h>
@@ -12,7 +13,7 @@
 #include <unistd.h>
 
 #define MAX_KEY_FDS 12
-#define KEY_DOUBLE_MS 300u
+#define KEY_DOUBLE_MS 320u
 
 typedef struct {
     bool held;
@@ -22,8 +23,6 @@ typedef struct {
     uint32_t next_repeat;
     bool tap_pending;
     uint32_t tap_time;
-    uint32_t hold_ms;
-    uint32_t repeat_ms;
 } key_state_t;
 
 static int g_fds[MAX_KEY_FDS];
@@ -75,19 +74,40 @@ static void set_defaults(shelf_keys_config_t * c)
     c->hold[SHELF_KEY_VOL_DOWN] = SHELF_ACT_VOL_DOWN;
 }
 
+static void enforce_power_defaults(shelf_keys_config_t * c)
+{
+    /* Power key is system-reserved (short press sleep/wake, long press power off). */
+    c->tap[SHELF_KEY_POWER] = SHELF_ACT_SCREEN_TOGGLE;
+    c->double_tap[SHELF_KEY_POWER] = SHELF_ACT_NONE;
+    c->hold[SHELF_KEY_POWER] = SHELF_ACT_POWER_OFF;
+}
+
+static uint32_t action_hold_ms(shelf_key_t key, shelf_key_action_t act)
+{
+    if (key == SHELF_KEY_POWER) return 1500u;
+    switch (act) {
+    case SHELF_ACT_VOL_UP:
+    case SHELF_ACT_VOL_DOWN: return 360u;
+    case SHELF_ACT_SEEK_FWD:
+    case SHELF_ACT_SEEK_BACK: return 450u;
+    default: return 520u;
+    }
+}
+
+static uint32_t action_repeat_ms(shelf_key_action_t act)
+{
+    switch (act) {
+    case SHELF_ACT_VOL_UP:
+    case SHELF_ACT_VOL_DOWN: return 70u;
+    case SHELF_ACT_SEEK_FWD:
+    case SHELF_ACT_SEEK_BACK: return 140u;
+    default: return 0u; /* Non-repeatable actions fire once per hold */
+    }
+}
+
 static void set_timing(void)
 {
     memset(g_states, 0, sizeof(g_states));
-    g_states[SHELF_KEY_POWER].hold_ms = 1500;
-    g_states[SHELF_KEY_POWER].repeat_ms = 0;
-    g_states[SHELF_KEY_PLAY].hold_ms = 900;
-    g_states[SHELF_KEY_PLAY].repeat_ms = 0;
-    g_states[SHELF_KEY_NEXT].hold_ms = 500;
-    g_states[SHELF_KEY_NEXT].repeat_ms = 100;
-    g_states[SHELF_KEY_VOL_UP].hold_ms = 350;
-    g_states[SHELF_KEY_VOL_UP].repeat_ms = 60;
-    g_states[SHELF_KEY_VOL_DOWN].hold_ms = 350;
-    g_states[SHELF_KEY_VOL_DOWN].repeat_ms = 60;
 }
 
 const char * shelf_key_name(shelf_key_t key)
@@ -104,8 +124,8 @@ const char * shelf_key_action_name(shelf_key_action_t action)
 
 const char * shelf_key_action_title(shelf_key_action_t action)
 {
-    if ((unsigned) action >= SHELF_ACT_COUNT) return "无动作";
-    return action_titles[action];
+    if ((unsigned) action >= SHELF_ACT_COUNT) return TR("无动作");
+    return TR(action_titles[action]);
 }
 
 shelf_key_action_t shelf_key_parse_action(const char * name)
@@ -123,8 +143,8 @@ const shelf_keys_config_t * shelf_keys_config(void)
 
 void shelf_keys_set_binding(shelf_key_t key, int gesture, shelf_key_action_t action)
 {
-    if ((unsigned) key >= SHELF_KEY_COUNT) return;
-    if ((unsigned) action >= SHELF_ACT_COUNT) return;
+    if ((unsigned) key >= SHELF_KEY_COUNT || key == SHELF_KEY_POWER) return;
+    if ((unsigned) action >= SHELF_ACT_COUNT || action == SHELF_ACT_POWER_OFF) return;
     if (gesture == 0) g_cfg.tap[key] = action;
     else if (gesture == 1) g_cfg.double_tap[key] = action;
     else if (gesture == 2) g_cfg.hold[key] = action;
@@ -148,11 +168,13 @@ void shelf_keys_load_config(void)
         const char * key = line;
         const char * val = eq + 1;
         for (int k = 0; k < SHELF_KEY_COUNT; k++) {
+            if (k == SHELF_KEY_POWER) continue;
             char prefix[32];
             int n = snprintf(prefix, sizeof(prefix), "%s_", key_names[k]);
             if (strncmp(key, prefix, (size_t) n) != 0) continue;
             const char * g = key + n;
             shelf_key_action_t act = shelf_key_parse_action(val);
+            if (act == SHELF_ACT_POWER_OFF) act = SHELF_ACT_NONE;
             if (strcmp(g, "tap") == 0) g_cfg.tap[k] = act;
             else if (strcmp(g, "double") == 0) g_cfg.double_tap[k] = act;
             else if (strcmp(g, "hold") == 0) g_cfg.hold[k] = act;
@@ -160,6 +182,7 @@ void shelf_keys_load_config(void)
         }
     }
     fclose(f);
+    enforce_power_defaults(&g_cfg);
 }
 
 bool shelf_keys_save_config(void)
@@ -294,7 +317,12 @@ static void emit_action(const shelf_keys_config_t * cfg, shelf_key_action_t act,
                         shelf_key_t key, bool hold, int repeat,
                         void (*cb)(const shelf_key_event_t *, void *), void * user)
 {
+    (void) cfg;
     if (!cb || act == SHELF_ACT_NONE) return;
+    if (repeat == 0) {
+        shelf_log("keys: %s %s -> %s", shelf_key_name(key),
+                  hold ? "hold" : "press", shelf_key_action_name(act));
+    }
     shelf_key_event_t ev;
     ev.action = act;
     ev.key = key;
@@ -317,7 +345,7 @@ static void on_key_down(shelf_key_t key, uint32_t now,
         s->pressed_at = now;
         s->hold_fired = true; /* a double tap does not also trigger hold */
         s->double_handled = true;
-        s->next_repeat = now + s->hold_ms;
+        s->next_repeat = now + action_hold_ms(key, g_cfg.hold[key]);
         emit_action(&g_cfg, g_cfg.double_tap[key], key, false, 0, cb, user);
         return;
     }
@@ -325,7 +353,7 @@ static void on_key_down(shelf_key_t key, uint32_t now,
     s->hold_fired = false;
     s->double_handled = false;
     s->pressed_at = now;
-    s->next_repeat = now + s->hold_ms;
+    s->next_repeat = now + action_hold_ms(key, g_cfg.hold[key]);
 }
 
 static void on_key_up(shelf_key_t key, uint32_t now,
@@ -339,19 +367,13 @@ static void on_key_up(shelf_key_t key, uint32_t now,
         return;
     }
     if (s->hold_fired) return;
-    shelf_key_action_t tap = g_cfg.tap[key];
-    if (tap == SHELF_ACT_NONE) return;
+    /* If a double-tap binding is configured (even on Vol+/Vol- or when tap is NONE),
+     * open the double-tap disambiguation window so double-tap always works! */
     if (g_cfg.double_tap[key] != SHELF_ACT_NONE) {
-        /* Volume keys should respond with minimum latency even if a double
-         * binding exists; others defer briefly to disambiguate. */
-        if (key == SHELF_KEY_VOL_UP || key == SHELF_KEY_VOL_DOWN) {
-            emit_action(&g_cfg, tap, key, false, 0, cb, user);
-        } else {
-            s->tap_pending = true;
-            s->tap_time = now;
-        }
-    } else {
-        emit_action(&g_cfg, tap, key, false, 0, cb, user);
+        s->tap_pending = true;
+        s->tap_time = now;
+    } else if (g_cfg.tap[key] != SHELF_ACT_NONE) {
+        emit_action(&g_cfg, g_cfg.tap[key], key, false, 0, cb, user);
     }
 }
 
@@ -438,23 +460,26 @@ void shelf_keys_poll(uint32_t now_ms, void (*cb)(const shelf_key_event_t *, void
         key_state_t * s = &g_states[k];
         if (s->tap_pending && now_ms - s->tap_time >= KEY_DOUBLE_MS) {
             s->tap_pending = false;
-            emit_action(&g_cfg, g_cfg.tap[k], key, false, 0, cb, user);
+            if (g_cfg.tap[k] != SHELF_ACT_NONE)
+                emit_action(&g_cfg, g_cfg.tap[k], key, false, 0, cb, user);
         }
-        if (s->held && !s->hold_fired && g_cfg.hold[k] != SHELF_ACT_NONE &&
-            now_ms >= s->next_repeat) {
+        shelf_key_action_t hact = g_cfg.hold[k];
+        uint32_t rep_ms = action_repeat_ms(hact);
+        if (s->held && !s->hold_fired && now_ms >= s->next_repeat) {
             s->hold_fired = true;
-            emit_action(&g_cfg, g_cfg.hold[k], key, true, 0, cb, user);
-            s->next_repeat = now_ms + s->repeat_ms;
-        } else if (s->held && s->hold_fired && g_cfg.hold[k] != SHELF_ACT_NONE &&
-                   s->repeat_ms > 0 && now_ms >= s->next_repeat &&
-                   g_cfg.hold[k] != SHELF_ACT_POWER_OFF) {
-            int repeat = 1;
-            while (now_ms >= s->next_repeat + s->repeat_ms && repeat < 8) {
-                repeat++;
-                s->next_repeat += s->repeat_ms;
+            if (hact != SHELF_ACT_NONE) {
+                emit_action(&g_cfg, hact, key, true, 0, cb, user);
+                if (rep_ms > 0) s->next_repeat = now_ms + rep_ms;
             }
-            s->next_repeat += s->repeat_ms;
-            emit_action(&g_cfg, g_cfg.hold[k], key, true, repeat, cb, user);
+        } else if (s->held && s->hold_fired && hact != SHELF_ACT_NONE &&
+                   rep_ms > 0 && now_ms >= s->next_repeat) {
+            int repeat = 1;
+            while (now_ms >= s->next_repeat + rep_ms && repeat < 8) {
+                repeat++;
+                s->next_repeat += rep_ms;
+            }
+            s->next_repeat += rep_ms;
+            emit_action(&g_cfg, hact, key, true, repeat, cb, user);
         }
     }
 }

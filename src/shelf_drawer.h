@@ -12,6 +12,7 @@ void shelf_drawer_open_at_x(int touch_x);
 void shelf_drawer_open_notifications(void);
 void shelf_drawer_close(void);
 bool shelf_drawer_is_open(void);
+void shelf_drawer_refresh_theme(void);
 
 #ifdef HOST_PREVIEW
 void shelf_drawer_preview_reorder(int tile_id);

@@ -82,6 +82,7 @@ void shelf_widgets_set_drag_callbacks(
     void (*on_enter_edit)(void));
 
 void shelf_widgets_set_edit_mode(bool edit_mode);
+void shelf_widgets_refresh_locale(void);
 void shelf_widgets_tick(bool skip_media_poll);
 void shelf_widgets_clear_ui(void);
 

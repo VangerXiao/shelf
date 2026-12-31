@@ -105,7 +105,7 @@ enum {
     TILE_SCREENSHOT,
     TILE_USB_DAC,
     TILE_MTP,
-    TILE_FADE,
+    TILE_DARK_MODE,
     TILE_ADB,
 };
 
@@ -131,7 +131,11 @@ static lv_obj_t * g_scrim;
 static lv_obj_t * g_panel;
 static lv_obj_t * g_header_title;
 static lv_obj_t * g_edit_btn;
+static lv_obj_t * g_edit_icon;
 static lv_obj_t * g_done_btn;
+static lv_obj_t * g_done_lbl;
+static lv_obj_t * g_panel_handle;
+static lv_obj_t * g_expand_pill;
 static lv_obj_t * g_tile_clip;
 static lv_obj_t * g_tile_track;
 static lv_obj_t * g_dots_wrap;
@@ -219,21 +223,21 @@ static const char * const tile_titles[TILE_COUNT] = {
     "WLAN", "蓝牙", "蓝牙 DAC", "音效",
     "回放增益", "低音增强", "交叉馈送", "哈斯环绕",
     "保持常亮", "DLNA", "AirPlay", "截屏",
-    "USB 声卡", "MTP 传输", "淡入淡出", "ADB 调试",
+    "USB 声卡", "MTP 传输", "深色模式", "ADB 调试",
 };
 
 static const char * const tile_icons[TILE_COUNT] = {
     "wifi", "bluetooth", "headphones", "graphic_eq",
     "tune", "speaker", "swap_horiz", "spatial_audio",
     "brightness_6", "devices", "explore", "image",
-    "usb", "folder", "gradient", "settings",
+    "usb", "folder", "brightness_6", "settings",
 };
 
 static const char * const tile_settings_keys[TILE_COUNT] = {
     "wifi", "bt", "bt-dac", "eq-menu",
     "play", "fx-bass", "fx-cf", "fx-haas",
     "display", "more-conn", "more-conn", "root",
-    "mtp", "mtp", "fx-fade", "dev-adb",
+    "mtp", "mtp", "display", "dev-adb",
 };
 
 static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
@@ -463,7 +467,7 @@ static void update_page_dots(void)
     for (int i = 0; i < pages; i++) {
         int dw = (i == g_page) ? 18 : 6;
         lv_obj_t * d = ui_obj(g_dots_wrap, x, 6, dw, 6);
-        lv_obj_set_style_bg_color(d, lv_color_hex(i == g_page ? LIGHT_PRIMARY : 0xC4BCD4), 0);
+        lv_obj_set_style_bg_color(d, lv_color_hex(i == g_page ? LIGHT_PRIMARY : shelf_theme_surface_color(0xC4BCD4)), 0);
         lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(d, 3, 0);
         x += dw + 8;
@@ -580,8 +584,8 @@ static void apply_mode_layout(bool animate)
     lv_obj_set_size(g_panel, PANEL_W, ph);
 
     if (g_header_title) {
-        const char * title = (g_mode == MODE_EDIT) ? "编辑控制中心" :
-                             (g_mode == MODE_NOTIF_ONLY) ? "通知" : "控制中心";
+        const char * title = (g_mode == MODE_EDIT) ? TR("编辑控制中心") :
+                             (g_mode == MODE_NOTIF_ONLY) ? TR("通知") : TR("控制中心");
         lv_label_set_text(g_header_title, title);
         lv_obj_set_y(g_header_title, g_mode == MODE_EDIT ? 22 : 28);
     }
@@ -918,11 +922,11 @@ static void refresh_music_card(const shelf_audio_state_t * mst, const shelf_bt_s
                 }
             }
         }
-        title = mst->title[0] ? mst->title : "未知曲目";
-        artist = g_mc_cached_artist[0] ? g_mc_cached_artist : "本地音乐";
+        title = mst->title[0] ? mst->title : TR("未知曲目");
+        artist = g_mc_cached_artist[0] ? g_mc_cached_artist : TR("本地音乐");
         audio_path = g_mc_cached_path;
         playing = (mst->state == SHELF_AUDIO_PLAYING);
-        badge = playing ? "正在播放" : (mst->played ? "已暂停" : "上一次播放");
+        badge = playing ? TR("正在播放") : (mst->played ? TR("已暂停") : TR("上一次播放"));
         pos_ms = mst->position_ms; dur_ms = mst->duration_ms;
     }
 
@@ -1045,113 +1049,115 @@ static void refresh_states(void)
 
     bool on[TILE_COUNT];
     bool busy[TILE_COUNT];
-    char state_text[TILE_COUNT][28];
+    char state_text[TILE_COUNT][48];
     memset(on, 0, sizeof(on));
     memset(busy, 0, sizeof(busy));
 
     on[TILE_WIFI] = wifi_on;
     busy[TILE_WIFI] = wifi_busy;
-    if (wifi_busy) snprintf(state_text[TILE_WIFI], sizeof(state_text[0]), "切换中…");
+    if (wifi_busy) snprintf(state_text[TILE_WIFI], sizeof(state_text[0]), "%s", TR("切换中…"));
     else if (wifi.associated && wifi.ssid[0]) snprintf(state_text[TILE_WIFI], sizeof(state_text[0]), "%s", wifi.ssid);
-    else snprintf(state_text[TILE_WIFI], sizeof(state_text[0]), wifi_on ? "已开启" : "已关闭");
+    else snprintf(state_text[TILE_WIFI], sizeof(state_text[0]), "%s", TR(wifi_on ? "已开启" : "已关闭"));
 
     on[TILE_BT] = bt_on;
     busy[TILE_BT] = bt_busy;
-    if (bt_busy) snprintf(state_text[TILE_BT], sizeof(state_text[0]), "切换中…");
+    if (bt_busy) snprintf(state_text[TILE_BT], sizeof(state_text[0]), "%s", TR("切换中…"));
     else if (bt.connected && bt.conn_name[0]) snprintf(state_text[TILE_BT], sizeof(state_text[0]), "%s", bt.conn_name);
-    else snprintf(state_text[TILE_BT], sizeof(state_text[0]), bt_on ? "已开启" : "已关闭");
+    else snprintf(state_text[TILE_BT], sizeof(state_text[0]), "%s", TR(bt_on ? "已开启" : "已关闭"));
 
     on[TILE_BT_DAC] = bt.dac_mode;
-    snprintf(state_text[TILE_BT_DAC], sizeof(state_text[0]),
-             bt.dac_mode ? (bt.dac_receiving ? "接收中" : "已开启") : "已关闭");
+    snprintf(state_text[TILE_BT_DAC], sizeof(state_text[0]), "%s",
+             TR(bt.dac_mode ? (bt.dac_receiving ? "接收中" : "已开启") : "已关闭"));
 
     bool tone_on = st.tone_mode == SHELF_TONE_PEQ ? st.peq_enabled :
                    st.tone_mode == SHELF_TONE_MSEB ? st.mseb_enabled : st.eq_enabled;
     on[TILE_EQ] = tone_on;
-    snprintf(state_text[TILE_EQ], sizeof(state_text[0]), tone_on ? "已开启" : "已关闭");
+    snprintf(state_text[TILE_EQ], sizeof(state_text[0]), "%s", TR(tone_on ? "已开启" : "已关闭"));
 
     bool rg_track = strcmp(mst.rgain, "track") == 0;
     bool rg_album = strcmp(mst.rgain, "album") == 0;
     on[TILE_RGAIN] = rg_track || rg_album;
-    snprintf(state_text[TILE_RGAIN], sizeof(state_text[0]),
-             rg_track ? "单曲增益" : (rg_album ? "专辑增益" : "已关闭"));
+    snprintf(state_text[TILE_RGAIN], sizeof(state_text[0]), "%s",
+             TR(rg_track ? "单曲增益" : (rg_album ? "专辑增益" : "已关闭")));
 
     on[TILE_BASS] = st.bass_enabled;
     if (st.bass_enabled) snprintf(state_text[TILE_BASS], sizeof(state_text[0]), "%d%%", st.bass_level);
-    else snprintf(state_text[TILE_BASS], sizeof(state_text[0]), "已关闭");
+    else snprintf(state_text[TILE_BASS], sizeof(state_text[0]), "%s", TR("已关闭"));
 
     on[TILE_CROSSFEED] = st.crossfeed_enabled;
     if (st.crossfeed_enabled) snprintf(state_text[TILE_CROSSFEED], sizeof(state_text[0]), "%d%%", st.crossfeed);
-    else snprintf(state_text[TILE_CROSSFEED], sizeof(state_text[0]), "已关闭");
+    else snprintf(state_text[TILE_CROSSFEED], sizeof(state_text[0]), "%s", TR("已关闭"));
 
     on[TILE_HAAS] = st.haas_enabled;
     if (st.haas_enabled) snprintf(state_text[TILE_HAAS], sizeof(state_text[0]), "%d%%", st.haas_level);
-    else snprintf(state_text[TILE_HAAS], sizeof(state_text[0]), "已关闭");
+    else snprintf(state_text[TILE_HAAS], sizeof(state_text[0]), "%s", TR("已关闭"));
 
     on[TILE_KEEP_ON] = shelf_power_keep_on_get();
-    snprintf(state_text[TILE_KEEP_ON], sizeof(state_text[0]), on[TILE_KEEP_ON] ? "已开启" : "自动熄屏");
+    snprintf(state_text[TILE_KEEP_ON], sizeof(state_text[0]), "%s", TR(on[TILE_KEEP_ON] ? "已开启" : "自动熄屏"));
 
     on[TILE_DLNA] = shelf_dlna_is_active();
-    snprintf(state_text[TILE_DLNA], sizeof(state_text[0]),
-             on[TILE_DLNA] ? (shelf_dlna_is_ready() ? "已就绪" : "等待网络") : "已关闭");
+    snprintf(state_text[TILE_DLNA], sizeof(state_text[0]), "%s",
+             TR(on[TILE_DLNA] ? (shelf_dlna_is_ready() ? "已就绪" : "等待网络") : "已关闭"));
 
     on[TILE_AIRPLAY] = shelf_airplay_is_active();
-    snprintf(state_text[TILE_AIRPLAY], sizeof(state_text[0]),
-             on[TILE_AIRPLAY] ? (shelf_airplay_is_ready() ? "已就绪" : "启动中") : "已关闭");
+    snprintf(state_text[TILE_AIRPLAY], sizeof(state_text[0]), "%s",
+             TR(on[TILE_AIRPLAY] ? (shelf_airplay_is_ready() ? "已就绪" : "启动中") : "已关闭"));
 
     on[TILE_SCREENSHOT] = false;
-    snprintf(state_text[TILE_SCREENSHOT], sizeof(state_text[0]), "轻触保存");
+    snprintf(state_text[TILE_SCREENSHOT], sizeof(state_text[0]), "%s", TR("轻触保存"));
 
     on[TILE_USB_DAC] = mtp.dac;
     busy[TILE_USB_DAC] = mtp.busy;
-    snprintf(state_text[TILE_USB_DAC], sizeof(state_text[0]),
-             mtp.busy ? "切换中…" : (on[TILE_USB_DAC] ? "已开启" : "已关闭"));
+    snprintf(state_text[TILE_USB_DAC], sizeof(state_text[0]), "%s",
+             TR(mtp.busy ? "切换中…" : (on[TILE_USB_DAC] ? "已开启" : "已关闭")));
 
     on[TILE_MTP] = mtp.mtp;
     busy[TILE_MTP] = mtp.busy;
-    snprintf(state_text[TILE_MTP], sizeof(state_text[0]),
-             mtp.busy ? "切换中…" : (on[TILE_MTP] ? "已开启" : "已关闭"));
+    snprintf(state_text[TILE_MTP], sizeof(state_text[0]), "%s",
+             TR(mtp.busy ? "切换中…" : (on[TILE_MTP] ? "已开启" : "已关闭")));
 
-    on[TILE_FADE] = st.fade_enabled;
-    if (st.fade_enabled) snprintf(state_text[TILE_FADE], sizeof(state_text[0]), "%d ms", st.fade_ms);
-    else snprintf(state_text[TILE_FADE], sizeof(state_text[0]), "已关闭");
+    on[TILE_DARK_MODE] = shelf_ui_dark_mode();
+    snprintf(state_text[TILE_DARK_MODE], sizeof(state_text[0]), "%s",
+             TR(on[TILE_DARK_MODE] ? "已开启" : "已关闭"));
 
     on[TILE_ADB] = adb.enabled || adb.active;
     busy[TILE_ADB] = adb.busy;
-    snprintf(state_text[TILE_ADB], sizeof(state_text[0]),
-             adb.busy ? "切换中…" : (on[TILE_ADB] ? "已开启" : "已关闭"));
+    snprintf(state_text[TILE_ADB], sizeof(state_text[0]), "%s",
+             TR(adb.busy ? "切换中…" : (on[TILE_ADB] ? "已开启" : "已关闭")));
 
+    bool dark = shelf_ui_dark_mode();
     bool editing = (g_mode == MODE_EDIT);
     for (int i = 0; i < TILE_COUNT; i++) {
         drawer_tile_t * t = &g_tiles[i];
         if (!t->box) continue;
         bool is_hidden = (find_hidden_slot(i) >= 0);
         bool dragged = g_tile_dragging && g_tile_press_id == i;
-        uint32_t bg = (editing && is_hidden) ? 0xEFEAF6 :
-                      busy[i] ? 0xD2CCD9 :
-                      on[i] ? LIGHT_PRIMARY : 0xE6E0F0;
+        uint32_t bg = (editing && is_hidden) ? (dark ? 0x221F2B : 0xEFEAF6) :
+                      busy[i] ? (dark ? 0x342F40 : 0xD2CCD9) :
+                      on[i] ? LIGHT_PRIMARY : (dark ? 0x2B2736 : 0xE6E0F0);
         uint32_t fg = (editing && is_hidden) ? LIGHT_INK :
                       on[i] && !busy[i] ? 0xFFFFFF :
-                      busy[i] ? 0x5B5566 : LIGHT_INK;
+                      busy[i] ? (dark ? 0xAAA3B8 : 0x5B5566) : LIGHT_INK;
         uint32_t sub = (editing && is_hidden) ? LIGHT_MUTED :
-                       on[i] && !busy[i] ? 0xE8DEF8 :
-                       busy[i] ? 0x6A6475 : LIGHT_MUTED;
-        uint32_t ibg = (editing && is_hidden) ? 0xE1D9EE :
-                       on[i] && !busy[i] ? 0x7D67B8 : 0xD7D0E4;
+                       on[i] && !busy[i] ? (dark ? 0xEFE8FF : 0xE8DEF8) :
+                       busy[i] ? LIGHT_MUTED : LIGHT_MUTED;
+        uint32_t ibg = (editing && is_hidden) ? (dark ? 0x302B3D : 0xE1D9EE) :
+                       on[i] && !busy[i] ? (dark ? 0x765CB8 : 0x7D67B8) : (dark ? 0x3A3449 : 0xD7D0E4);
 
         lv_obj_set_style_bg_color(t->box, lv_color_hex(bg), 0);
         lv_obj_set_style_bg_opa(t->box, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(t->box, dragged ? 2 : (editing ? 1 : 0), 0);
-        lv_obj_set_style_border_color(t->box, lv_color_hex(dragged ? LIGHT_PRIMARY : 0xC6BDD8), 0);
+        lv_obj_set_style_border_color(t->box, lv_color_hex(dragged ? LIGHT_PRIMARY : LIGHT_BORDER), 0);
         lv_obj_set_style_border_opa(t->box, dragged ? LV_OPA_COVER : 130, 0);
         lv_obj_set_style_shadow_width(t->box, dragged ? 20 : 0, 0);
-        lv_obj_set_style_shadow_color(t->box, lv_color_hex(0x1D1530), 0);
+        lv_obj_set_style_shadow_color(t->box, lv_color_hex(0x0D0A14), 0);
         lv_obj_set_style_shadow_opa(t->box, dragged ? 70 : 0, 0);
 
         lv_obj_set_style_bg_color(t->icon_bg, lv_color_hex(ibg), 0);
         lv_obj_set_style_image_recolor(t->icon, lv_color_hex(fg), 0);
         lv_obj_set_style_image_recolor_opa(t->icon, LV_OPA_COVER, 0);
         lv_obj_set_style_text_color(t->title, lv_color_hex(fg), 0);
+        lv_label_set_text(t->title, TR(tile_titles[i]));
         lv_obj_set_style_text_color(t->state, lv_color_hex(sub), 0);
         lv_label_set_text(t->state, state_text[i]);
         spinner_set_active(t->spinner, !editing && busy[i]);
@@ -1166,7 +1172,7 @@ static void refresh_states(void)
                     lv_label_set_text(t->badge_lbl, "+");
                 } else {
                     bool can_rm = g_active_count > MIN_ACTIVE_TILES;
-                    lv_obj_set_style_bg_color(t->badge, lv_color_hex(on[i] ? 0xFFFFFF : 0xD2C8E2), 0);
+                    lv_obj_set_style_bg_color(t->badge, lv_color_hex(on[i] ? 0xFFFFFF : (dark ? 0x453E56 : 0xD2C8E2)), 0);
                     lv_obj_set_style_bg_opa(t->badge, can_rm ? (on[i] ? 64 : 220) : 70, 0);
                     lv_obj_set_style_text_color(t->badge_lbl,
                         lv_color_hex(on[i] ? 0xFFFFFF : LIGHT_INK), 0);
@@ -1526,6 +1532,11 @@ static void tile_clicked_cb(lv_event_t * e)
         refresh_states();
         return;
     }
+    if (id == TILE_DARK_MODE) {
+        shelf_ui_set_dark_mode(!shelf_ui_dark_mode());
+        shelf_ui_apply_theme();
+        return;
+    }
     if (id == TILE_ADB) {
         shelf_adb_state_t adb;
         shelf_adb_get_state(&adb);
@@ -1554,9 +1565,6 @@ static void tile_clicked_cb(lv_event_t * e)
         break;
     case TILE_HAAS:
         shelf_audioc_command("haas %s", st.haas_enabled ? "off" : "on");
-        break;
-    case TILE_FADE:
-        shelf_audioc_command("fade %s", st.fade_enabled ? "off" : "on");
         break;
     default:
         break;
@@ -2122,14 +2130,14 @@ static void drawer_build(void)
     lv_obj_add_event_cb(g_panel, panel_touch_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(g_panel, panel_touch_cb, LV_EVENT_PRESS_LOST, NULL);
 
-    lv_obj_t * handle = ui_obj(g_panel, (PANEL_W - 44) / 2, 10, 44, 4);
-    lv_obj_clear_flag(handle, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(handle, lv_color_hex(0xBDB6CA), 0);
-    lv_obj_set_style_bg_opa(handle, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(handle, 2, 0);
+    g_panel_handle = ui_obj(g_panel, (PANEL_W - 44) / 2, 10, 44, 4);
+    lv_obj_clear_flag(g_panel_handle, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_panel_handle, lv_color_hex(0xBDB6CA), 0);
+    lv_obj_set_style_bg_opa(g_panel_handle, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_panel_handle, 2, 0);
 
     g_header_title = lv_label_create(g_panel);
-    lv_label_set_text(g_header_title, "控制中心");
+    lv_label_set_text(g_header_title, TR("控制中心"));
     set_font(g_header_title, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(g_header_title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(g_header_title, 20, 28);
@@ -2143,9 +2151,9 @@ static void drawer_build(void)
     lv_obj_set_style_bg_opa(g_edit_btn, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_edit_btn, 19, 0);
     lv_obj_add_event_cb(g_edit_btn, edit_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * ei = shelf_icon_create(g_edit_btn, "edit", 9, 9, 20);
-    lv_obj_set_style_image_recolor(ei, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_style_image_recolor_opa(ei, LV_OPA_COVER, 0);
+    g_edit_icon = shelf_icon_create(g_edit_btn, "edit", 9, 9, 20);
+    lv_obj_set_style_image_recolor(g_edit_icon, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_image_recolor_opa(g_edit_icon, LV_OPA_COVER, 0);
 
     /* Top-right Done pill (visible ONLY in MODE_EDIT). */
     g_done_btn = ui_obj(g_panel, 358, 20, 74, 36);
@@ -2155,11 +2163,11 @@ static void drawer_build(void)
     lv_obj_set_style_bg_opa(g_done_btn, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_done_btn, 18, 0);
     lv_obj_add_event_cb(g_done_btn, done_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * dl = lv_label_create(g_done_btn);
-    lv_label_set_text(dl, "完成");
-    set_font(dl, g_font_14);
-    lv_obj_set_style_text_color(dl, lv_color_white(), 0);
-    lv_obj_center(dl);
+    g_done_lbl = lv_label_create(g_done_btn);
+    lv_label_set_text(g_done_lbl, TR("完成"));
+    set_font(g_done_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_done_lbl, lv_color_white(), 0);
+    lv_obj_center(g_done_lbl);
 
     /* Horizontal clipped viewport for active tiles */
     g_tile_clip = ui_obj(g_panel, 12, NORM_CLIP_Y, PAGE_W, HALF_CLIP_H);
@@ -2182,11 +2190,11 @@ static void drawer_build(void)
     lv_obj_add_event_cb(g_expand_bar, expand_bar_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_add_event_cb(g_expand_bar, panel_touch_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(g_expand_bar, panel_touch_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_t * epill = ui_obj(g_expand_bar, (PAGE_W - 36) / 2, 9, 36, 4);
-    lv_obj_clear_flag(epill, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(epill, lv_color_hex(0xC4BCD4), 0);
-    lv_obj_set_style_bg_opa(epill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(epill, 2, 0);
+    g_expand_pill = ui_obj(g_expand_bar, (PAGE_W - 36) / 2, 9, 36, 4);
+    lv_obj_clear_flag(g_expand_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_expand_pill, lv_color_hex(0xC4BCD4), 0);
+    lv_obj_set_style_bg_opa(g_expand_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_expand_pill, 2, 0);
 
     /* Edit mode Hidden Pool section */
     g_hid_div = ui_obj(g_panel, 20, EDIT_DIV_Y, PANEL_W - 40, 1);
@@ -2236,8 +2244,77 @@ static void drawer_build(void)
     build_music_card(g_panel);
     build_notifications_placeholder(g_panel);
     build_brightness_bar(g_root);
+    shelf_drawer_refresh_theme();
 
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_HIDDEN);
+}
+
+void shelf_drawer_refresh_theme(void)
+{
+    if (!g_panel) return;
+    bool dark = shelf_ui_dark_mode();
+    lv_obj_set_style_bg_color(g_panel, lv_color_hex(dark ? 0x1A1722 : 0xF3EFF8), 0);
+    lv_obj_set_style_border_color(g_panel, lv_color_hex(dark ? 0x332D42 : 0xDDD6EA), 0);
+    if (g_scrim)
+        lv_obj_set_style_bg_color(g_scrim, lv_color_hex(dark ? 0x090710 : 0x211936), 0);
+    if (g_panel_handle)
+        lv_obj_set_style_bg_color(g_panel_handle, lv_color_hex(dark ? 0x4D465E : 0xBDB6CA), 0);
+    if (g_expand_pill)
+        lv_obj_set_style_bg_color(g_expand_pill, lv_color_hex(dark ? 0x4D465E : 0xC4BCD4), 0);
+    if (g_header_title) {
+        lv_obj_set_style_text_color(g_header_title, lv_color_hex(LIGHT_INK), 0);
+        const char * title = (g_mode == MODE_EDIT) ? TR("编辑控制中心") :
+                             (g_mode == MODE_NOTIF_ONLY) ? TR("通知") : TR("控制中心");
+        lv_label_set_text(g_header_title, title);
+    }
+    if (g_edit_btn) {
+        lv_obj_set_style_bg_color(g_edit_btn, lv_color_hex(dark ? 0x2B2736 : 0xE6E0F0), 0);
+        lv_obj_set_style_bg_color(g_edit_btn, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    }
+    if (g_edit_icon)
+        lv_obj_set_style_image_recolor(g_edit_icon, lv_color_hex(LIGHT_INK), 0);
+    if (g_done_btn)
+        lv_obj_set_style_bg_color(g_done_btn, lv_color_hex(LIGHT_PRIMARY), 0);
+    if (g_done_lbl)
+        lv_label_set_text(g_done_lbl, TR("完成"));
+    if (g_notif_card) {
+        lv_obj_set_style_bg_color(g_notif_card, lv_color_hex(dark ? 0x221E2B : 0xFAF9FC), 0);
+        lv_obj_set_style_border_color(g_notif_card, lv_color_hex(dark ? 0x332D42 : 0xE6E0F0), 0);
+    }
+    if (g_notif_hdr) {
+        lv_obj_set_style_text_color(g_notif_hdr, lv_color_hex(LIGHT_INK), 0);
+        lv_label_set_text(g_notif_hdr, TR("通知"));
+    }
+    if (g_notif_ic)
+        lv_obj_set_style_image_recolor(g_notif_ic, lv_color_hex(dark ? 0x6F6882 : 0xB3A9C5), 0);
+    if (g_notif_empty) {
+        lv_obj_set_style_text_color(g_notif_empty, lv_color_hex(LIGHT_MUTED), 0);
+        lv_label_set_text(g_notif_empty, TR("暂无通知"));
+    }
+    if (g_bright_wrap)
+        lv_obj_set_style_bg_color(g_bright_wrap, lv_color_hex(dark ? 0x2B2736 : 0xE6E0F0), 0);
+    if (g_bright_slider)
+        lv_obj_set_style_bg_color(g_bright_slider, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+    if (g_bright_title)
+        lv_label_set_text(g_bright_title, TR("亮度"));
+    if (g_hid_div)
+        lv_obj_set_style_bg_color(g_hid_div, lv_color_hex(LIGHT_BORDER), 0);
+    if (g_hid_hdr) {
+        lv_obj_set_style_text_color(g_hid_hdr, lv_color_hex(LIGHT_MUTED), 0);
+        lv_label_set_text(g_hid_hdr, TR("隐藏的控制块"));
+    }
+    if (g_hid_cnt_lbl)
+        lv_obj_set_style_text_color(g_hid_cnt_lbl, lv_color_hex(LIGHT_MUTED), 0);
+    if (g_hid_scroll) {
+        lv_obj_set_style_bg_color(g_hid_scroll, lv_color_hex(dark ? 0x15121C : 0xFAF8FD), 0);
+        lv_obj_set_style_border_color(g_hid_scroll, lv_color_hex(LIGHT_BORDER), 0);
+    }
+    if (g_hid_empty_lbl) {
+        lv_obj_set_style_text_color(g_hid_empty_lbl, lv_color_hex(LIGHT_MUTED), 0);
+        lv_label_set_text(g_hid_empty_lbl, TR("所有控制块均已显示"));
+    }
+    update_page_dots();
+    refresh_states();
 }
 
 /* ----------------------------------------------------- public API */

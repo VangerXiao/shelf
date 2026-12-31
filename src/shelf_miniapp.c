@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shelf_miniapp.h"
+#include "shelf_light.h"
 #include "shelf.h"
 #include "shelf_http.h"
 #include "shelf_icon.h"
@@ -1678,9 +1679,9 @@ static void miniapp_create(lv_obj_t * parent, const shelf_app_t * app)
     if (!f) {
         shelf_log("miniapp[%s]: cannot open %s", app->id, entry_path);
         lv_obj_t * err = lv_label_create(root);
-        lv_label_set_text_fmt(err, "无法加载 Mini-App\n%s", entry_path);
+        lv_label_set_text_fmt(err, "%s\n%s", TR("无法加载 Mini-App"), entry_path);
         lv_obj_set_style_text_font(err, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(err, lv_color_hex(0x333333), 0);
+        lv_obj_set_style_text_color(err, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(err);
         return;
     }
@@ -1795,7 +1796,7 @@ static void ext_launch_async(void * ud)
 
     if (access(src, R_OK) != 0 || !copy_exec_file(src, dst)) {
         shelf_log("external[%s]: cannot stage %s", g_ext_app.id, src);
-        shelf_ui_toast("无法启动外部应用", 2200);
+        shelf_ui_toast(TR("无法启动外部应用"), 2200);
         shelf_ui_app_gesture(LV_DIR_TOP);
         return;
     }
@@ -1832,7 +1833,7 @@ static void ext_app_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_bg_color(bg, lv_color_hex(0x0E0F14), 0);
     lv_obj_set_style_bg_opa(bg, LV_OPA_COVER, 0);
     lv_obj_t * lbl = lv_label_create(bg);
-    lv_label_set_text_fmt(lbl, "正在启动 %s…", app->name);
+    lv_label_set_text_fmt(lbl, "%s %s…", TR("正在启动"), app->name);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xEAEAF0), 0);
     lv_obj_set_style_text_font(lbl, g_font_24 ? g_font_24 : g_font_18, 0);
     lv_obj_center(lbl);

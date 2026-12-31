@@ -157,14 +157,14 @@ TARGET_CJSON := $(BUILD_TARGET)/cjson/cJSON.o
 
 UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/shelf_storage.c src/shelf_audio.c src/shelf_audioc.c src/shelf_eq.c \
-	src/shelf_artist.c src/shelf_database.c src/shelf_ui_config.c src/shelf_persist.c src/shelf_embedded.c src/shelf_lyrics.c src/shelf_lyrics_view.c \
+	src/shelf_artist.c src/shelf_database.c src/shelf_ui_config.c src/shelf_i18n.c src/shelf_persist.c src/shelf_embedded.c src/shelf_lyrics.c src/shelf_lyrics_view.c \
 	src/shelf_music_style.c src/shelf_blur.c src/shelf_drawer.c src/shelf_vol_hud.c src/shelf_widgets.c src/shelf_fx_ui.c \
 	src/shelf_power.c src/shelf_battery.c src/shelf_keys.c src/shelf_ime.c \
 	src/shelf_notes.c src/shelf_clock.c src/shelf_video_launcher.c src/shelf_wps.c src/shelf_wps_xml.c \
 	src/shelf_cover.c src/shelf_bt_avrcp.c src/shelf_image.c src/shelf_gallery.c src/shelf_wallpaper.c \
 	src/shelf_lockscreen.c \
 	src/shelf_net.c src/shelf_wifi.c src/shelf_bt.c src/shelf_otg.c \
-	src/shelf_http.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_media.c src/shelf_miniapp.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_mtp.c src/shelf_usb_dac.c src/shelf_usb_hid.c src/shelf_timezone.c src/shelf_dlna_media.c \
+	src/shelf_http.c src/shelf_pkg.c src/shelf_update.c src/shelf_airplay.c src/shelf_dlna.c src/shelf_media.c src/shelf_miniapp.c src/shelf_receivers.c src/shelf_adb.c src/shelf_mass_storage.c src/shelf_mtp.c src/shelf_usb_dac.c src/shelf_usb_hid.c src/shelf_timezone.c src/shelf_dlna_media.c \
 	src/shelf_ui.c src/shelf_music_ui.c src/shelf_eq_ui.c src/shelf_icon.c \
 	src/calculator_engine.c src/shelf_notify.c src/shelf_notify_ui.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
@@ -383,6 +383,22 @@ $(BUILD_TARGET)/shelf_miniapp.o: src/shelf_miniapp.c
 	@mkdir -p $(dir $@)
 	$(TARGET_CC) $(TARGET_CFLAGS) -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
 
+$(BUILD_HOST)/shelf_pkg.o: src/shelf_pkg.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(NS_DEPS_HOST)/include -MMD -MP -c $< -o $@
+
+$(BUILD_TARGET)/shelf_pkg.o: src/shelf_pkg.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
+
+$(BUILD_HOST)/shelf_update.o: src/shelf_update.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(NS_DEPS_HOST)/include -MMD -MP -c $< -o $@
+
+$(BUILD_TARGET)/shelf_update.o: src/shelf_update.c
+	@mkdir -p $(dir $@)
+	$(TARGET_CC) $(TARGET_CFLAGS) -I$(NS_DEPS_MIPS)/include -MMD -MP -c $< -o $@
+
 $(BUILD_HOST)/shelf_host: $(HOST_UI_OBJS) $(HOST_LVGL_OBJS) $(HOST_LV_XML_OBJS) $(HOST_CJSON)
 	$(HOST_CC) -o $@ $^ -L$(NS_DEPS_HOST)/lib -lqjs -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(HOST_LDFLAGS)
 
@@ -460,9 +476,9 @@ NS_DEPS_HOST ?= /opt/r1-deps/host
 NS_DEPS_MIPS ?= /opt/r1-deps/mips
 NS_SRCS := src/browser/ns_shelf_main.c src/browser/ns_shelf_plot.c
 NS_HOST_OBJS := $(patsubst src/%.c,$(BUILD_HOST)/%.o,$(NS_SRCS)) \
-	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
+	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ui_config.o $(BUILD_HOST)/shelf_i18n.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
 NS_TARGET_OBJS := $(patsubst src/%.c,$(BUILD_TARGET)/%.o,$(NS_SRCS)) \
-	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
+	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ui_config.o $(BUILD_TARGET)/shelf_i18n.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
 NS_INC_COMMON := -Isrc -Isrc/browser
 NS_LIBS_COMMON := -Wl,--start-group -lnetsurfcore -lcss -ldom -lhubbub -lparserutils \
 	-lwapcaplet -lnsutils -lnsbmp -lnsgif -lnspsl -lutf8proc -lcurl \
@@ -489,9 +505,9 @@ $(BUILD_TARGET)/shelf-netsurf: $(NS_TARGET_OBJS) $(TARGET_LVGL_OBJS)
 # Shelf Web (LiteHTML 0.9 + QuickJS-NG reusable system WebView / light-app container)
 WEB_SRCS := src/web/shelf_web_reader.cpp src/web/shelf_web_engine.cpp src/web/shelf_web_main.cpp
 WEB_HOST_OBJS := $(patsubst src/%.cpp,$(BUILD_HOST)/%.o,$(WEB_SRCS)) \
-	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
+	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ui_config.o $(BUILD_HOST)/shelf_i18n.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
 WEB_TARGET_OBJS := $(patsubst src/%.cpp,$(BUILD_TARGET)/%.o,$(WEB_SRCS)) \
-	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
+	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ui_config.o $(BUILD_TARGET)/shelf_i18n.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
 WEB_CXXFLAGS_COMMON := -std=c++17 -O2 -g -Wall -Wno-sign-compare -DLV_CONF_INCLUDE_SIMPLE \
 	-I. -Ilvgl -Ilvgl/src -Isrc -Isrc/web
 WEB_LIBS_COMMON := -Wl,--start-group -llitehtml -lgumbo -lqjs -lcurl \

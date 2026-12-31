@@ -296,13 +296,13 @@ void shelf_widgets_span(int type, int * out_cols, int * out_rows)
 const char * shelf_widgets_name(int type)
 {
     if (type < 0 || type >= SHELF_WIDGET_TYPE_COUNT) return "";
-    return w_names[type];
+    return TR(w_names[type]);
 }
 
 const char * shelf_widgets_desc(int type)
 {
     if (type < 0 || type >= SHELF_WIDGET_TYPE_COUNT) return "";
-    return w_descs[type];
+    return TR(w_descs[type]);
 }
 
 const char * shelf_widgets_size_label(int type)
@@ -1134,13 +1134,18 @@ static void update_clock_widget(widget_ui_t * u, const struct tm * tm)
         snprintf(tbuf, sizeof(tbuf), "%02d:%02d", hh, mm);
         snprintf(hbuf, sizeof(hbuf), "%02d", hh);
         snprintf(mbuf, sizeof(mbuf), "%02d", mm);
-        snprintf(dbuf, sizeof(dbuf), "%d月%d日 %s",
-                 tm->tm_mon + 1, tm->tm_mday, w_weekdays[tm->tm_wday % 7]);
+        const char * lc = shelf_i18n_lang();
+        if (lc && (strncmp(lc, "zh", 2) == 0 || strcmp(lc, "ja") == 0))
+            snprintf(dbuf, sizeof(dbuf), "%d月%d日 %s",
+                     tm->tm_mon + 1, tm->tm_mday, TR(w_weekdays[tm->tm_wday % 7]));
+        else
+            snprintf(dbuf, sizeof(dbuf), "%02d/%02d %s",
+                     tm->tm_mon + 1, tm->tm_mday, TR(w_weekdays[tm->tm_wday % 7]));
     } else {
         snprintf(tbuf, sizeof(tbuf), "--:--");
         snprintf(hbuf, sizeof(hbuf), "--");
         snprintf(mbuf, sizeof(mbuf), "--");
-        snprintf(dbuf, sizeof(dbuf), "等待校时");
+        snprintf(dbuf, sizeof(dbuf), "%s", TR("等待校时"));
     }
     if (u->lbl_time) lv_label_set_text(u->lbl_time, tbuf);
     if (u->lbl_hour) lv_label_set_text(u->lbl_hour, hbuf);
@@ -1526,7 +1531,7 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_text_color(t, lv_color_white(), 0);
         lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 14);
         lv_obj_t * d = lv_label_create(card);
-        lv_label_set_text(d, "12月29日 周二");
+        lv_label_set_text(d, TR("12月29日 周二"));
         if (g_font_12) lv_obj_set_style_text_font(d, g_font_12, 0);
         lv_obj_set_style_text_color(d, lv_color_hex(0xE6E0F5), 0);
         lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, -14);
@@ -1561,7 +1566,7 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         attach_aurora_bg(card, pw, ph);
         lv_obj_set_style_radius(card, 16, 0);
         lv_obj_t * cap = lv_label_create(card);
-        lv_label_set_text(cap, "爱听艺人");
+        lv_label_set_text(cap, TR("爱听艺人"));
         if (g_font_12) lv_obj_set_style_text_font(cap, g_font_12, 0);
         lv_obj_set_style_text_color(cap, lv_color_white(), 0);
         lv_obj_set_style_text_opa(cap, 180, 0);
@@ -1580,12 +1585,12 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         }
         if (type == SHELF_WIDGET_FAV_ARTIST_4X2) {
             lv_obj_t * nm = lv_label_create(card);
-            lv_label_set_text(nm, "艺人主页");
+            lv_label_set_text(nm, TR("艺人主页"));
             if (g_font_14) lv_obj_set_style_text_font(nm, g_font_14, 0);
             lv_obj_set_style_text_color(nm, lv_color_white(), 0);
             lv_obj_set_pos(nm, 88, 30);
             lv_obj_t * sb = lv_label_create(card);
-            lv_label_set_text(sb, "3 张专辑");
+            lv_label_set_text(sb, TR("3 张专辑"));
             if (g_font_12) lv_obj_set_style_text_font(sb, g_font_12, 0);
             lv_obj_set_style_text_color(sb, lv_color_hex(0xD8D2EC), 0);
             lv_obj_set_pos(sb, 88, 50);
@@ -1597,18 +1602,20 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, 16, 0);
         lv_obj_t * t = lv_label_create(card);
-        lv_label_set_text(t, "正在播放");
+        lv_label_set_text(t, TR("正在播放"));
         if (g_font_14) lv_obj_set_style_text_font(t, g_font_14, 0);
         lv_obj_set_style_text_color(t, lv_color_white(), 0);
         lv_obj_set_pos(t, 12, 12);
         lv_obj_t * s = lv_label_create(card);
-        lv_label_set_text(s, "封面背景卡片");
+        lv_label_set_text(s, TR("封面背景卡片"));
         if (g_font_12) lv_obj_set_style_text_font(s, g_font_12, 0);
         lv_obj_set_style_text_color(s, lv_color_hex(0xCBC3DC), 0);
         lv_obj_set_pos(s, 12, 31);
         /* Mini play controls */
         lv_obj_t * pb = w_obj(card, 120, 46, 30, 30);
-        light_surface(pb, 0xFFFFFF, 15);
+        lv_obj_set_style_bg_color(pb, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(pb, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(pb, 15, 0);
         lv_obj_t * pic = shelf_icon_create(pb, "play_arrow_fill", 7, 7, 16);
         lv_obj_set_style_image_recolor(pic, lv_color_hex(0x2B1E4E), 0);
         lv_obj_set_style_image_recolor_opa(pic, LV_OPA_COVER, 0);
@@ -1631,12 +1638,14 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_image_recolor(mc, lv_color_white(), 0);
         lv_obj_set_style_image_recolor_opa(mc, LV_OPA_COVER, 0);
         lv_obj_t * t = lv_label_create(card);
-        lv_label_set_text(t, "半透明卡片");
+        lv_label_set_text(t, TR("半透明卡片"));
         if (g_font_12) lv_obj_set_style_text_font(t, g_font_12, 0);
         lv_obj_set_style_text_color(t, lv_color_white(), 0);
         lv_obj_set_pos(t, 70, 16);
         lv_obj_t * pb = w_obj(card, 98, 44, 26, 26);
-        light_surface(pb, 0xFFFFFF, 13);
+        lv_obj_set_style_bg_color(pb, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(pb, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(pb, 13, 0);
         lv_obj_t * pic = shelf_icon_create(pb, "pause_fill", 6, 6, 14);
         lv_obj_set_style_image_recolor(pic, lv_color_hex(0x3B2A66), 0);
         lv_obj_set_style_image_recolor_opa(pic, LV_OPA_COVER, 0);
@@ -1651,13 +1660,13 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_image_recolor(ic, lv_color_white(), 0);
         lv_obj_set_style_image_recolor_opa(ic, 185, 0);
         lv_obj_t * l1 = lv_label_create(card);
-        lv_label_set_text(l1, type == SHELF_WIDGET_RANDOM_ALBUM ? "专辑名称" : "随机歌曲");
+        lv_label_set_text(l1, TR(type == SHELF_WIDGET_RANDOM_ALBUM ? "专辑名称" : "随机歌曲"));
         if (g_font_12) lv_obj_set_style_text_font(l1, g_font_12, 0);
         lv_obj_set_style_text_color(l1, lv_color_white(), 0);
         lv_obj_set_pos(l1, 8, 52);
         if (type == SHELF_WIDGET_RANDOM_ALBUM) {
             lv_obj_t * l2 = lv_label_create(card);
-            lv_label_set_text(l2, "艺人");
+            lv_label_set_text(l2, TR("艺人"));
             if (g_font_12) lv_obj_set_style_text_font(l2, g_font_12, 0);
             lv_obj_set_style_text_color(l2, lv_color_hex(0xD8D0E8), 0);
             lv_obj_set_pos(l2, 8, 66);
@@ -1670,12 +1679,12 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_bg_opa(b, 48, 0);
         lv_obj_set_style_radius(b, 9, 0);
         lv_obj_t * bl = lv_label_create(b);
-        lv_label_set_text(bl, "歌词");
+        lv_label_set_text(bl, TR("歌词"));
         if (g_font_12) lv_obj_set_style_text_font(bl, g_font_12, 0);
         lv_obj_set_style_text_color(bl, lv_color_white(), 0);
         lv_obj_center(bl);
         lv_obj_t * ly = lv_label_create(card);
-        lv_label_set_text(ly, "此刻响起的一句词");
+        lv_label_set_text(ly, TR("此刻响起的一句词"));
         if (g_font_14) lv_obj_set_style_text_font(ly, g_font_14, 0);
         lv_obj_set_style_text_color(ly, lv_color_white(), 0);
         lv_obj_set_pos(ly, 10, 38);
@@ -1687,12 +1696,12 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_border_color(card, lv_color_white(), 0);
         lv_obj_set_style_border_opa(card, 120, 0);
         lv_obj_t * t = lv_label_create(card);
-        lv_label_set_text(t, "正在播放");
+        lv_label_set_text(t, TR("正在播放"));
         if (g_font_12) lv_obj_set_style_text_font(t, g_font_12, 0);
         lv_obj_set_style_text_color(t, lv_color_white(), 0);
         lv_obj_set_pos(t, 14, 9);
         lv_obj_t * s = lv_label_create(card);
-        lv_label_set_text(s, "透明悬浮条");
+        lv_label_set_text(s, TR("透明悬浮条"));
         if (g_font_12) lv_obj_set_style_text_font(s, g_font_12, 0);
         lv_obj_set_style_text_color(s, lv_color_hex(0xD8E0F4), 0);
         lv_obj_set_pos(s, 14, 24);
@@ -1712,17 +1721,19 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, 14, 0);
         lv_obj_t * t = lv_label_create(card);
-        lv_label_set_text(t, "正在播放");
+        lv_label_set_text(t, TR("正在播放"));
         if (g_font_12) lv_obj_set_style_text_font(t, g_font_12, 0);
         lv_obj_set_style_text_color(t, lv_color_white(), 0);
         lv_obj_set_pos(t, 12, 9);
         lv_obj_t * s = lv_label_create(card);
-        lv_label_set_text(s, "4×1 封面条");
+        lv_label_set_text(s, TR("4×1 封面条"));
         if (g_font_12) lv_obj_set_style_text_font(s, g_font_12, 0);
         lv_obj_set_style_text_color(s, lv_color_hex(0xD8D0E8), 0);
         lv_obj_set_pos(s, 12, 24);
         lv_obj_t * pb = w_obj(card, 118, 11, 24, 24);
-        light_surface(pb, 0xFFFFFF, 12);
+        lv_obj_set_style_bg_color(pb, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(pb, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(pb, 12, 0);
         lv_obj_t * pic = shelf_icon_create(pb, "play_arrow_fill", 5, 5, 14);
         lv_obj_set_style_image_recolor(pic, lv_color_hex(0x2B1E4E), 0);
         lv_obj_set_style_image_recolor_opa(pic, LV_OPA_COVER, 0);
@@ -2330,6 +2341,21 @@ void shelf_widgets_set_edit_mode(bool edit_mode)
         if (edit_mode) lv_obj_remove_flag(g_ui[i].del_btn, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(g_ui[i].del_btn, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+void shelf_widgets_refresh_locale(void)
+{
+    g_last_min = -1;
+    g_last_mday = -1;
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    for (int i = 0; i < SHELF_MAX_WIDGETS; i++) {
+        if (g_ui[i].lbl_time || g_ui[i].lbl_hour || g_ui[i].lbl_date)
+            update_clock_widget(&g_ui[i], &tm);
+    }
+    if (g_widget_count > 0 && g_on_drop_rebuild)
+        g_on_drop_rebuild(-1);
 }
 
 void shelf_widgets_tick(bool skip_media_poll)

@@ -15,6 +15,7 @@
 #include "shelf_icon.h"
 #include "shelf_image.h"
 #include "shelf_persist.h"
+#include "shelf_light.h"
 #include "shelf_ui_config.h"
 #include "cjson/cJSON.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -31,6 +32,26 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+
+#define ST_BG()        LIGHT_BG
+#define ST_CARD()      LIGHT_CARD
+#define ST_CARD_ACT()  (shelf_ui_dark_mode() ? 0x262038 : 0xF3EDFA)
+#define ST_NAV_BG()    (shelf_ui_dark_mode() ? 0x1D1A26 : 0xF4F0FA)
+#define ST_NAV_BRD()   (shelf_ui_dark_mode() ? 0x332D42 : 0xE6DEF2)
+#define ST_SURF()      LIGHT_SURFACE
+#define ST_SEL()       LIGHT_SELECTED
+#define ST_INK()       LIGHT_INK
+#define ST_MUTED()     LIGHT_MUTED
+#define ST_SUB()       (shelf_ui_dark_mode() ? 0xC2BACF : 0x49454F)
+#define ST_PRI()       LIGHT_PRIMARY
+#define ST_ACC()       LIGHT_ACCENT
+#define ST_ERR_BG()    (shelf_ui_dark_mode() ? 0x3C2024 : 0xFCE8E6)
+#define ST_ERR_FG()    (shelf_ui_dark_mode() ? 0xFF9E96 : 0xB3261E)
+#define ST_MINI_BG()   (shelf_ui_dark_mode() ? 0x362C4E : 0xEADDFF)
+#define ST_MINI_FG()   (shelf_ui_dark_mode() ? 0xD4C2FF : 0x4F378B)
+#define ST_NAT_BG()    (shelf_ui_dark_mode() ? 0x193A32 : 0xD2F4EA)
+#define ST_NAT_FG()    (shelf_ui_dark_mode() ? 0x7CE3CA : 0x0B5D4B)
+
 #define STORE_INDEX_URL      "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/index.json"
 #define STORE_MAX_APPS       32
 #define STORE_MAX_FILES      24
@@ -44,6 +65,7 @@ typedef struct {
     char rel_path[128];
     char url[512];
     bool is_exec;
+    uint64_t size_bytes;
 } store_file_t;
 
 typedef struct {
@@ -51,14 +73,19 @@ typedef struct {
     char url[512];
 } store_pack_icon_t;
 
+#define STORE_I18N_LANGS 8
+
 typedef struct {
     char id[33];
     char name[65];
+    char name_i18n[STORE_I18N_LANGS][65];
     char version[24];
     char type[16];      /* "miniapp" or "external" */
     char author[64];
     char category[32];
+    char category_i18n[STORE_I18N_LANGS][32];
     char summary[256];
+    char summary_i18n[STORE_I18N_LANGS][192];
     char icon_url[512];
     uint32_t color;
     int size_kb;
@@ -76,6 +103,7 @@ typedef struct {
     char author[64];
     char license[32];
     char summary[256];
+    char summary_i18n[STORE_I18N_LANGS][192];
     int size_kb;
     char preview_urls[4][512];
     char preview_local[4][640];
@@ -108,8 +136,8 @@ static char g_catalog_err[192];
 static bool g_busy_install;
 static bool g_install_is_pack;
 static char g_install_id[33];
-static int g_install_step;
-static int g_install_total;
+static uint64_t g_install_done_bytes;
+static uint64_t g_install_total_bytes;
 static char g_install_status[96];
 static bool g_install_done_flag;
 static bool g_install_ok_flag;
@@ -124,7 +152,6 @@ static int g_cur_tab = STORE_TAB_APPS;
 static int g_filter_idx; /* 0=全部 1=已安装 2=Mini-App 3=原生应用 */
 static lv_obj_t * g_root;
 static lv_obj_t * g_title_lbl;
-static lv_obj_t * g_sub_lbl;
 static lv_obj_t * g_refresh_wrap;
 static lv_obj_t * g_filter_row;
 static lv_obj_t * g_filter_btns[4];
@@ -365,6 +392,35 @@ static bool place_decoded_img(lv_obj_t * parent, const char * path, int w, int h
 
 /* ---------------- Catalog JSON Parsing ---------------- */
 
+static const char * const k_lang_codes[STORE_I18N_LANGS] = {
+    "zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "ru"
+};
+
+static void parse_i18n_obj(cJSON * obj, char * dst_flat, size_t stride)
+{
+    if (!cJSON_IsObject(obj) || !dst_flat || stride == 0) return;
+    for (int i = 0; i < STORE_I18N_LANGS; i++) {
+        cJSON * v = cJSON_GetObjectItemCaseSensitive(obj, k_lang_codes[i]);
+        if (cJSON_IsString(v) && v->valuestring[0])
+            snprintf(dst_flat + (size_t) i * stride, stride, "%s", v->valuestring);
+    }
+}
+
+static const char * pick_i18n_field(const char * flat, size_t stride, const char * fallback)
+{
+    int idx = shelf_i18n_lang_index();
+    if (idx >= 0 && idx < STORE_I18N_LANGS) {
+        const char * s = flat + (size_t) idx * stride;
+        if (s[0]) return s;
+    }
+    /* Non-Chinese languages fall back to English if available */
+    if (idx > 1) {
+        const char * en = flat + 2u * stride;
+        if (en[0]) return en;
+    }
+    return fallback ? fallback : "";
+}
+
 static bool parse_catalog_json(const char * body, size_t len)
 {
     cJSON * root = cJSON_ParseWithLength(body, len);
@@ -415,6 +471,12 @@ static bool parse_catalog_json(const char * body, size_t len)
                 snprintf(e->category, sizeof(e->category), "%s", v->valuestring);
             if ((v = cJSON_GetObjectItemCaseSensitive(item, "summary")) && cJSON_IsString(v))
                 snprintf(e->summary, sizeof(e->summary), "%s", v->valuestring);
+            parse_i18n_obj(cJSON_GetObjectItemCaseSensitive(item, "name_i18n"),
+                           &e->name_i18n[0][0], sizeof(e->name_i18n[0]));
+            parse_i18n_obj(cJSON_GetObjectItemCaseSensitive(item, "category_i18n"),
+                           &e->category_i18n[0][0], sizeof(e->category_i18n[0]));
+            parse_i18n_obj(cJSON_GetObjectItemCaseSensitive(item, "summary_i18n"),
+                           &e->summary_i18n[0][0], sizeof(e->summary_i18n[0]));
             if ((v = cJSON_GetObjectItemCaseSensitive(item, "icon_url")) && cJSON_IsString(v))
                 snprintf(e->icon_url, sizeof(e->icon_url), "%s", v->valuestring);
             if ((v = cJSON_GetObjectItemCaseSensitive(item, "color")) && cJSON_IsString(v))
@@ -432,12 +494,15 @@ static bool parse_catalog_json(const char * body, size_t len)
                     cJSON * fp = cJSON_GetObjectItemCaseSensitive(f, "path");
                     cJSON * fu = cJSON_GetObjectItemCaseSensitive(f, "url");
                     cJSON * fx = cJSON_GetObjectItemCaseSensitive(f, "exec");
+                    cJSON * fs = cJSON_GetObjectItemCaseSensitive(f, "size");
                     if (cJSON_IsString(fp) && safe_rel_path(fp->valuestring) &&
                         cJSON_IsString(fu) && fu->valuestring[0]) {
                         store_file_t * sf = &e->files[e->file_count++];
                         snprintf(sf->rel_path, sizeof(sf->rel_path), "%s", fp->valuestring);
                         snprintf(sf->url, sizeof(sf->url), "%s", fu->valuestring);
                         sf->is_exec = cJSON_IsTrue(fx);
+                        sf->size_bytes = (cJSON_IsNumber(fs) && fs->valuedouble > 0)
+                                         ? (uint64_t) fs->valuedouble : 0;
                     }
                 }
             }
@@ -495,6 +560,8 @@ static bool parse_catalog_json(const char * body, size_t len)
                 snprintf(p->license, sizeof(p->license), "%s", v->valuestring);
             if ((v = cJSON_GetObjectItemCaseSensitive(item, "summary")) && cJSON_IsString(v))
                 snprintf(p->summary, sizeof(p->summary), "%s", v->valuestring);
+            parse_i18n_obj(cJSON_GetObjectItemCaseSensitive(item, "summary_i18n"),
+                           &p->summary_i18n[0][0], sizeof(p->summary_i18n[0]));
             if ((v = cJSON_GetObjectItemCaseSensitive(item, "size_kb")) && cJSON_IsNumber(v))
                 p->size_kb = (int) v->valuedouble;
 
@@ -522,12 +589,15 @@ static bool parse_catalog_json(const char * body, size_t len)
                     if (p->file_count >= STORE_MAX_FILES) break;
                     cJSON * fp = cJSON_GetObjectItemCaseSensitive(f, "path");
                     cJSON * fu = cJSON_GetObjectItemCaseSensitive(f, "url");
+                    cJSON * fs = cJSON_GetObjectItemCaseSensitive(f, "size");
                     if (cJSON_IsString(fp) && safe_rel_path(fp->valuestring) &&
                         cJSON_IsString(fu) && fu->valuestring[0]) {
                         store_file_t * sf = &p->files[p->file_count++];
                         snprintf(sf->rel_path, sizeof(sf->rel_path), "%s", fp->valuestring);
                         snprintf(sf->url, sizeof(sf->url), "%s", fu->valuestring);
                         sf->is_exec = false;
+                        sf->size_bytes = (cJSON_IsNumber(fs) && fs->valuedouble > 0)
+                                         ? (uint64_t) fs->valuedouble : 0;
                     }
                 }
             }
@@ -571,13 +641,14 @@ static bool load_catalog_file(const char * path)
 }
 
 static bool store_download_with_fallback(const char * raw_url, const char * dst,
-                                         size_t max_bytes)
+                                         size_t max_bytes,
+                                         shelf_http_progress_cb_t progress, void * user)
 {
     char cands[6][768];
     int nc = shelf_ui_github_url_candidates(raw_url, cands, 6);
     for (int i = 0; i < nc; i++) {
         shelf_log("store: download try %d/%d %s", i + 1, nc, cands[i]);
-        if (shelf_http_download(cands[i], dst, max_bytes, NULL, 0, NULL, NULL, NULL))
+        if (shelf_http_download(cands[i], dst, max_bytes, NULL, 0, progress, user, NULL))
             return true;
         unlink(dst);
     }
@@ -592,7 +663,7 @@ static void cache_download_icon(const char * url, char * local_out, size_t cap)
              g_cache_dir, (unsigned long long) fnv1a_64(url));
     if (access(cp, R_OK) != 0) {
         snprintf(tmp, sizeof(tmp), "%s.raw", cp);
-        if (store_download_with_fallback(url, tmp, 512u * 1024u)) {
+        if (store_download_with_fallback(url, tmp, 512u * 1024u, NULL, NULL)) {
             /* Keep PNG with alpha intact when already PNG; downscale otherwise. */
             FILE * f = fopen(tmp, "rb");
             uint8_t sig[8] = {0};
@@ -772,18 +843,82 @@ typedef struct {
     store_pack_entry_t pack;
 } store_install_job_t;
 
+typedef struct {
+    uint64_t base_bytes;
+    uint64_t est_total;
+    uint64_t last_emit_bytes;
+} store_dl_prog_ctx_t;
+
+static void format_byte_progress(char * buf, size_t cap, uint64_t done, uint64_t total)
+{
+    if (total < 1) total = 1;
+    if (done > total) done = total;
+    int pct = (int) ((done * 100ull) / total);
+    if (total >= 1024ull * 1024ull) {
+        snprintf(buf, cap, "%.1f / %.1f MB (%d%%)",
+                 (double) done / (1024.0 * 1024.0),
+                 (double) total / (1024.0 * 1024.0), pct);
+    } else {
+        uint64_t dk = (done + 512ull) / 1024ull;
+        uint64_t tk = (total + 512ull) / 1024ull;
+        if (tk < 1) tk = 1;
+        snprintf(buf, cap, "%llu / %llu KB (%d%%)",
+                 (unsigned long long) dk, (unsigned long long) tk, pct);
+    }
+}
+
+static void store_dl_progress_cb(size_t received, size_t file_total, void * user)
+{
+    store_dl_prog_ctx_t * ctx = (store_dl_prog_ctx_t *) user;
+    if (!ctx) return;
+    uint64_t cur = ctx->base_bytes + (uint64_t) received;
+    uint64_t tot = ctx->est_total;
+    if (file_total > 0 && ctx->base_bytes + (uint64_t) file_total > tot)
+        tot = ctx->base_bytes + (uint64_t) file_total;
+    if (cur > tot) tot = cur;
+    /* Throttle UI refreshes to every ~24 KB or file completion */
+    if (received < file_total && cur >= ctx->last_emit_bytes &&
+        cur - ctx->last_emit_bytes < 24576ull)
+        return;
+    ctx->last_emit_bytes = cur;
+
+    pthread_mutex_lock(&g_lock);
+    g_install_done_bytes = cur;
+    if (tot > g_install_total_bytes) g_install_total_bytes = tot;
+    format_byte_progress(g_install_status, sizeof(g_install_status),
+                         g_install_done_bytes, g_install_total_bytes);
+    g_state_seq++;
+    pthread_mutex_unlock(&g_lock);
+}
+
+static uint64_t file_actual_bytes(const char * path)
+{
+    struct stat st;
+    if (path && stat(path, &st) == 0 && st.st_size > 0) return (uint64_t) st.st_size;
+    return 0;
+}
+
 static void * store_install_thread(void * arg)
 {
     store_install_job_t * job = (store_install_job_t *) arg;
     (void) nice(5);
 
     bool ok = true;
-    int step = 0;
 
     if (!job->is_pack) {
         const store_entry_t * e = &job->app;
-        int total = e->file_count + e->pack_icon_count;
-        if (total < 1) total = 1;
+        uint64_t est_total = 0;
+        for (int i = 0; i < e->file_count; i++) est_total += e->files[i].size_bytes;
+        if (est_total == 0)
+            est_total = (uint64_t) (e->size_kb > 0 ? e->size_kb : 64) * 1024ull;
+        est_total += (uint64_t) e->pack_icon_count * 5120ull;
+
+        pthread_mutex_lock(&g_lock);
+        g_install_done_bytes = 0;
+        g_install_total_bytes = est_total;
+        format_byte_progress(g_install_status, sizeof(g_install_status), 0, est_total);
+        g_state_seq++;
+        pthread_mutex_unlock(&g_lock);
 
         char app_rel[96], app_dir[560], stage_dir[600];
         snprintf(app_rel, sizeof(app_rel), "/apps/%s", e->id);
@@ -792,24 +927,28 @@ static void * store_install_thread(void * arg)
         rm_rf(stage_dir);
         mkdir_p(stage_dir);
 
+        uint64_t done_bytes = 0;
         for (int i = 0; i < e->file_count && ok; i++) {
-            step++;
-            pthread_mutex_lock(&g_lock);
-            g_install_step = step;
-            g_install_total = total;
-            snprintf(g_install_status, sizeof(g_install_status),
-                     "下载 %d/%d · %.28s…", step, total, e->files[i].rel_path);
-            g_state_seq++;
-            pthread_mutex_unlock(&g_lock);
-
             char dst[700];
             snprintf(dst, sizeof(dst), "%s/%s", stage_dir, e->files[i].rel_path);
             char * slash = strrchr(dst, '/');
             if (slash) { *slash = '\0'; mkdir_p(dst); *slash = '/'; }
 
-            bool dl = store_download_with_fallback(e->files[i].url, dst, 32u * 1024u * 1024u);
+            store_dl_prog_ctx_t pctx = { done_bytes, est_total, done_bytes };
+            bool dl = store_download_with_fallback(e->files[i].url, dst,
+                                                   32u * 1024u * 1024u,
+                                                   store_dl_progress_cb, &pctx);
             if (!dl) { ok = false; break; }
             if (e->files[i].is_exec) chmod(dst, 0755);
+            done_bytes += file_actual_bytes(dst);
+            if (done_bytes > est_total) est_total = done_bytes;
+            pthread_mutex_lock(&g_lock);
+            g_install_done_bytes = done_bytes;
+            if (est_total > g_install_total_bytes) g_install_total_bytes = est_total;
+            format_byte_progress(g_install_status, sizeof(g_install_status),
+                                 g_install_done_bytes, g_install_total_bytes);
+            g_state_seq++;
+            pthread_mutex_unlock(&g_lock);
         }
 
         if (ok) {
@@ -826,24 +965,22 @@ static void * store_install_thread(void * arg)
 
         if (ok) {
             for (int i = 0; i < e->pack_icon_count; i++) {
-                step++;
-                pthread_mutex_lock(&g_lock);
-                g_install_step = step;
-                g_install_total = total;
-                snprintf(g_install_status, sizeof(g_install_status),
-                         "安装图标 %d/%d…", step, total);
-                g_state_seq++;
-                pthread_mutex_unlock(&g_lock);
-
                 char pk_rel[128], pk_dir[560], dst[640], tmp[650];
                 snprintf(pk_rel, sizeof(pk_rel), "/icon_packs/%s", e->pack_icons[i].pack);
                 shelf_path(pk_dir, sizeof(pk_dir), pk_rel);
                 mkdir_p(pk_dir);
                 snprintf(dst, sizeof(dst), "%s/%s.png", pk_dir, e->id);
                 snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
-                bool dl = store_download_with_fallback(e->pack_icons[i].url, tmp, 512u * 1024u);
-                if (dl) rename(tmp, dst);
-                else unlink(tmp);
+                store_dl_prog_ctx_t pctx = { done_bytes, est_total, done_bytes };
+                bool dl = store_download_with_fallback(e->pack_icons[i].url, tmp,
+                                                       512u * 1024u,
+                                                       store_dl_progress_cb, &pctx);
+                if (dl) {
+                    done_bytes += file_actual_bytes(tmp);
+                    rename(tmp, dst);
+                } else {
+                    unlink(tmp);
+                }
             }
             sync();
         }
@@ -857,13 +994,23 @@ static void * store_install_thread(void * arg)
         g_install_ok_flag = ok;
         g_install_done_was_pack = false;
         snprintf(g_install_toast, sizeof(g_install_toast),
-                 ok ? "已安装 %s，桌面图标已更新" : "安装 %s 失败，请检查网络或代理",
+                 ok ? TR("已安装 %s，桌面图标已更新") : TR("安装 %s 失败，请检查网络或代理"),
                  e->name);
         g_state_seq++;
         pthread_mutex_unlock(&g_lock);
     } else {
         const store_pack_entry_t * p = &job->pack;
-        int total = p->file_count > 0 ? p->file_count : 1;
+        uint64_t est_total = 0;
+        for (int i = 0; i < p->file_count; i++) est_total += p->files[i].size_bytes;
+        if (est_total == 0)
+            est_total = (uint64_t) (p->size_kb > 0 ? p->size_kb : 64) * 1024ull;
+
+        pthread_mutex_lock(&g_lock);
+        g_install_done_bytes = 0;
+        g_install_total_bytes = est_total;
+        format_byte_progress(g_install_status, sizeof(g_install_status), 0, est_total);
+        g_state_seq++;
+        pthread_mutex_unlock(&g_lock);
 
         char pk_rel[96], pk_dir[560], stage_dir[600];
         snprintf(pk_rel, sizeof(pk_rel), "/icon_packs/%s", p->id);
@@ -872,23 +1019,27 @@ static void * store_install_thread(void * arg)
         rm_rf(stage_dir);
         mkdir_p(stage_dir);
 
+        uint64_t done_bytes = 0;
         for (int i = 0; i < p->file_count && ok; i++) {
-            step++;
-            pthread_mutex_lock(&g_lock);
-            g_install_step = step;
-            g_install_total = total;
-            snprintf(g_install_status, sizeof(g_install_status),
-                     "下载图标 %d/%d · %.24s", step, total, p->files[i].rel_path);
-            g_state_seq++;
-            pthread_mutex_unlock(&g_lock);
-
             char dst[700];
             snprintf(dst, sizeof(dst), "%s/%s", stage_dir, p->files[i].rel_path);
             char * slash = strrchr(dst, '/');
             if (slash) { *slash = '\0'; mkdir_p(dst); *slash = '/'; }
 
-            bool dl = store_download_with_fallback(p->files[i].url, dst, 2u * 1024u * 1024u);
+            store_dl_prog_ctx_t pctx = { done_bytes, est_total, done_bytes };
+            bool dl = store_download_with_fallback(p->files[i].url, dst,
+                                                   2u * 1024u * 1024u,
+                                                   store_dl_progress_cb, &pctx);
             if (!dl) { ok = false; break; }
+            done_bytes += file_actual_bytes(dst);
+            if (done_bytes > est_total) est_total = done_bytes;
+            pthread_mutex_lock(&g_lock);
+            g_install_done_bytes = done_bytes;
+            if (est_total > g_install_total_bytes) g_install_total_bytes = est_total;
+            format_byte_progress(g_install_status, sizeof(g_install_status),
+                                 g_install_done_bytes, g_install_total_bytes);
+            g_state_seq++;
+            pthread_mutex_unlock(&g_lock);
         }
 
         if (ok) {
@@ -911,7 +1062,7 @@ static void * store_install_thread(void * arg)
         g_install_ok_flag = ok;
         g_install_done_was_pack = true;
         snprintf(g_install_toast, sizeof(g_install_toast),
-                 ok ? "图标包「%s」已安装，可点击立即应用" : "下载图标包「%s」失败",
+                 ok ? TR("图标包「%s」已安装，可点击立即应用") : TR("下载图标包「%s」失败"),
                  p->name);
         g_state_seq++;
         pthread_mutex_unlock(&g_lock);
@@ -936,9 +1087,9 @@ static bool store_start_install_app(int idx)
     g_busy_install = true;
     g_install_is_pack = false;
     snprintf(g_install_id, sizeof(g_install_id), "%s", job->app.id);
-    g_install_step = 0;
-    g_install_total = job->app.file_count + job->app.pack_icon_count;
-    snprintf(g_install_status, sizeof(g_install_status), "准备下载…");
+    g_install_done_bytes = 0;
+    g_install_total_bytes = (uint64_t) (job->app.size_kb > 0 ? job->app.size_kb : 64) * 1024ull;
+    snprintf(g_install_status, sizeof(g_install_status), "%s", TR("准备下载…"));
     g_state_seq++;
     pthread_mutex_unlock(&g_lock);
 
@@ -976,9 +1127,9 @@ static bool store_start_install_pack(int idx)
     g_busy_install = true;
     g_install_is_pack = true;
     snprintf(g_install_id, sizeof(g_install_id), "%s", job->pack.id);
-    g_install_step = 0;
-    g_install_total = job->pack.file_count > 0 ? job->pack.file_count : 1;
-    snprintf(g_install_status, sizeof(g_install_status), "准备下载图标包…");
+    g_install_done_bytes = 0;
+    g_install_total_bytes = (uint64_t) (job->pack.size_kb > 0 ? job->pack.size_kb : 64) * 1024ull;
+    snprintf(g_install_status, sizeof(g_install_status), "%s", TR("准备下载图标包…"));
     g_state_seq++;
     pthread_mutex_unlock(&g_lock);
 
@@ -1159,7 +1310,7 @@ static void card_apply_pack_cb(lv_event_t * e)
     shelf_ui_set_icon_pack(id);
     shelf_ui_refresh_icons();
     char msg[96];
-    snprintf(msg, sizeof(msg), "已应用图标主题「%s」", name);
+    snprintf(msg, sizeof(msg), TR("已应用图标主题「%s」"), name);
     shelf_ui_toast(msg, 1800);
     render_store_ui();
 }
@@ -1170,7 +1321,7 @@ static void update_all_cb(lv_event_t * e)
     g_batch_updating = true;
     if (!kick_next_batch_update()) {
         g_batch_updating = false;
-        shelf_ui_toast("所有项目均已是最新版本", 1600);
+        shelf_ui_toast(TR("所有项目均已是最新版本"), 1600);
     }
     render_store_ui();
 }
@@ -1218,7 +1369,7 @@ static void confirm_uninstall_cb(lv_event_t * e)
         rm_rf(dir);
         sync();
         if (was_active) shelf_ui_refresh_icons();
-        shelf_ui_toast("图标包已卸载", 1600);
+        shelf_ui_toast(TR("图标包已卸载"), 1600);
     } else {
         if (is_core_protected_app(id)) return;
         char rel[96], dir[560];
@@ -1234,7 +1385,7 @@ static void confirm_uninstall_cb(lv_event_t * e)
         }
         sync();
         shelf_ui_reload_apps();
-        shelf_ui_toast("应用已卸载", 1600);
+        shelf_ui_toast(TR("应用已卸载"), 1600);
     }
     render_store_ui();
 }
@@ -1253,48 +1404,48 @@ static void show_uninstall_modal(const char * id, const char * name, bool is_pac
     lv_obj_set_style_bg_opa(g_confirm_modal, 120, 0);
     lv_obj_add_event_cb(g_confirm_modal, confirm_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    lv_obj_t * dlg = make_obj(g_confirm_modal, 44, 276, 392, 214);
+    lv_obj_t * dlg = make_obj(g_confirm_modal, 44, 276, 392, 224);
     lv_obj_add_flag(dlg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(dlg, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(dlg, lv_color_hex(shelf_ui_dark_mode() ? 0x24202E : 0xFFFFFF), 0);
     lv_obj_set_style_bg_opa(dlg, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(dlg, 28, 0);
 
     lv_obj_t * tl = lv_label_create(dlg);
-    lv_label_set_text_fmt(tl, "卸载「%s」？", name && name[0] ? name : id);
+    lv_label_set_text_fmt(tl, TR("卸载「%s」？"), name && name[0] ? name : id);
     lv_obj_set_style_text_font(tl, g_font_24 ? g_font_24 : g_font_18, 0);
-    lv_obj_set_style_text_color(tl, lv_color_hex(0x1C1B1F), 0);
+    lv_obj_set_style_text_color(tl, lv_color_hex(ST_INK()), 0);
     lv_obj_set_pos(tl, 24, 26);
 
     lv_obj_t * sub = lv_label_create(dlg);
     lv_label_set_text(sub, is_pack
-        ? "将删除该图标包文件；若当前正在使用，将自动切换回系统默认图标包。"
-        : "将删除该应用并从桌面移除图标，已保存的本地存档与账号数据不会丢失。");
+        ? TR("将删除该图标包文件；若当前正在使用，将自动切换回系统默认图标包。")
+        : TR("将删除该应用并从桌面移除图标，已保存的本地存档与账号数据不会丢失。"));
     lv_obj_set_style_text_font(sub, g_font_14, 0);
     lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(sub, lv_color_hex(0x5E5A68), 0);
+    lv_obj_set_style_text_color(sub, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(sub, 24, 68);
     lv_obj_set_width(sub, 344);
 
-    lv_obj_t * cancel = make_obj(dlg, 24, 146, 164, 46);
+    lv_obj_t * cancel = make_obj(dlg, 24, 156, 164, 46);
     lv_obj_add_flag(cancel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(cancel, lv_color_hex(0xF3EFF8), 0);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(ST_SURF()), 0);
     lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(cancel, 23, 0);
     lv_obj_add_event_cb(cancel, confirm_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
-    lv_label_set_text(cl, "取消");
+    lv_label_set_text(cl, TR("取消"));
     lv_obj_set_style_text_font(cl, g_font_18 ? g_font_18 : g_font_14, 0);
-    lv_obj_set_style_text_color(cl, lv_color_hex(0x49454F), 0);
+    lv_obj_set_style_text_color(cl, lv_color_hex(ST_SUB()), 0);
     lv_obj_center(cl);
 
-    lv_obj_t * ok = make_obj(dlg, 204, 146, 164, 46);
+    lv_obj_t * ok = make_obj(dlg, 204, 156, 164, 46);
     lv_obj_add_flag(ok, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(ok, lv_color_hex(0xDC362E), 0);
     lv_obj_set_style_bg_opa(ok, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(ok, 23, 0);
     lv_obj_add_event_cb(ok, confirm_uninstall_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * ol = lv_label_create(ok);
-    lv_label_set_text(ol, "卸载");
+    lv_label_set_text(ol, TR("卸载"));
     lv_obj_set_style_text_font(ol, g_font_18 ? g_font_18 : g_font_14, 0);
     lv_obj_set_style_text_color(ol, lv_color_white(), 0);
     lv_obj_center(ol);
@@ -1360,13 +1511,13 @@ static void render_loading_or_error(bool loading, const char * err)
         lv_obj_set_size(sp, 44, 44);
         lv_obj_set_style_arc_width(sp, 4, LV_PART_MAIN);
         lv_obj_set_style_arc_width(sp, 4, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(sp, lv_color_hex(0xE8DEF8), LV_PART_MAIN);
-        lv_obj_set_style_arc_color(sp, lv_color_hex(0x6750A4), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(sp, lv_color_hex(ST_SEL()), LV_PART_MAIN);
+        lv_obj_set_style_arc_color(sp, lv_color_hex(ST_PRI()), LV_PART_INDICATOR);
         lv_obj_set_pos(sp, 218, 150);
         lv_obj_t * lb = lv_label_create(g_list);
-        lv_label_set_text(lb, "正在从 GitHub 获取商店目录…");
+        lv_label_set_text(lb, TR("正在从 GitHub 获取商店目录…"));
         lv_obj_set_style_text_font(lb, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(lb, lv_color_hex(0x6E6A78), 0);
+        lv_obj_set_style_text_color(lb, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_style_text_align(lb, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(lb, 24, 212);
         lv_obj_set_width(lb, 432);
@@ -1374,49 +1525,53 @@ static void render_loading_or_error(bool loading, const char * err)
     }
 
     lv_obj_t * card = make_obj(g_list, 22, 60, 436, 220);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(ST_CARD()), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_t * msg = lv_label_create(card);
-    lv_label_set_text(msg, err && err[0] ? err : "尚未加载商店目录，点击下方按钮获取");
+    lv_label_set_text(msg, err && err[0] ? err : TR("尚未加载商店目录，点击下方按钮获取"));
     lv_obj_set_style_text_font(msg, g_font_14, 0);
     lv_label_set_long_mode(msg, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(msg, lv_color_hex(0x5E5A68), 0);
+    lv_obj_set_style_text_color(msg, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(msg, 22, 36);
     lv_obj_set_width(msg, 392);
 
     lv_obj_t * retry = make_obj(card, 138, 144, 160, 46);
     lv_obj_add_flag(retry, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(retry, lv_color_hex(0x6750A4), 0);
+    lv_obj_set_style_bg_color(retry, lv_color_hex(ST_PRI()), 0);
     lv_obj_set_style_bg_opa(retry, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(retry, 23, 0);
     lv_obj_add_event_cb(retry, refresh_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(retry);
-    lv_label_set_text(rl, "刷新目录");
+    lv_label_set_text(rl, TR("刷新目录"));
     lv_obj_set_style_text_font(rl, g_font_18 ? g_font_18 : g_font_14, 0);
     lv_obj_set_style_text_color(rl, lv_color_white(), 0);
     lv_obj_center(rl);
 }
 
-static void render_progress_bar(lv_obj_t * card, int y, int step, int total, const char * status)
+static void render_progress_bar(lv_obj_t * card, int y,
+                                uint64_t done_bytes, uint64_t total_bytes,
+                                const char * status)
 {
     lv_obj_t * track = make_obj(card, 18, y, 250, 8);
-    lv_obj_set_style_bg_color(track, lv_color_hex(0xE8DEF8), 0);
+    lv_obj_set_style_bg_color(track, lv_color_hex(ST_SEL()), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(track, 4, 0);
-    int pct_w = (step * 250) / (total > 0 ? total : 1);
-    if (pct_w < 24) pct_w = 24;
+    uint64_t denom = total_bytes > 0 ? total_bytes : 1;
+    uint64_t num = done_bytes > denom ? denom : done_bytes;
+    int pct_w = (int) ((num * 250ull) / denom);
+    if (pct_w < 16) pct_w = 16;
     if (pct_w > 250) pct_w = 250;
     lv_obj_t * fill = make_obj(track, 0, 0, pct_w, 8);
-    lv_obj_set_style_bg_color(fill, lv_color_hex(0x6750A4), 0);
+    lv_obj_set_style_bg_color(fill, lv_color_hex(ST_PRI()), 0);
     lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(fill, 4, 0);
 
     lv_obj_t * sl = lv_label_create(card);
-    lv_label_set_text(sl, status && status[0] ? status : "正在安装…");
+    lv_label_set_text(sl, status && status[0] ? status : TR("正在安装…"));
     lv_obj_set_style_text_font(sl, g_font_12 ? g_font_12 : g_font_14, 0);
-    lv_obj_set_style_text_color(sl, lv_color_hex(0x6750A4), 0);
+    lv_obj_set_style_text_color(sl, lv_color_hex(ST_PRI()), 0);
     lv_obj_set_pos(sl, 18, y + 14);
 
     lv_obj_t * sp = lv_spinner_create(card);
@@ -1424,15 +1579,15 @@ static void render_progress_bar(lv_obj_t * card, int y, int step, int total, con
     lv_obj_set_size(sp, 30, 30);
     lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
     lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(sp, lv_color_hex(0xE8DEF8), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(sp, lv_color_hex(0x6750A4), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(ST_SEL()), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(ST_PRI()), LV_PART_INDICATOR);
     lv_obj_set_pos(sp, 384, y - 2);
 }
 
 static void render_apps_tab(const store_entry_t * snap, int count,
                             bool loading, const char * err,
                             bool busy_inst, bool inst_is_pack, const char * inst_id,
-                            int inst_step, int inst_total, const char * inst_status)
+                            uint64_t inst_done_b, uint64_t inst_total_b, const char * inst_status)
 {
     if (count == 0) {
         render_loading_or_error(loading, err);
@@ -1455,7 +1610,7 @@ static void render_apps_tab(const store_entry_t * snap, int count,
 
         bool installing_me = busy_inst && !inst_is_pack && strcmp(inst_id, e->id) == 0;
         lv_obj_t * card = make_obj(g_list, 22, y, 436, 174);
-        lv_obj_set_style_bg_color(card, lv_color_hex(0xFAF9FC), 0);
+        lv_obj_set_style_bg_color(card, lv_color_hex(ST_CARD()), 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, 24, 0);
 
@@ -1479,81 +1634,86 @@ static void render_apps_tab(const store_entry_t * snap, int count,
             lv_obj_center(gl);
         }
 
+        const char * disp_name = pick_i18n_field(&e->name_i18n[0][0], sizeof(e->name_i18n[0]),
+                                                 shelf_i18n_app_name(e->id, e->name));
+        const char * disp_cat = pick_i18n_field(&e->category_i18n[0][0], sizeof(e->category_i18n[0]),
+                                                e->category[0] ? TR(e->category) : TR("第三方应用"));
+        const char * disp_sum = pick_i18n_field(&e->summary_i18n[0][0], sizeof(e->summary_i18n[0]),
+                                                e->summary[0] ? e->summary : TR("R1 Shelf 扩展应用"));
+
         lv_obj_t * tl = lv_label_create(card);
-        lv_label_set_text(tl, e->name);
+        lv_label_set_text(tl, disp_name);
         lv_obj_set_style_text_font(tl, g_font_24 ? g_font_24 : g_font_18, 0);
         lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(tl, lv_color_hex(0x1C1B1F), 0);
+        lv_obj_set_style_text_color(tl, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(tl, 94, 18);
         lv_obj_set_size(tl, 230, 30);
 
         lv_obj_t * badge = make_obj(card, 330, 20, 88, 26);
-        lv_obj_set_style_bg_color(badge, lv_color_hex(is_mini ? 0xEADDFF : 0xD2F4EA), 0);
+        lv_obj_set_style_bg_color(badge, lv_color_hex(is_mini ? ST_MINI_BG() : ST_NAT_BG()), 0);
         lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(badge, 13, 0);
         lv_obj_t * bl = lv_label_create(badge);
-        lv_label_set_text(bl, is_mini ? "Mini-App" : "原生 ELF");
+        lv_label_set_text(bl, is_mini ? "Mini-App" : TR("原生 ELF"));
         lv_obj_set_style_text_font(bl, g_font_12 ? g_font_12 : g_font_14, 0);
-        lv_obj_set_style_text_color(bl, lv_color_hex(is_mini ? 0x4F378B : 0x0B5D4B), 0);
+        lv_obj_set_style_text_color(bl, lv_color_hex(is_mini ? ST_MINI_FG() : ST_NAT_FG()), 0);
         lv_obj_center(bl);
 
         lv_obj_t * ml = lv_label_create(card);
         char mbuf[96];
         if (e->size_kb >= 1024)
             snprintf(mbuf, sizeof(mbuf), "v%s  %.1f MB  %s",
-                     e->version, (double) e->size_kb / 1024.0,
-                     e->category[0] ? e->category : "第三方应用");
+                     e->version, (double) e->size_kb / 1024.0, disp_cat);
         else
             snprintf(mbuf, sizeof(mbuf), "v%s  %d KB  %s",
-                     e->version, e->size_kb > 0 ? e->size_kb : 16,
-                     e->category[0] ? e->category : "第三方应用");
+                     e->version, e->size_kb > 0 ? e->size_kb : 16, disp_cat);
         lv_label_set_text(ml, mbuf);
         lv_obj_set_style_text_font(ml, g_font_14, 0);
-        lv_obj_set_style_text_color(ml, lv_color_hex(0x746F80), 0);
+        lv_obj_set_style_text_color(ml, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_pos(ml, 94, 52);
 
         lv_obj_t * sum = lv_label_create(card);
-        lv_label_set_text(sum, e->summary[0] ? e->summary : "R1 Shelf 扩展应用");
+        lv_label_set_text(sum, disp_sum);
         lv_obj_set_style_text_font(sum, g_font_14, 0);
         lv_label_set_long_mode(sum, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(sum, lv_color_hex(0x49454F), 0);
+        lv_obj_set_style_text_color(sum, lv_color_hex(ST_SUB()), 0);
         lv_obj_set_pos(sum, 18, 86);
         lv_obj_set_size(sum, 400, 30);
 
         if (installing_me) {
-            render_progress_bar(card, 128, inst_step, inst_total, inst_status);
+            render_progress_bar(card, 128, inst_done_b, inst_total_b, inst_status);
         } else {
             lv_obj_t * au = lv_label_create(card);
             lv_label_set_text(au, e->author[0] ? e->author : "Shelf Community");
             lv_obj_set_style_text_font(au, g_font_12 ? g_font_12 : g_font_14, 0);
-            lv_obj_set_style_text_color(au, lv_color_hex(0x888296), 0);
+            lv_obj_set_style_text_color(au, lv_color_hex(ST_MUTED()), 0);
             lv_obj_set_pos(au, 18, 134);
 
             if (installed) {
-                lv_obj_t * un = make_obj(card, 232, 120, 84, 40);
+                lv_obj_t * un = make_obj(card, 220, 120, 96, 40);
                 lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(un, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(un, lv_color_hex(0xFCE8E6), 0);
+                lv_obj_set_style_bg_color(un, lv_color_hex(ST_ERR_BG()), 0);
                 lv_obj_set_style_bg_opa(un, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(un, 20, 0);
                 lv_obj_add_event_cb(un, card_uninstall_app_cb, LV_EVENT_SHORT_CLICKED,
                                     (void *) (intptr_t) i);
                 lv_obj_t * ul = lv_label_create(un);
-                lv_label_set_text(ul, "卸载");
+                lv_label_set_text(ul, TR("卸载"));
                 lv_obj_set_style_text_font(ul, g_font_18 ? g_font_18 : g_font_14, 0);
-                lv_obj_set_style_text_color(ul, lv_color_hex(0xB3261E), 0);
+                lv_obj_set_style_text_color(ul, lv_color_hex(ST_ERR_FG()), 0);
                 lv_obj_center(ul);
 
                 lv_obj_t * act = make_obj(card, 326, 120, 92, 40);
                 lv_obj_add_flag(act, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(act, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(act, lv_color_hex(0x6750A4), 0);
+                lv_obj_set_style_bg_color(act, lv_color_hex(ST_PRI()), 0);
                 lv_obj_set_style_bg_opa(act, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(act, 20, 0);
                 lv_obj_add_event_cb(act, has_update ? card_install_app_cb : card_open_app_cb,
                                     LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
                 lv_obj_t * al = lv_label_create(act);
-                lv_label_set_text(al, has_update ? "更新" : "打开");
+                lv_label_set_text(al, TR(has_update ? "更新" : "打开"));
                 lv_obj_set_style_text_font(al, g_font_18 ? g_font_18 : g_font_14, 0);
                 lv_obj_set_style_text_color(al, lv_color_white(), 0);
                 lv_obj_center(al);
@@ -1561,13 +1721,13 @@ static void render_apps_tab(const store_entry_t * snap, int count,
                 lv_obj_t * ins = make_obj(card, 316, 120, 102, 40);
                 lv_obj_add_flag(ins, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(ins, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(ins, lv_color_hex(0x6750A4), 0);
+                lv_obj_set_style_bg_color(ins, lv_color_hex(ST_PRI()), 0);
                 lv_obj_set_style_bg_opa(ins, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(ins, 20, 0);
                 lv_obj_add_event_cb(ins, card_install_app_cb, LV_EVENT_SHORT_CLICKED,
                                     (void *) (intptr_t) i);
                 lv_obj_t * il = lv_label_create(ins);
-                lv_label_set_text(il, "安装");
+                lv_label_set_text(il, TR("安装"));
                 lv_obj_set_style_text_font(il, g_font_18 ? g_font_18 : g_font_14, 0);
                 lv_obj_set_style_text_color(il, lv_color_white(), 0);
                 lv_obj_center(il);
@@ -1579,21 +1739,21 @@ static void render_apps_tab(const store_entry_t * snap, int count,
 
     if (shown == 0) {
         lv_obj_t * empty = lv_label_create(g_list);
-        lv_label_set_text(empty, g_filter_idx == 1 ? "暂无已安装的商店应用" : "该分类下暂无应用");
+        lv_label_set_text(empty, g_filter_idx == 1 ? TR("暂无已安装的商店应用") : TR("该分类下暂无应用"));
         lv_obj_set_style_text_font(empty, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(empty, lv_color_hex(0x888296), 0);
+        lv_obj_set_style_text_color(empty, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(empty, 24, 140);
         lv_obj_set_width(empty, 432);
     } else {
-        make_obj(g_list, 0, y, 1, 96);
+        make_obj(g_list, 0, y, 1, 130);
     }
 }
 
 static void render_personalize_tab(const store_pack_entry_t * packs, int count,
                                    bool loading, const char * err,
                                    bool busy_inst, bool inst_is_pack, const char * inst_id,
-                                   int inst_step, int inst_total, const char * inst_status)
+                                   uint64_t inst_done_b, uint64_t inst_total_b, const char * inst_status)
 {
     if (count == 0) {
         render_loading_or_error(loading, err);
@@ -1601,9 +1761,9 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
     }
 
     lv_obj_t * sec = lv_label_create(g_list);
-    lv_label_set_text(sec, "图标主题包");
+    lv_label_set_text(sec, TR("图标主题包"));
     lv_obj_set_style_text_font(sec, g_font_14, 0);
-    lv_obj_set_style_text_color(sec, lv_color_hex(0x6E6A78), 0);
+    lv_obj_set_style_text_color(sec, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(sec, 28, 6);
 
     const char * cur_pack = shelf_ui_icon_pack();
@@ -1619,17 +1779,17 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
         bool installing_me = busy_inst && inst_is_pack && strcmp(inst_id, p->id) == 0;
 
         lv_obj_t * card = make_obj(g_list, 22, y, 436, 196);
-        lv_obj_set_style_bg_color(card, lv_color_hex(active ? 0xF3EDFA : 0xFAF9FC), 0);
+        lv_obj_set_style_bg_color(card, lv_color_hex(active ? ST_CARD_ACT() : ST_CARD()), 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, 24, 0);
         if (active) {
             lv_obj_set_style_border_width(card, 2, 0);
-            lv_obj_set_style_border_color(card, lv_color_hex(0x6750A4), 0);
+            lv_obj_set_style_border_color(card, lv_color_hex(ST_PRI()), 0);
         }
 
         /* 2x2 Miniature 4-Icon Preview Container (84 x 84) */
         lv_obj_t * prev_box = make_obj(card, 18, 18, 84, 84);
-        lv_obj_set_style_bg_color(prev_box, lv_color_hex(0xEFEBF7), 0);
+        lv_obj_set_style_bg_color(prev_box, lv_color_hex(ST_SURF()), 0);
         lv_obj_set_style_bg_opa(prev_box, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(prev_box, 18, 0);
 
@@ -1660,21 +1820,22 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
         lv_label_set_text(tl, p->name);
         lv_obj_set_style_text_font(tl, g_font_24 ? g_font_24 : g_font_18, 0);
         lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(tl, lv_color_hex(0x1C1B1F), 0);
+        lv_obj_set_style_text_color(tl, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(tl, 116, 18);
-        lv_obj_set_size(tl, 182, 30);
+        lv_obj_set_size(tl, 220, 30);
 
         if (p->license[0]) {
-            lv_obj_t * lic = make_obj(card, 302, 21, 116, 24);
-            lv_obj_set_style_bg_color(lic, lv_color_hex(0xEFEAF8), 0);
+            lv_obj_t * lic = make_obj(card, 0, 21, LV_SIZE_CONTENT, 24);
+            lv_obj_set_style_bg_color(lic, lv_color_hex(ST_SURF()), 0);
             lv_obj_set_style_bg_opa(lic, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(lic, 12, 0);
+            lv_obj_set_style_pad_hor(lic, 10, 0);
+            lv_obj_set_style_pad_ver(lic, 4, 0);
+            lv_obj_align(lic, LV_ALIGN_TOP_RIGHT, -18, 21);
             lv_obj_t * ll = lv_label_create(lic);
             lv_label_set_text(ll, p->license);
             lv_obj_set_style_text_font(ll, g_font_12 ? g_font_12 : g_font_14, 0);
-            lv_label_set_long_mode(ll, LV_LABEL_LONG_MODE_DOTS);
-            lv_obj_set_style_text_color(ll, lv_color_hex(0x5E4B8A), 0);
-            lv_obj_center(ll);
+            lv_obj_set_style_text_color(ll, lv_color_hex(ST_ACC()), 0);
         }
 
         lv_obj_t * ml = lv_label_create(card);
@@ -1684,52 +1845,54 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
                  p->author[0] ? p->author : "Community");
         lv_label_set_text(ml, mbuf);
         lv_obj_set_style_text_font(ml, g_font_14, 0);
-        lv_obj_set_style_text_color(ml, lv_color_hex(0x746F80), 0);
+        lv_obj_set_style_text_color(ml, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_pos(ml, 116, 52);
 
+        const char * disp_psum = pick_i18n_field(&p->summary_i18n[0][0], sizeof(p->summary_i18n[0]),
+                                                 p->summary[0] ? p->summary : TR("第三方桌面图标主题包"));
         lv_obj_t * sum = lv_label_create(card);
-        lv_label_set_text(sum, p->summary[0] ? p->summary : "第三方桌面图标主题包");
+        lv_label_set_text(sum, disp_psum);
         lv_obj_set_style_text_font(sum, g_font_12 ? g_font_12 : g_font_14, 0);
         lv_label_set_long_mode(sum, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_color(sum, lv_color_hex(0x49454F), 0);
+        lv_obj_set_style_text_color(sum, lv_color_hex(ST_SUB()), 0);
         lv_obj_set_pos(sum, 116, 78);
         lv_obj_set_size(sum, 302, 48);
 
         /* Bottom Action Row */
         if (installing_me) {
-            render_progress_bar(card, 146, inst_step, inst_total, inst_status);
+            render_progress_bar(card, 146, inst_done_b, inst_total_b, inst_status);
         } else if (installed) {
             lv_obj_t * st_lbl = lv_label_create(card);
-            lv_label_set_text(st_lbl, active ? "当前正在使用" : "已安装到本地");
+            lv_label_set_text(st_lbl, TR(active ? "当前正在使用" : "已安装到本地"));
             lv_obj_set_style_text_font(st_lbl, g_font_14, 0);
-            lv_obj_set_style_text_color(st_lbl, lv_color_hex(active ? 0x6750A4 : 0x7A7487), 0);
+            lv_obj_set_style_text_color(st_lbl, lv_color_hex(active ? ST_ACC() : ST_MUTED()), 0);
             lv_obj_set_pos(st_lbl, 18, 150);
 
             if (!active) {
-                lv_obj_t * un = make_obj(card, 232, 140, 84, 40);
+                lv_obj_t * un = make_obj(card, 220, 140, 96, 40);
                 lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(un, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(un, lv_color_hex(0xFCE8E6), 0);
+                lv_obj_set_style_bg_color(un, lv_color_hex(ST_ERR_BG()), 0);
                 lv_obj_set_style_bg_opa(un, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(un, 20, 0);
                 lv_obj_add_event_cb(un, card_uninstall_pack_cb, LV_EVENT_SHORT_CLICKED,
                                     (void *) (intptr_t) i);
                 lv_obj_t * ul = lv_label_create(un);
-                lv_label_set_text(ul, "卸载");
+                lv_label_set_text(ul, TR("卸载"));
                 lv_obj_set_style_text_font(ul, g_font_18 ? g_font_18 : g_font_14, 0);
-                lv_obj_set_style_text_color(ul, lv_color_hex(0xB3261E), 0);
+                lv_obj_set_style_text_color(ul, lv_color_hex(ST_ERR_FG()), 0);
                 lv_obj_center(ul);
 
                 lv_obj_t * ap = make_obj(card, 326, 140, 92, 40);
                 lv_obj_add_flag(ap, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(ap, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(ap, lv_color_hex(0x6750A4), 0);
+                lv_obj_set_style_bg_color(ap, lv_color_hex(ST_PRI()), 0);
                 lv_obj_set_style_bg_opa(ap, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(ap, 20, 0);
                 lv_obj_add_event_cb(ap, has_update ? card_install_pack_cb : card_apply_pack_cb,
                                     LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
                 lv_obj_t * al = lv_label_create(ap);
-                lv_label_set_text(al, has_update ? "更新" : "应用");
+                lv_label_set_text(al, TR(has_update ? "更新" : "应用主题"));
                 lv_obj_set_style_text_font(al, g_font_18 ? g_font_18 : g_font_14, 0);
                 lv_obj_set_style_text_color(al, lv_color_white(), 0);
                 lv_obj_center(al);
@@ -1737,38 +1900,38 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
                 lv_obj_t * up = make_obj(card, 326, 140, 92, 40);
                 lv_obj_add_flag(up, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(up, LV_OBJ_FLAG_GESTURE_BUBBLE);
-                lv_obj_set_style_bg_color(up, lv_color_hex(0x6750A4), 0);
+                lv_obj_set_style_bg_color(up, lv_color_hex(ST_PRI()), 0);
                 lv_obj_set_style_bg_opa(up, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(up, 20, 0);
                 lv_obj_add_event_cb(up, card_install_pack_cb, LV_EVENT_SHORT_CLICKED,
                                     (void *) (intptr_t) i);
                 lv_obj_t * al = lv_label_create(up);
-                lv_label_set_text(al, "更新");
+                lv_label_set_text(al, TR("更新"));
                 lv_obj_set_style_text_font(al, g_font_18 ? g_font_18 : g_font_14, 0);
                 lv_obj_set_style_text_color(al, lv_color_white(), 0);
                 lv_obj_center(al);
             } else {
                 lv_obj_t * pill = make_obj(card, 326, 140, 92, 40);
-                lv_obj_set_style_bg_color(pill, lv_color_hex(0xE8DEF8), 0);
+                lv_obj_set_style_bg_color(pill, lv_color_hex(ST_SEL()), 0);
                 lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
                 lv_obj_set_style_radius(pill, 20, 0);
                 lv_obj_t * pl = lv_label_create(pill);
-                lv_label_set_text(pl, "使用中");
+                lv_label_set_text(pl, TR("使用中"));
                 lv_obj_set_style_text_font(pl, g_font_18 ? g_font_18 : g_font_14, 0);
-                lv_obj_set_style_text_color(pl, lv_color_hex(0x4F378B), 0);
+                lv_obj_set_style_text_color(pl, lv_color_hex(ST_ACC()), 0);
                 lv_obj_center(pl);
             }
         } else {
             lv_obj_t * ins = make_obj(card, 316, 140, 102, 40);
             lv_obj_add_flag(ins, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(ins, LV_OBJ_FLAG_GESTURE_BUBBLE);
-            lv_obj_set_style_bg_color(ins, lv_color_hex(0x6750A4), 0);
+            lv_obj_set_style_bg_color(ins, lv_color_hex(ST_PRI()), 0);
             lv_obj_set_style_bg_opa(ins, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(ins, 20, 0);
             lv_obj_add_event_cb(ins, card_install_pack_cb, LV_EVENT_SHORT_CLICKED,
                                 (void *) (intptr_t) i);
             lv_obj_t * il = lv_label_create(ins);
-            lv_label_set_text(il, "安装");
+            lv_label_set_text(il, TR("安装"));
             lv_obj_set_style_text_font(il, g_font_18 ? g_font_18 : g_font_14, 0);
             lv_obj_set_style_text_color(il, lv_color_white(), 0);
             lv_obj_center(il);
@@ -1777,12 +1940,12 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
         y += 208;
     }
 
-    make_obj(g_list, 0, y, 1, 96);
+    make_obj(g_list, 0, y, 1, 130);
 }
 
 static void render_options_tab(const store_entry_t * apps, int n_apps,
                                const store_pack_entry_t * packs, int n_packs,
-                               bool busy_inst, int inst_step, int inst_total,
+                               bool busy_inst, uint64_t inst_done_b, uint64_t inst_total_b,
                                const char * inst_status)
 {
     int y = 6;
@@ -1790,47 +1953,47 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
 
     /* ---- Section 1: 更新管理 ---- */
     lv_obj_t * s1 = lv_label_create(g_list);
-    lv_label_set_text(s1, "更新管理");
+    lv_label_set_text(s1, TR("更新管理"));
     lv_obj_set_style_text_font(s1, g_font_14, 0);
-    lv_obj_set_style_text_color(s1, lv_color_hex(0x6E6A78), 0);
+    lv_obj_set_style_text_color(s1, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(s1, 28, y);
     y += 28;
 
     lv_obj_t * ucard = make_obj(g_list, 22, y, 436, busy_inst ? 114 : 92);
-    lv_obj_set_style_bg_color(ucard, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(ucard, lv_color_hex(ST_CARD()), 0);
     lv_obj_set_style_bg_opa(ucard, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(ucard, 24, 0);
 
     lv_obj_t * ut = lv_label_create(ucard);
     if (upd_cnt > 0)
-        lv_label_set_text_fmt(ut, "发现 %d 项可用更新", upd_cnt);
+        lv_label_set_text_fmt(ut, TR("发现 %d 项可用更新"), upd_cnt);
     else
-        lv_label_set_text(ut, "所有内容均为最新");
+        lv_label_set_text(ut, TR("所有内容均为最新"));
     lv_obj_set_style_text_font(ut, g_font_24 ? g_font_24 : g_font_18, 0);
-    lv_obj_set_style_text_color(ut, lv_color_hex(upd_cnt > 0 ? 0x6750A4 : 0x1C1B1F), 0);
+    lv_obj_set_style_text_color(ut, lv_color_hex(upd_cnt > 0 ? ST_ACC() : ST_INK()), 0);
     lv_obj_set_pos(ut, 20, 18);
 
     lv_obj_t * us = lv_label_create(ucard);
-    lv_label_set_text(us, upd_cnt > 0 ? "点击右侧按钮可一键更新" : "已检查商店应用与图标主题包");
+    lv_label_set_text(us, upd_cnt > 0 ? TR("点击右侧按钮可一键更新") : TR("已检查商店应用与图标主题包"));
     lv_obj_set_style_text_font(us, g_font_12 ? g_font_12 : g_font_14, 0);
-    lv_obj_set_style_text_color(us, lv_color_hex(0x746F80), 0);
+    lv_obj_set_style_text_color(us, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(us, 20, 54);
 
     if (busy_inst) {
-        render_progress_bar(ucard, 76, inst_step, inst_total, inst_status);
+        render_progress_bar(ucard, 76, inst_done_b, inst_total_b, inst_status);
     } else {
         lv_obj_t * ubtn = make_obj(ucard, 314, 26, 104, 40);
         lv_obj_add_flag(ubtn, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(ubtn, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(ubtn, lv_color_hex(upd_cnt > 0 ? 0x6750A4 : 0xEFEAF8), 0);
+        lv_obj_set_style_bg_color(ubtn, lv_color_hex(upd_cnt > 0 ? ST_PRI() : ST_SURF()), 0);
         lv_obj_set_style_bg_opa(ubtn, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(ubtn, 20, 0);
         lv_obj_add_event_cb(ubtn, upd_cnt > 0 ? update_all_cb : refresh_btn_cb,
                             LV_EVENT_SHORT_CLICKED, NULL);
         lv_obj_t * ubl = lv_label_create(ubtn);
-        lv_label_set_text(ubl, upd_cnt > 0 ? "全部更新" : "检查更新");
+        lv_label_set_text(ubl, TR(upd_cnt > 0 ? "全部更新" : "检查更新"));
         lv_obj_set_style_text_font(ubl, g_font_14, 0);
-        lv_obj_set_style_text_color(ubl, lv_color_hex(upd_cnt > 0 ? 0xFFFFFF : 0x4F378B), 0);
+        lv_obj_set_style_text_color(ubl, lv_color_hex(upd_cnt > 0 ? 0xFFFFFF : ST_ACC()), 0);
         lv_obj_center(ubl);
     }
     y += (busy_inst ? 126 : 104);
@@ -1841,28 +2004,28 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
         if (idx < 0 || !g_apps[idx].version[0] ||
             strcmp(g_apps[idx].version, apps[i].version) == 0) continue;
         lv_obj_t * row = make_obj(g_list, 22, y, 436, 68);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0xF3EDFA), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD_ACT()), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 20, 0);
         lv_obj_t * nm = lv_label_create(row);
         lv_label_set_text(nm, apps[i].name);
         lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(nm, lv_color_hex(0x1C1B1F), 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(nm, 20, 12);
         lv_obj_t * vl = lv_label_create(row);
         lv_label_set_text_fmt(vl, "v%s → v%s", g_apps[idx].version, apps[i].version);
         lv_obj_set_style_text_font(vl, g_font_12 ? g_font_12 : g_font_14, 0);
-        lv_obj_set_style_text_color(vl, lv_color_hex(0x6750A4), 0);
+        lv_obj_set_style_text_color(vl, lv_color_hex(ST_ACC()), 0);
         lv_obj_set_pos(vl, 20, 40);
 
         lv_obj_t * btn = make_obj(row, 336, 15, 82, 38);
         lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x6750A4), 0);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(ST_PRI()), 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(btn, 19, 0);
         lv_obj_add_event_cb(btn, card_install_app_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * bl = lv_label_create(btn);
-        lv_label_set_text(bl, "更新");
+        lv_label_set_text(bl, TR("更新"));
         lv_obj_set_style_text_font(bl, g_font_14, 0);
         lv_obj_set_style_text_color(bl, lv_color_white(), 0);
         lv_obj_center(bl);
@@ -1874,28 +2037,28 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
         if (!read_installed_pack_meta(packs[i].id, pnm, sizeof(pnm), pver, sizeof(pver)) ||
             !pver[0] || strcmp(pver, packs[i].version) == 0) continue;
         lv_obj_t * row = make_obj(g_list, 22, y, 436, 68);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0xF3EDFA), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD_ACT()), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 20, 0);
         lv_obj_t * nm = lv_label_create(row);
         lv_label_set_text(nm, packs[i].name);
         lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(nm, lv_color_hex(0x1C1B1F), 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(nm, 20, 12);
         lv_obj_t * vl = lv_label_create(row);
-        lv_label_set_text_fmt(vl, "图标包  v%s → v%s", pver, packs[i].version);
+        lv_label_set_text_fmt(vl, "%s  v%s → v%s", TR("图标包"), pver, packs[i].version);
         lv_obj_set_style_text_font(vl, g_font_12 ? g_font_12 : g_font_14, 0);
-        lv_obj_set_style_text_color(vl, lv_color_hex(0x6750A4), 0);
+        lv_obj_set_style_text_color(vl, lv_color_hex(ST_ACC()), 0);
         lv_obj_set_pos(vl, 20, 40);
 
         lv_obj_t * btn = make_obj(row, 336, 15, 82, 38);
         lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x6750A4), 0);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(ST_PRI()), 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(btn, 19, 0);
         lv_obj_add_event_cb(btn, card_install_pack_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * bl = lv_label_create(btn);
-        lv_label_set_text(bl, "更新");
+        lv_label_set_text(bl, TR("更新"));
         lv_obj_set_style_text_font(bl, g_font_14, 0);
         lv_obj_set_style_text_color(bl, lv_color_white(), 0);
         lv_obj_center(bl);
@@ -1905,15 +2068,15 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     /* ---- Section 2: 自动更新与下载源 ---- */
     y += 6;
     lv_obj_t * s2 = lv_label_create(g_list);
-    lv_label_set_text(s2, "检查与网络");
+    lv_label_set_text(s2, TR("检查与网络"));
     lv_obj_set_style_text_font(s2, g_font_14, 0);
-    lv_obj_set_style_text_color(s2, lv_color_hex(0x6E6A78), 0);
+    lv_obj_set_style_text_color(s2, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(s2, 28, y);
     y += 28;
 
     bool auto_chk = shelf_ui_store_auto_check();
     lv_obj_t * sw_card = make_obj(g_list, 22, y, 436, 74);
-    lv_obj_set_style_bg_color(sw_card, lv_color_hex(0xFAF9FC), 0);
+    lv_obj_set_style_bg_color(sw_card, lv_color_hex(ST_CARD()), 0);
     lv_obj_set_style_bg_opa(sw_card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(sw_card, 24, 0);
     lv_obj_add_flag(sw_card, LV_OBJ_FLAG_CLICKABLE);
@@ -1921,13 +2084,13 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     lv_obj_add_event_cb(sw_card, auto_check_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * sw_t = lv_label_create(sw_card);
-    lv_label_set_text(sw_t, "自动检查更新");
+    lv_label_set_text(sw_t, TR("自动检查更新"));
     lv_obj_set_style_text_font(sw_t, g_font_24 ? g_font_24 : g_font_18, 0);
-    lv_obj_set_style_text_color(sw_t, lv_color_hex(0x1C1B1F), 0);
+    lv_obj_set_style_text_color(sw_t, lv_color_hex(ST_INK()), 0);
     lv_obj_set_pos(sw_t, 22, 21);
 
     lv_obj_t * track = make_obj(sw_card, 362, 21, 52, 32);
-    lv_obj_set_style_bg_color(track, lv_color_hex(auto_chk ? 0x6750A4 : 0xE6E0EC), 0);
+    lv_obj_set_style_bg_color(track, lv_color_hex(auto_chk ? ST_PRI() : LIGHT_SWITCH_OFF), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(track, 16, 0);
     lv_obj_set_style_border_width(track, auto_chk ? 0 : 2, 0);
@@ -1940,45 +2103,19 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     y += 82;
 
     lv_obj_t * sw_note = lv_label_create(g_list);
-    lv_label_set_text(sw_note, "开启后，每次进入应用市场时自动联网检查应用与图标包更新。");
+    lv_label_set_text(sw_note, TR("开启后，每次进入应用市场时自动联网检查应用与图标包更新。"));
     lv_obj_set_style_text_font(sw_note, g_font_12 ? g_font_12 : g_font_14, 0);
     lv_label_set_long_mode(sw_note, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(sw_note, lv_color_hex(0x7A7487), 0);
+    lv_obj_set_style_text_color(sw_note, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(sw_note, 28, y);
     lv_obj_set_width(sw_note, 424);
-    y += 38;
-
-    lv_obj_t * px_card = make_obj(g_list, 22, y, 436, 68);
-    lv_obj_set_style_bg_color(px_card, lv_color_hex(0xFAF9FC), 0);
-    lv_obj_set_style_bg_opa(px_card, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(px_card, 22, 0);
-    lv_obj_add_flag(px_card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(px_card, proxy_row_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * pxt = lv_label_create(px_card);
-    lv_label_set_text(pxt, "GitHub 加速代理");
-    lv_obj_set_style_text_font(pxt, g_font_18 ? g_font_18 : g_font_14, 0);
-    lv_obj_set_style_text_color(pxt, lv_color_hex(0x1C1B1F), 0);
-    lv_obj_set_pos(pxt, 22, 22);
-    lv_obj_t * pxv = lv_label_create(px_card);
-    lv_label_set_text(pxv, shelf_ui_gh_proxy_enabled()
-        ? shelf_ui_gh_proxy_label(shelf_ui_gh_proxy_mode()) : "直连");
-    lv_obj_set_style_text_font(pxv, g_font_14, 0);
-    lv_obj_set_style_text_color(pxv, lv_color_hex(0x6750A4), 0);
-    lv_obj_set_style_text_align(pxv, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(pxv, 220, 24);
-    lv_obj_set_width(pxv, 168);
-    lv_obj_t * pxch = shelf_icon_create(px_card, "chevron_right", 396, 22, 24);
-    if (pxch) {
-        lv_obj_set_style_image_recolor(pxch, lv_color_hex(0x7A7487), 0);
-        lv_obj_set_style_image_recolor_opa(pxch, LV_OPA_COVER, 0);
-    }
-    y += 84;
+    y += 46;
 
     /* ---- Section 3: 卸载管理 ---- */
     lv_obj_t * s3 = lv_label_create(g_list);
-    lv_label_set_text(s3, "卸载管理");
+    lv_label_set_text(s3, TR("卸载管理"));
     lv_obj_set_style_text_font(s3, g_font_14, 0);
-    lv_obj_set_style_text_color(s3, lv_color_hex(0x6E6A78), 0);
+    lv_obj_set_style_text_color(s3, lv_color_hex(ST_MUTED()), 0);
     lv_obj_set_pos(s3, 28, y);
     y += 28;
 
@@ -1988,7 +2125,7 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
         bool is_mini = (g_apps[i].type == SHELF_APP_TYPE_MINIAPP);
 
         lv_obj_t * row = make_obj(g_list, 22, y, 436, 72);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0xFAF9FC), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD()), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 22, 0);
 
@@ -2006,32 +2143,32 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
         }
 
         lv_obj_t * nm = lv_label_create(row);
-        lv_label_set_text(nm, g_apps[i].name);
+        lv_label_set_text(nm, shelf_i18n_app_name(g_apps[i].id, g_apps[i].name));
         lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
-        lv_obj_set_style_text_color(nm, lv_color_hex(0x1C1B1F), 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(nm, 72, 13);
 
         lv_obj_t * meta = lv_label_create(row);
         char mb[64];
         snprintf(mb, sizeof(mb), "%s  %s%s",
-                 is_mini ? "Mini-App" : "原生应用",
+                 is_mini ? "Mini-App" : TR("原生应用"),
                  g_apps[i].version[0] ? "v" : "",
                  g_apps[i].version[0] ? g_apps[i].version : "");
         lv_label_set_text(meta, mb);
         lv_obj_set_style_text_font(meta, g_font_12 ? g_font_12 : g_font_14, 0);
-        lv_obj_set_style_text_color(meta, lv_color_hex(0x7A7487), 0);
+        lv_obj_set_style_text_color(meta, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_pos(meta, 72, 41);
 
         lv_obj_t * un = make_obj(row, 338, 17, 82, 38);
         lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(un, lv_color_hex(0xFCE8E6), 0);
+        lv_obj_set_style_bg_color(un, lv_color_hex(ST_ERR_BG()), 0);
         lv_obj_set_style_bg_opa(un, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(un, 19, 0);
         lv_obj_add_event_cb(un, opt_uninstall_app_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * ul = lv_label_create(un);
-        lv_label_set_text(ul, "卸载");
+        lv_label_set_text(ul, TR("卸载"));
         lv_obj_set_style_text_font(ul, g_font_14, 0);
-        lv_obj_set_style_text_color(ul, lv_color_hex(0xB3261E), 0);
+        lv_obj_set_style_text_color(ul, lv_color_hex(ST_ERR_FG()), 0);
         lv_obj_center(ul);
 
         y += 82;
@@ -2055,45 +2192,45 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
             snprintf(g_opt_pack_names[idx], sizeof(g_opt_pack_names[idx]), "%s", pnm);
 
             lv_obj_t * row = make_obj(g_list, 22, y, 436, 72);
-            lv_obj_set_style_bg_color(row, lv_color_hex(0xFAF9FC), 0);
+            lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD()), 0);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(row, 22, 0);
 
             lv_obj_t * ic = make_obj(row, 16, 14, 44, 44);
-            lv_obj_set_style_bg_color(ic, lv_color_hex(0xE8DEF8), 0);
+            lv_obj_set_style_bg_color(ic, lv_color_hex(ST_SEL()), 0);
             lv_obj_set_style_bg_opa(ic, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(ic, 12, 0);
             lv_obj_t * pic = shelf_icon_create(ic, "palette", 10, 10, 24);
             if (pic) {
-                lv_obj_set_style_image_recolor(pic, lv_color_hex(0x6750A4), 0);
+                lv_obj_set_style_image_recolor(pic, lv_color_hex(ST_PRI()), 0);
                 lv_obj_set_style_image_recolor_opa(pic, LV_OPA_COVER, 0);
             }
 
             lv_obj_t * nm = lv_label_create(row);
             lv_label_set_text(nm, pnm);
             lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
-            lv_obj_set_style_text_color(nm, lv_color_hex(0x1C1B1F), 0);
+            lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
             lv_obj_set_pos(nm, 72, 13);
 
             lv_obj_t * meta = lv_label_create(row);
             char mb[64];
-            snprintf(mb, sizeof(mb), "图标包  %s%s", pver[0] ? "v" : "", pver);
+            snprintf(mb, sizeof(mb), "%s  %s%s", TR("图标包"), pver[0] ? "v" : "", pver);
             lv_label_set_text(meta, mb);
             lv_obj_set_style_text_font(meta, g_font_12 ? g_font_12 : g_font_14, 0);
-            lv_obj_set_style_text_color(meta, lv_color_hex(0x7A7487), 0);
+            lv_obj_set_style_text_color(meta, lv_color_hex(ST_MUTED()), 0);
             lv_obj_set_pos(meta, 72, 41);
 
             lv_obj_t * un = make_obj(row, 338, 17, 82, 38);
             lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_bg_color(un, lv_color_hex(0xFCE8E6), 0);
+            lv_obj_set_style_bg_color(un, lv_color_hex(ST_ERR_BG()), 0);
             lv_obj_set_style_bg_opa(un, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(un, 19, 0);
             lv_obj_add_event_cb(un, opt_uninstall_pack_cb, LV_EVENT_SHORT_CLICKED,
                                 (void *) (intptr_t) idx);
             lv_obj_t * ul = lv_label_create(un);
-            lv_label_set_text(ul, "卸载");
+            lv_label_set_text(ul, TR("卸载"));
             lv_obj_set_style_text_font(ul, g_font_14, 0);
-            lv_obj_set_style_text_color(ul, lv_color_hex(0xB3261E), 0);
+            lv_obj_set_style_text_color(ul, lv_color_hex(ST_ERR_FG()), 0);
             lv_obj_center(ul);
 
             y += 82;
@@ -2104,16 +2241,16 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
 
     if (removable_shown == 0) {
         lv_obj_t * emp = lv_label_create(g_list);
-        lv_label_set_text(emp, "暂无可卸载的扩展应用或图标包");
+        lv_label_set_text(emp, TR("暂无可卸载的扩展应用或图标包"));
         lv_obj_set_style_text_font(emp, g_font_14, 0);
-        lv_obj_set_style_text_color(emp, lv_color_hex(0x888296), 0);
+        lv_obj_set_style_text_color(emp, lv_color_hex(ST_MUTED()), 0);
         lv_obj_set_style_text_align(emp, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(emp, 24, y + 18);
         lv_obj_set_width(emp, 432);
         y += 64;
     }
 
-    make_obj(g_list, 0, y, 1, 96);
+    make_obj(g_list, 0, y, 1, 130);
 }
 
 /* ---------------- Master UI Render ---------------- */
@@ -2129,7 +2266,7 @@ static void render_store_ui(void)
     char err[192] = "";
     bool busy_inst = false, inst_is_pack = false;
     char inst_id[33] = "";
-    int inst_step = 0, inst_total = 1;
+    uint64_t inst_done_b = 0, inst_total_b = 1;
     char inst_status[96] = "";
 
     pthread_mutex_lock(&g_lock);
@@ -2142,61 +2279,38 @@ static void render_store_ui(void)
     busy_inst = g_busy_install;
     inst_is_pack = g_install_is_pack;
     snprintf(inst_id, sizeof(inst_id), "%s", g_install_id);
-    inst_step = g_install_step;
-    inst_total = g_install_total > 0 ? g_install_total : 1;
+    inst_done_b = g_install_done_bytes;
+    inst_total_b = g_install_total_bytes > 0 ? g_install_total_bytes : 1;
     snprintf(inst_status, sizeof(inst_status), "%s", g_install_status);
     g_ui_rendered_seq = g_state_seq;
     pthread_mutex_unlock(&g_lock);
 
-    /* Header title & subtitle per tab */
+    /* Big title per tab — clean whitespace below, matching Gallery/Video/PyMO */
     if (g_title_lbl) {
         static const char * const k_titles[3] = { "应用市场", "个性化", "选项" };
-        lv_label_set_text(g_title_lbl, k_titles[g_cur_tab]);
-    }
-    if (g_sub_lbl) {
-        if (g_cur_tab == STORE_TAB_APPS) {
-            if (shelf_ui_gh_proxy_enabled()) {
-                lv_label_set_text_fmt(g_sub_lbl, "GitHub 代理：%s",
-                                      shelf_ui_gh_proxy_label(shelf_ui_gh_proxy_mode()));
-                lv_obj_set_style_text_color(g_sub_lbl, lv_color_hex(0x6750A4), 0);
-            } else {
-                lv_label_set_text(g_sub_lbl, "GitHub 直连 · 扩展应用与原生工具");
-                lv_obj_set_style_text_color(g_sub_lbl, lv_color_hex(0x6E6A78), 0);
-            }
-        } else if (g_cur_tab == STORE_TAB_PERS) {
-            lv_label_set_text(g_sub_lbl, "桌面图标主题 · 安装后可一键应用");
-            lv_obj_set_style_text_color(g_sub_lbl, lv_color_hex(0x6E6A78), 0);
-        } else {
-            lv_label_set_text(g_sub_lbl, "更新检查与已安装项目管理");
-            lv_obj_set_style_text_color(g_sub_lbl, lv_color_hex(0x6E6A78), 0);
-        }
+        lv_label_set_text(g_title_lbl, TR(k_titles[g_cur_tab]));
     }
 
-    /* Top-right Refresh / Spinner */
+    /* Top-right circular Refresh button (Wi-Fi Settings gear style) */
     if (g_refresh_wrap) {
         lv_obj_clean(g_refresh_wrap);
         if (loading) {
             lv_obj_t * sp = lv_spinner_create(g_refresh_wrap);
             lv_spinner_set_anim_params(sp, 900, 240);
-            lv_obj_set_size(sp, 30, 30);
+            lv_obj_set_size(sp, 28, 28);
             lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
             lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
-            lv_obj_set_style_arc_color(sp, lv_color_hex(0xE8DEF8), LV_PART_MAIN);
-            lv_obj_set_style_arc_color(sp, lv_color_hex(0x6750A4), LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(sp, lv_color_hex(ST_SEL()), LV_PART_MAIN);
+            lv_obj_set_style_arc_color(sp, lv_color_hex(ST_PRI()), LV_PART_INDICATOR);
             lv_obj_center(sp);
         } else {
-            lv_obj_t * btn = make_obj(g_refresh_wrap, 0, 0, 86, 40);
+            lv_obj_t * btn = make_obj(g_refresh_wrap, 0, 0, 48, 48);
             lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_clear_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
-            lv_obj_set_style_bg_color(btn, lv_color_hex(0xF3EFF8), 0);
-            lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(btn, 20, 0);
+            light_surface(btn, LIGHT_SURFACE, 24);
+            lv_obj_set_style_bg_color(btn, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
             lv_obj_add_event_cb(btn, refresh_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
-            lv_obj_t * rl = lv_label_create(btn);
-            lv_label_set_text(rl, "刷新");
-            lv_obj_set_style_text_font(rl, g_font_18 ? g_font_18 : g_font_14, 0);
-            lv_obj_set_style_text_color(rl, lv_color_hex(0x6750A4), 0);
-            lv_obj_center(rl);
+            light_icon(btn, "refresh", 12, 12, 24);
         }
     }
 
@@ -2204,39 +2318,37 @@ static void render_store_ui(void)
     if (g_filter_row) {
         if (g_cur_tab == STORE_TAB_APPS) {
             lv_obj_remove_flag(g_filter_row, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(g_list, 0, 192);
-            lv_obj_set_size(g_list, SHELF_W, SHELF_H - 192);
+            lv_obj_set_pos(g_list, 0, 204);
+            lv_obj_set_size(g_list, SHELF_W, SHELF_H - 204);
         } else {
             lv_obj_add_flag(g_filter_row, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(g_list, 0, 142);
-            lv_obj_set_size(g_list, SHELF_W, SHELF_H - 142);
+            lv_obj_set_pos(g_list, 0, 154);
+            lv_obj_set_size(g_list, SHELF_W, SHELF_H - 154);
         }
     }
     for (int i = 0; i < 4; i++) {
         if (!g_filter_btns[i]) continue;
         bool act = (i == g_filter_idx);
         lv_obj_set_style_bg_color(g_filter_btns[i],
-            lv_color_hex(act ? 0x6750A4 : 0xF3EFF8), 0);
+            lv_color_hex(act ? ST_PRI() : ST_SURF()), 0);
         lv_obj_t * l = lv_obj_get_child(g_filter_btns[i], 0);
-        if (l) lv_obj_set_style_text_color(l, lv_color_hex(act ? 0xFFFFFF : 0x49454F), 0);
+        if (l) lv_obj_set_style_text_color(l, lv_color_hex(act ? 0xFFFFFF : ST_SUB()), 0);
     }
 
-    /* Bottom 3-Bar Navigation Pill Active States */
+    /* Bottom 3-Bar Navigation Pill Active States (Gallery/Music M3 style) */
     int upd_cnt = count_available_updates(app_snap, app_cnt, pack_snap, pack_cnt);
     for (int i = 0; i < 3; i++) {
         bool act = (i == g_cur_tab);
         if (g_nav_pills[i]) {
-            lv_obj_set_style_bg_color(g_nav_pills[i], lv_color_hex(0xE8DEF8), 0);
+            lv_obj_set_style_bg_color(g_nav_pills[i], lv_color_hex(LIGHT_SELECTED), 0);
             lv_obj_set_style_bg_opa(g_nav_pills[i], act ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         }
         if (g_nav_icons[i]) {
-            lv_obj_set_style_image_recolor(g_nav_icons[i],
-                lv_color_hex(act ? 0x6750A4 : 0x625B71), 0);
+            lv_obj_set_style_image_recolor(g_nav_icons[i], lv_color_hex(LIGHT_INK), 0);
             lv_obj_set_style_image_recolor_opa(g_nav_icons[i], LV_OPA_COVER, 0);
         }
         if (g_nav_labels[i]) {
-            lv_obj_set_style_text_color(g_nav_labels[i],
-                lv_color_hex(act ? 0x6750A4 : 0x625B71), 0);
+            lv_obj_set_style_text_color(g_nav_labels[i], lv_color_hex(LIGHT_INK), 0);
         }
     }
     if (g_nav_opt_badge) {
@@ -2251,14 +2363,14 @@ static void render_store_ui(void)
     if (g_cur_tab == STORE_TAB_APPS) {
         render_apps_tab(app_snap, app_cnt, loading, err,
                         busy_inst, inst_is_pack, inst_id,
-                        inst_step, inst_total, inst_status);
+                        inst_done_b, inst_total_b, inst_status);
     } else if (g_cur_tab == STORE_TAB_PERS) {
         render_personalize_tab(pack_snap, pack_cnt, loading, err,
                                busy_inst, inst_is_pack, inst_id,
-                               inst_step, inst_total, inst_status);
+                               inst_done_b, inst_total_b, inst_status);
     } else {
         render_options_tab(app_snap, app_cnt, pack_snap, pack_cnt,
-                           busy_inst, inst_step, inst_total, inst_status);
+                           busy_inst, inst_done_b, inst_total_b, inst_status);
     }
 
     if (g_nav_bar) lv_obj_move_foreground(g_nav_bar);
@@ -2292,24 +2404,12 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     g_root = make_obj(parent, 0, 0, SHELF_W, SHELF_H);
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(g_root, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
+    light_page(g_root);
 
-    g_title_lbl = lv_label_create(g_root);
-    lv_label_set_text(g_title_lbl, "应用市场");
-    lv_obj_set_style_text_font(g_title_lbl, g_font_40 ? g_font_40 : g_font_30, 0);
-    lv_obj_set_style_text_color(g_title_lbl, lv_color_hex(0x1C1B1F), 0);
-    lv_obj_set_pos(g_title_lbl, 24, 54);
+    g_title_lbl = light_title(g_root, "应用市场", 77);
+    g_refresh_wrap = make_obj(g_root, 414, 84, 48, 48);
 
-    g_refresh_wrap = make_obj(g_root, 370, 60, 86, 40);
-
-    g_sub_lbl = lv_label_create(g_root);
-    lv_obj_set_style_text_font(g_sub_lbl, g_font_14, 0);
-    lv_label_set_long_mode(g_sub_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(g_sub_lbl, 24, 110);
-    lv_obj_set_width(g_sub_lbl, 432);
-
-    g_filter_row = make_obj(g_root, 0, 142, SHELF_W, 44);
+    g_filter_row = make_obj(g_root, 0, 150, SHELF_W, 44);
     static const char * const k_filters[4] = {"全部", "已安装", "Mini-App", "原生应用"};
     static const int k_fw[4] = {78, 92, 112, 112};
     int fx = 22;
@@ -2321,59 +2421,61 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_set_style_radius(b, 19, 0);
         lv_obj_add_event_cb(b, filter_btn_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * bl = lv_label_create(b);
-        lv_label_set_text(bl, k_filters[i]);
+        lv_label_set_text(bl, TR(k_filters[i]));
         lv_obj_set_style_text_font(bl, g_font_14, 0);
         lv_obj_center(bl);
         g_filter_btns[i] = b;
         fx += k_fw[i] + 10;
     }
 
-    g_list = make_obj(g_root, 0, 192, SHELF_W, SHELF_H - 192);
-    lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLLABLE);
+    /* IMPORTANT: g_list MUST keep LV_OBJ_FLAG_CLICKABLE so LVGL dispatches
+     * vertical drag gestures to scroll it cleanly! */
+    g_list = lv_obj_create(g_root);
+    lv_obj_remove_style_all(g_list);
+    lv_obj_set_pos(g_list, 0, 204);
+    lv_obj_set_size(g_list, SHELF_W, SHELF_H - 204);
+    lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(g_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
 
-    /* Floating M3 3-Bar Bottom Navigation Pill */
-    g_nav_bar = make_obj(g_root, 22, 706, 436, 64);
+    /* Floating M3 3-Bar Bottom Navigation Pill matching Gallery/Video/Music */
+    g_nav_bar = make_obj(g_root, 64, 676, 352, 80);
     lv_obj_add_flag(g_nav_bar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_nav_bar, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_color(g_nav_bar, lv_color_hex(0xF4F0FA), 0);
-    lv_obj_set_style_bg_opa(g_nav_bar, 246, 0);
-    lv_obj_set_style_radius(g_nav_bar, 32, 0);
-    lv_obj_set_style_border_width(g_nav_bar, 1, 0);
-    lv_obj_set_style_border_color(g_nav_bar, lv_color_hex(0xE6DEF2), 0);
-    lv_obj_set_style_shadow_width(g_nav_bar, 20, 0);
-    lv_obj_set_style_shadow_color(g_nav_bar, lv_color_hex(0x1C1B1F), 0);
-    lv_obj_set_style_shadow_opa(g_nav_bar, 28, 0);
-    lv_obj_set_style_shadow_offset_y(g_nav_bar, 4, 0);
+    light_surface(g_nav_bar, LIGHT_SURFACE, 40);
+    lv_obj_set_style_shadow_width(g_nav_bar, 16, 0);
+    lv_obj_set_style_shadow_color(g_nav_bar, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_shadow_opa(g_nav_bar, 22, 0);
+    lv_obj_set_style_shadow_ofs_y(g_nav_bar, 4, 0);
 
     static const char * const k_nav_lbls[3] = { "应用", "个性化", "选项" };
     static const char * const k_nav_ics[3]  = { "explore", "palette", "tune" };
     for (int i = 0; i < 3; i++) {
-        int tx = 8 + i * 140;
-        lv_obj_t * tab = make_obj(g_nav_bar, tx, 4, 140, 56);
+        int tx = 8 + i * 112;
+        lv_obj_t * tab = make_obj(g_nav_bar, tx, 0, 112, 80);
         lv_obj_add_flag(tab, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(tab, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(tab, nav_tab_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
 
-        lv_obj_t * pill = make_obj(tab, 32, 4, 76, 30);
-        lv_obj_set_style_radius(pill, 15, 0);
+        lv_obj_t * pill = make_obj(tab, 24, 12, 64, 32);
+        lv_obj_set_style_radius(pill, 16, 0);
         g_nav_pills[i] = pill;
 
-        lv_obj_t * ic = shelf_icon_create(pill, k_nav_ics[i], 27, 4, 22);
+        lv_obj_t * ic = shelf_icon_create(pill, k_nav_ics[i], 20, 4, 24);
         g_nav_icons[i] = ic;
 
         lv_obj_t * lb = lv_label_create(tab);
-        lv_label_set_text(lb, k_nav_lbls[i]);
+        lv_label_set_text(lb, TR(k_nav_lbls[i]));
         lv_obj_set_style_text_font(lb, g_font_12 ? g_font_12 : g_font_14, 0);
         lv_obj_set_style_text_align(lb, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(lb, 0, 36);
-        lv_obj_set_width(lb, 140);
+        lv_obj_set_pos(lb, 0, 48);
+        lv_obj_set_size(lb, 112, 18);
         g_nav_labels[i] = lb;
 
         if (i == STORE_TAB_OPTS) {
-            g_nav_opt_badge = make_obj(pill, 52, 3, 8, 8);
+            g_nav_opt_badge = make_obj(pill, 46, 3, 8, 8);
             lv_obj_set_style_bg_color(g_nav_opt_badge, lv_color_hex(0xDC362E), 0);
             lv_obj_set_style_bg_opa(g_nav_opt_badge, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(g_nav_opt_badge, 4, 0);
@@ -2422,7 +2524,7 @@ static void store_tick(void)
     if (finished && g_batch_updating) {
         if (!ok_done || !kick_next_batch_update()) {
             g_batch_updating = false;
-            if (ok_done) snprintf(toast_msg, sizeof(toast_msg), "全部更新已完成");
+            if (ok_done) snprintf(toast_msg, sizeof(toast_msg), "%s", TR("全部更新已完成"));
         } else {
             toast_msg[0] = '\0';
         }
@@ -2438,7 +2540,6 @@ static void store_destroy(void)
     free_img_slots();
     g_root = NULL;
     g_title_lbl = NULL;
-    g_sub_lbl = NULL;
     g_refresh_wrap = NULL;
     g_filter_row = NULL;
     g_list = NULL;
@@ -2494,5 +2595,10 @@ void shelf_store_preview_tab(int tab)
     if (tab < 0 || tab > 2) return;
     g_cur_tab = tab;
     if (g_open) render_store_ui();
+}
+
+void shelf_store_preview_scroll(int y)
+{
+    if (g_list) lv_obj_scroll_to_y(g_list, y, LV_ANIM_OFF);
 }
 #endif

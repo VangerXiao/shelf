@@ -17,7 +17,7 @@ static char g_icon_pack[64] = "m3_tonal";
 static int g_drawer_order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 static int g_cc_style = SHELF_CC_STYLE_MERGED;
 static int g_drawer_active[SHELF_DRAWER_TILE_MAX] = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+    0, 1, 2, 14, 3, 4, 5, 6, 8, 9, 10, 11
 };
 static int g_drawer_active_count = 12;
 static char g_dock_apps[4][32] = { "music", "settings", "files", "clock" };
@@ -48,6 +48,10 @@ static int g_gh_proxy_mode = SHELF_GH_PROXY_JSDELIVR;
 static char g_gh_proxy_custom[192] = "";
 static int g_bg_app_limit = 2;
 static bool g_store_auto_check = true;
+static bool g_dark_mode = false;
+static char g_lang[16] = "zh-CN";
+static unsigned g_ime_mask = (1u << SHELF_IME_EN) | (1u << SHELF_IME_ZH);
+static int g_ime_default = SHELF_IME_EN;
 
 static bool is_valid_order(const int order[8])
 {
@@ -120,6 +124,10 @@ static void save_config(void)
     fprintf(f, "gh_proxy_custom=%s\n", g_gh_proxy_custom);
     fprintf(f, "bg_app_limit=%d\n", g_bg_app_limit);
     fprintf(f, "store_auto_check=%d\n", g_store_auto_check ? 1 : 0);
+    fprintf(f, "dark_mode=%d\n", g_dark_mode ? 1 : 0);
+    fprintf(f, "lang=%s\n", g_lang);
+    fprintf(f, "ime_mask=%u\n", g_ime_mask);
+    fprintf(f, "ime_default=%d\n", g_ime_default);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -265,11 +273,22 @@ void shelf_ui_config_load(void)
         } else if (strncmp(line, "bg_app_limit=", 13) == 0) {
             int v = atoi(line + 13);
             if (v < 0) v = 0;
-            if (v > 4) v = 4;
+            if (v > 8) v = 8;
             g_bg_app_limit = v;
             if (g_bt_lyrics_cache_max > 1000) g_bt_lyrics_cache_max = 1000;
         } else if (strncmp(line, "store_auto_check=", 17) == 0) {
             g_store_auto_check = atoi(line + 17) != 0;
+        } else if (strncmp(line, "dark_mode=", 10) == 0) {
+            g_dark_mode = atoi(line + 10) != 0;
+        } else if (strncmp(line, "lang=", 5) == 0) {
+            if (line[5] && strlen(line + 5) < sizeof(g_lang))
+                snprintf(g_lang, sizeof(g_lang), "%s", line + 5);
+        } else if (strncmp(line, "ime_mask=", 9) == 0) {
+            unsigned m = (unsigned) strtoul(line + 9, NULL, 10) & ((1u << SHELF_IME_COUNT) - 1u);
+            if (m != 0) g_ime_mask = m;
+        } else if (strncmp(line, "ime_default=", 12) == 0) {
+            int v = atoi(line + 12);
+            if (v >= 0 && v < SHELF_IME_COUNT) g_ime_default = v;
         } else if (strncmp(line, "wifi_remember_state=", 20) == 0) {
             g_wifi_remember_state = atoi(line + 20) != 0;
         } else if (strncmp(line, "wifi_enabled_pref=", 18) == 0) {
@@ -771,12 +790,11 @@ void shelf_ui_set_gh_proxy_custom(const char * url)
 const char * shelf_ui_gh_proxy_label(int mode)
 {
     switch (mode) {
-    case SHELF_GH_PROXY_GHPROXY_COM: return "gh-proxy.org";
-    case SHELF_GH_PROXY_GHFAST:      return "fastly.jsdelivr.net";
-    case SHELF_GH_PROXY_GHPROXY_NET: return "gh-proxy.com";
-    case SHELF_GH_PROXY_JSDELIVR:    return "jsDelivr CDN";
+    case SHELF_GH_PROXY_GHPROXY_ORG: return "gh-proxy.org";
+    case SHELF_GH_PROXY_FASTLY_JSD:  return "fastly.jsdelivr.net";
+    case SHELF_GH_PROXY_JSDELIVR:    return "cdn.jsdelivr.net";
     case SHELF_GH_PROXY_CUSTOM:      return "自定义代理";
-    default:                         return "jsDelivr CDN";
+    default:                         return "gh-proxy.org";
     }
 }
 
@@ -793,10 +811,8 @@ static void rewrite_github_for_mode(const char * raw_url, int mode, char * out, 
         return;
     }
 
-    if ((mode == SHELF_GH_PROXY_JSDELIVR || mode == SHELF_GH_PROXY_GHFAST) && is_raw) {
-        /* https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>
-         * -> https://<cdn|fastly>.jsdelivr.net/gh/<owner>/<repo>@<branch>/<path> */
-        const char * host = (mode == SHELF_GH_PROXY_GHFAST) ? "fastly.jsdelivr.net" : "cdn.jsdelivr.net";
+    if ((mode == SHELF_GH_PROXY_JSDELIVR || mode == SHELF_GH_PROXY_FASTLY_JSD) && is_raw) {
+        const char * host = (mode == SHELF_GH_PROXY_FASTLY_JSD) ? "fastly.jsdelivr.net" : "cdn.jsdelivr.net";
         const char * p = raw_url + 34;
         const char * s1 = strchr(p, '/');
         const char * s2 = s1 ? strchr(s1 + 1, '/') : NULL;
@@ -809,9 +825,7 @@ static void rewrite_github_for_mode(const char * raw_url, int mode, char * out, 
     }
 
     const char * prefix = "https://gh-proxy.org/";
-    if (mode == SHELF_GH_PROXY_GHPROXY_NET)
-        prefix = "https://gh-proxy.com/";
-    else if (mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0])
+    if (mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0])
         prefix = g_gh_proxy_custom;
 
     size_t plen = strlen(prefix);
@@ -869,10 +883,9 @@ int shelf_ui_github_url_candidates(const char * raw_url, char out[][768], int ma
 
     /* Ordered healthy mainland-China mirrors fallback */
     static const int k_fallbacks[] = {
-        SHELF_GH_PROXY_GHPROXY_COM,  /* gh-proxy.org */
-        SHELF_GH_PROXY_GHFAST,       /* fastly.jsdelivr.net */
+        SHELF_GH_PROXY_GHPROXY_ORG,  /* gh-proxy.org */
+        SHELF_GH_PROXY_FASTLY_JSD,   /* fastly.jsdelivr.net */
         SHELF_GH_PROXY_JSDELIVR,     /* cdn.jsdelivr.net */
-        SHELF_GH_PROXY_GHPROXY_NET,  /* gh-proxy.com */
     };
     for (size_t i = 0; i < sizeof(k_fallbacks) / sizeof(k_fallbacks[0]); i++) {
         rewrite_github_for_mode(raw_url, k_fallbacks[i], tmp, sizeof(tmp));
@@ -892,7 +905,7 @@ void shelf_ui_set_bg_app_limit(int limit)
 {
     shelf_ui_config_load();
     if (limit < 0) limit = 0;
-    if (limit > 4) limit = 4;
+    if (limit > 8) limit = 8;
     if (g_bg_app_limit == limit) return;
     g_bg_app_limit = limit;
     save_config();
@@ -910,4 +923,84 @@ void shelf_ui_set_store_auto_check(bool on)
     if (g_store_auto_check == on) return;
     g_store_auto_check = on;
     save_config();
+}
+
+bool shelf_ui_dark_mode(void)
+{
+    shelf_ui_config_load();
+    return g_dark_mode;
+}
+
+void shelf_ui_set_dark_mode(bool on)
+{
+    shelf_ui_config_load();
+    if (g_dark_mode == on) return;
+    g_dark_mode = on;
+    save_config();
+}
+
+const char * shelf_ui_lang(void)
+{
+    shelf_ui_config_load();
+    return g_lang;
+}
+
+void shelf_ui_set_lang(const char * code)
+{
+    shelf_ui_config_load();
+    if (!code || !code[0] || strlen(code) >= sizeof(g_lang)) return;
+    if (strcmp(g_lang, code) == 0) return;
+    snprintf(g_lang, sizeof(g_lang), "%s", code);
+    save_config();
+}
+
+unsigned shelf_ui_ime_mask(void)
+{
+    shelf_ui_config_load();
+    if ((g_ime_mask & ((1u << SHELF_IME_COUNT) - 1u)) == 0)
+        g_ime_mask = (1u << SHELF_IME_EN) | (1u << SHELF_IME_ZH);
+    return g_ime_mask;
+}
+
+void shelf_ui_set_ime_mask(unsigned mask)
+{
+    shelf_ui_config_load();
+    mask &= ((1u << SHELF_IME_COUNT) - 1u);
+    if (mask == 0) return; /* At least one input method must stay enabled */
+    bool changed = (g_ime_mask != mask);
+    g_ime_mask = mask;
+    if ((g_ime_mask & (1u << g_ime_default)) == 0) {
+        for (int i = 0; i < SHELF_IME_COUNT; i++) {
+            if (g_ime_mask & (1u << i)) { g_ime_default = i; changed = true; break; }
+        }
+    }
+    if (changed) save_config();
+}
+
+int shelf_ui_ime_default(void)
+{
+    shelf_ui_config_load();
+    unsigned m = shelf_ui_ime_mask();
+    if (g_ime_default < 0 || g_ime_default >= SHELF_IME_COUNT || !(m & (1u << g_ime_default))) {
+        for (int i = 0; i < SHELF_IME_COUNT; i++) {
+            if (m & (1u << i)) { g_ime_default = i; break; }
+        }
+    }
+    return g_ime_default;
+}
+
+void shelf_ui_set_ime_default(int lang)
+{
+    shelf_ui_config_load();
+    if (lang < 0 || lang >= SHELF_IME_COUNT) return;
+    bool changed = false;
+    if (!(g_ime_mask & (1u << lang))) {
+        g_ime_mask |= (1u << lang);
+        changed = true;
+    }
+    if (g_ime_default != lang) {
+        g_ime_default = lang;
+        changed = true;
+    }
+    if (changed) save_config();
 }

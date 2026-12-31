@@ -1097,7 +1097,7 @@ static bool gallery_page_snapshot_begin(void)
         return false;
     lv_obj_set_x(g_content, 0);
     lv_obj_set_y(g_content, 0);
-    lv_obj_set_style_bg_color(g_content, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(g_content, lv_color_hex(LIGHT_BG), 0);
     lv_obj_set_style_bg_opa(g_content, LV_OPA_COVER, 0);
     lv_draw_buf_t * buf = lv_snapshot_take(g_content, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_style_bg_opa(g_content, LV_OPA_TRANSP, 0);
@@ -1410,7 +1410,7 @@ static void gallery_bar_build(lv_obj_t * parent)
         light_icon(pill, icons[i], 20, 4, 24);
         g_bar_pills[i] = pill;
         lv_obj_t * label = lv_label_create(item);
-        lv_label_set_text(label, labels[i]);
+        lv_label_set_text(label, TR(labels[i]));
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         set_font(label, g_font_12);
         lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
@@ -1445,7 +1445,7 @@ static void gallery_create_grid(int y)
 static void gallery_add_empty(const char * text)
 {
     g_empty = lv_label_create(g_content);
-    lv_label_set_text(g_empty, text);
+    lv_label_set_text(g_empty, TR(text));
     set_font(g_empty, g_font_14);
     lv_label_set_long_mode(g_empty, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
@@ -1459,14 +1459,14 @@ static void gallery_build_loading(void)
     g_title = NULL;
     if (g_view == GALLERY_VIEW_HOME) g_title = light_title(g_content, "图库", 77);
     lv_obj_t * l = lv_label_create(g_content);
-    lv_label_set_text(l, "正在加载图库…");
+    lv_label_set_text(l, TR("正在加载图库…"));
     set_font(l, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(l, 0, 340);
     lv_obj_set_size(l, SHELF_W, 32);
     lv_obj_t * sub = lv_label_create(g_content);
-    lv_label_set_text(sub, "正在扫描存储卡中的图片和专辑封面");
+    lv_label_set_text(sub, TR("正在扫描存储卡中的图片和专辑封面"));
     set_font(sub, g_font_14);
     lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
@@ -1594,7 +1594,7 @@ static void gallery_build_settings(void)
 {
     g_title = light_title(g_content, "图库设置", 77);
     lv_obj_t * section = lv_label_create(g_content);
-    lv_label_set_text(section, "扫描");
+    lv_label_set_text(section, TR("扫描"));
     set_font(section, g_font_30);
     lv_obj_set_style_text_color(section, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(section, 28, 233);
@@ -1607,11 +1607,12 @@ static void gallery_build_settings(void)
     lv_obj_add_event_cb(card, settings_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * label = lv_label_create(card);
-    lv_label_set_text(label, "不排除歌曲专辑图片");
+    lv_label_set_text(label, TR("不排除歌曲专辑图片"));
     set_font(label, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(label, 30, 20);
-    lv_obj_set_size(label, 300, 36);
+    lv_obj_set_pos(label, 24, 22);
+    lv_obj_set_size(label, 320, 34);
 
     g_settings_switch = g_obj(card, 360, 22, 52, 32);
     lv_obj_clear_flag(g_settings_switch, LV_OBJ_FLAG_CLICKABLE);
@@ -1629,16 +1630,15 @@ static void gallery_build_settings(void)
 
     lv_obj_t * note = lv_label_create(g_content);
     lv_label_set_text(note,
-        "关闭时，会排除歌曲同名的图片以及同目录的标准专辑封面；"
-        "开启后，这些图片会显示在图库里。");
+        TR("关闭时，会排除歌曲同名的图片以及同目录的标准专辑封面；开启后，这些图片会显示在图库里。"));
     set_font(note, g_font_14);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(note, 34, 369);
-    lv_obj_set_size(note, 412, 70);
+    lv_obj_set_size(note, 412, 76);
 
     lv_obj_t * section2 = lv_label_create(g_content);
-    lv_label_set_text(section2, "显示");
+    lv_label_set_text(section2, TR("显示"));
     set_font(section2, g_font_30);
     lv_obj_set_style_text_color(section2, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(section2, 28, 460);
@@ -1652,11 +1652,12 @@ static void gallery_build_settings(void)
                         LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * label2 = lv_label_create(card2);
-    lv_label_set_text(label2, "显示无法解析的照片");
+    lv_label_set_text(label2, TR("显示无法解析的照片"));
     set_font(label2, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(label2, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_color(label2, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(label2, 30, 20);
-    lv_obj_set_size(label2, 310, 36);
+    lv_obj_set_pos(label2, 24, 22);
+    lv_obj_set_size(label2, 320, 34);
 
     g_settings_switch2 = g_obj(card2, 360, 22, 52, 32);
     lv_obj_clear_flag(g_settings_switch2, LV_OBJ_FLAG_CLICKABLE);
@@ -1673,7 +1674,7 @@ static void gallery_build_settings(void)
     settings_switch_refresh();
 
     lv_obj_t * note2 = lv_label_create(g_content);
-    lv_label_set_text(note2, "关闭时会隐藏无法解析的照片；打开后仍然显示。");
+    lv_label_set_text(note2, TR("关闭时会隐藏无法解析的照片；打开后仍然显示。"));
     set_font(note2, g_font_14);
     lv_label_set_long_mode(note2, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(note2, lv_color_hex(LIGHT_MUTED), 0);

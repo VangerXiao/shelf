@@ -114,12 +114,15 @@ int shelf_ui_bt_lyrics_cache_max(void);          /* 缓存条目数 50..1000 (de
 void shelf_ui_set_bt_lyrics_cache_max(int max_entries);
 
 /* Wi-Fi boot memory & GitHub proxy settings (Settings > WLAN > WLAN 设置). */
-#define SHELF_GH_PROXY_GHPROXY_COM 0
-#define SHELF_GH_PROXY_GHFAST      1
-#define SHELF_GH_PROXY_GHPROXY_NET 2
-#define SHELF_GH_PROXY_JSDELIVR    3
-#define SHELF_GH_PROXY_CUSTOM      4
-#define SHELF_GH_PROXY_COUNT       5
+#define SHELF_GH_PROXY_GHPROXY_ORG 0
+#define SHELF_GH_PROXY_FASTLY_JSD  1
+#define SHELF_GH_PROXY_JSDELIVR    2
+#define SHELF_GH_PROXY_CUSTOM      3
+#define SHELF_GH_PROXY_COUNT       4
+/* Legacy aliases */
+#define SHELF_GH_PROXY_GHPROXY_COM SHELF_GH_PROXY_GHPROXY_ORG
+#define SHELF_GH_PROXY_GHFAST      SHELF_GH_PROXY_FASTLY_JSD
+#define SHELF_GH_PROXY_GHPROXY_NET SHELF_GH_PROXY_GHPROXY_ORG
 
 bool shelf_ui_wifi_remember_state(void);
 void shelf_ui_set_wifi_remember_state(bool on);
@@ -143,5 +146,26 @@ void shelf_ui_set_bg_app_limit(int limit);
 
 bool shelf_ui_store_auto_check(void);
 void shelf_ui_set_store_auto_check(bool on);
+
+/* System appearance & language (Dark Mode + Sonix multi-language i18n). */
+bool shelf_ui_dark_mode(void);
+void shelf_ui_set_dark_mode(bool on);
+const char * shelf_ui_lang(void);
+void shelf_ui_set_lang(const char * code);
+
+/* Input Method (IME) configuration: enabled layouts bitmask & active default.
+ * Bit 0 = EN (QWERTY), Bit 1 = ZH (Pinyin), Bit 2 = FR (AZERTY),
+ * Bit 3 = DE (QWERTZ), Bit 4 = RU (ЙЦУКЕН). */
+#define SHELF_IME_EN    0
+#define SHELF_IME_ZH    1
+#define SHELF_IME_FR    2
+#define SHELF_IME_DE    3
+#define SHELF_IME_RU    4
+#define SHELF_IME_COUNT 5
+
+unsigned shelf_ui_ime_mask(void);
+void shelf_ui_set_ime_mask(unsigned mask);
+int shelf_ui_ime_default(void);
+void shelf_ui_set_ime_default(int lang);
 
 #endif

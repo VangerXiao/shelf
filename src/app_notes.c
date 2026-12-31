@@ -65,8 +65,8 @@ static void update_status(const char * state)
 {
     if (!g_status) return;
     int chars = g_body ? utf8_chars(lv_textarea_get_text(g_body)) : 0;
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%d 字 · %s", chars, state ? state : "");
+    char buf[80];
+    snprintf(buf, sizeof(buf), "%d %s · %s", chars, TR("字"), state ? TR(state) : "");
     lv_label_set_text(g_status, buf);
 }
 
@@ -159,12 +159,12 @@ static void delete_btn_cb(lv_event_t * e)
     lv_obj_set_style_border_opa(card, 24, 0);
     lv_obj_add_event_cb(card, modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * t = lv_label_create(card);
-    lv_label_set_text(t, "删除这篇笔记？");
+    lv_label_set_text(t, TR("删除这篇笔记？"));
     set_font(t, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(t, 24, 26);
     lv_obj_t * s = lv_label_create(card);
-    lv_label_set_text(s, "删除后无法恢复");
+    lv_label_set_text(s, TR("删除后无法恢复"));
     set_font(s, g_font_12);
     lv_obj_set_style_text_color(s, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(s, 24, 58);
@@ -175,7 +175,7 @@ static void delete_btn_cb(lv_event_t * e)
     lv_obj_set_style_radius(cancel, 18, 0);
     lv_obj_add_event_cb(cancel, modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
-    lv_label_set_text(cl, "取消");
+    lv_label_set_text(cl, TR("取消"));
     set_font(cl, g_font_14);
     lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
@@ -186,7 +186,7 @@ static void delete_btn_cb(lv_event_t * e)
     lv_obj_set_style_radius(del, 18, 0);
     lv_obj_add_event_cb(del, modal_delete_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * dl = lv_label_create(del);
-    lv_label_set_text(dl, "删除");
+    lv_label_set_text(dl, TR("删除"));
     set_font(dl, g_font_14);
     lv_obj_set_style_text_color(dl, lv_color_white(), 0);
     lv_obj_center(dl);
@@ -239,7 +239,7 @@ static void rebuild_list(void)
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED, n->file);
 
         lv_obj_t * title = lv_label_create(row);
-        lv_label_set_text(title, n->title[0] ? n->title : "未命名笔记");
+        lv_label_set_text(title, n->title[0] ? n->title : TR("未命名笔记"));
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
@@ -260,7 +260,7 @@ static void rebuild_list(void)
         lv_obj_set_size(time_l, 92, 18);
 
         lv_obj_t * prev = lv_label_create(row);
-        lv_label_set_text(prev, n->preview[0] ? n->preview : "（空白笔记）");
+        lv_label_set_text(prev, n->preview[0] ? n->preview : TR("（空白笔记）"));
         set_font(prev, g_font_14);
         lv_obj_set_style_text_color(prev, lv_color_hex(LIGHT_MUTED), 0);
         lv_label_set_long_mode(prev, LV_LABEL_LONG_MODE_DOTS);
@@ -283,7 +283,7 @@ static void rebuild_list(void)
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
     if (g_empty) {
         if (shown == 0) {
-            lv_label_set_text(g_empty, q && q[0] ? "没有找到匹配的笔记" : "还没有笔记\n点右上角“新建”开始记录");
+            lv_label_set_text(g_empty, q && q[0] ? TR("没有找到匹配的笔记") : TR("还没有笔记\n点右上角“新建”开始记录"));
             lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
@@ -337,7 +337,7 @@ static void show_list_page(void)
     lv_obj_add_event_cb(add, new_note_cb, LV_EVENT_SHORT_CLICKED, NULL);
     shelf_icon_create(add, "note_add", 36, 12, 24);
     lv_obj_t * al = lv_label_create(add);
-    lv_label_set_text(al, "新建");
+    lv_label_set_text(al, TR("新建"));
     set_font(al, g_font_14);
     lv_obj_set_style_text_color(al, lv_color_white(), 0);
     lv_obj_set_pos(al, 64, 15);
@@ -409,7 +409,7 @@ static void show_edit_page(const char * file)
     light_icon(back, "arrow_back", 12, 12, 24);
 
     lv_obj_t * heading = lv_label_create(page);
-    lv_label_set_text(heading, file ? "编辑笔记" : "新建笔记");
+    lv_label_set_text(heading, file ? TR("编辑笔记") : TR("新建笔记"));
     set_font(heading, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(heading, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(heading, 84, 53);
@@ -426,7 +426,7 @@ static void show_edit_page(const char * file)
     lv_obj_set_pos(g_title, 20, 118);
     lv_obj_set_size(g_title, 440, 54);
     lv_textarea_set_one_line(g_title, true);
-    lv_textarea_set_placeholder_text(g_title, "标题");
+    lv_textarea_set_placeholder_text(g_title, TR("标题"));
     lv_textarea_set_max_length(g_title, SHELF_NOTE_TITLE_MAX - 1);
     set_font(g_title, g_font_18 ? g_font_18 : g_font_14);
     light_input(g_title, 22);
@@ -437,7 +437,7 @@ static void show_edit_page(const char * file)
     lv_obj_set_pos(g_body, 20, 184);
     lv_obj_set_size(g_body, 440, 530);
     lv_textarea_set_one_line(g_body, false);
-    lv_textarea_set_placeholder_text(g_body, "写点什么…");
+    lv_textarea_set_placeholder_text(g_body, TR("写点什么…"));
     lv_textarea_set_max_length(g_body, SHELF_NOTE_BODY_MAX - 1);
     set_font(g_body, g_font_18 ? g_font_18 : g_font_14);
     light_input(g_body, 22);

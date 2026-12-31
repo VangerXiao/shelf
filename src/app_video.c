@@ -488,7 +488,7 @@ static void video_update_status(void)
     if (g_progress_label) {
         char text[160];
         snprintf(text, sizeof(text),
-                 "正在整理视频封面，请稍后，已完成 %d/%d", done, g_count);
+                 TR("正在整理视频封面，请稍后，已完成 %d/%d"), done, g_count);
         lv_label_set_text(g_progress_label, text);
     }
     lv_obj_remove_flag(g_progress_card, LV_OBJ_FLAG_HIDDEN);
@@ -634,7 +634,7 @@ static void video_bar_build(lv_obj_t * parent)
         light_icon(pill, icons[i], 20, 4, 24);
         g_bar_pills[i] = pill;
         lv_obj_t * label = lv_label_create(item);
-        lv_label_set_text(label, labels[i]);
+        lv_label_set_text(label, TR(labels[i]));
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         set_font(label, g_font_12);
         lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
@@ -702,7 +702,7 @@ static void build_video_view(void)
     if (g_count == 0) {
         g_empty = lv_label_create(g_list);
         lv_label_set_text(g_empty,
-                          "还没有视频\n把 MPEG-1 (.mpg) 文件放到\n存储卡 Videos 文件夹");
+                          TR("还没有视频\n把 MPEG-1 (.mpg) 文件放到\n存储卡 Videos 文件夹"));
         set_font(g_empty, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(g_empty, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_style_text_align(g_empty, LV_TEXT_ALIGN_CENTER, 0);
@@ -723,7 +723,7 @@ static void build_settings_view(void)
     light_title(g_content, "视频设置", 77);
 
     lv_obj_t * section = lv_label_create(g_content);
-    lv_label_set_text(section, "预览");
+    lv_label_set_text(section, TR("预览"));
     set_font(section, g_font_30);
     lv_obj_set_style_text_color(section, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(section, 28, 208);
@@ -734,20 +734,19 @@ static void build_settings_view(void)
     lv_obj_clear_flag(g_regen_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_regen_card, video_regen_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * label = lv_label_create(g_regen_card);
-    lv_label_set_text(label, "重新生成全部预览");
+    lv_label_set_text(label, TR("重新生成全部预览"));
     set_font(label, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(label, 28, 20);
     lv_obj_t * sub = lv_label_create(g_regen_card);
-    lv_label_set_text(sub, "删除旧预览并重新提取");
+    lv_label_set_text(sub, TR("删除旧预览并重新提取"));
     set_font(sub, g_font_14);
     lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_pos(sub, 28, 54);
 
     lv_obj_t * note = lv_label_create(g_content);
     lv_label_set_text(note,
-        "首次进入视频时会为每个视频生成预览帧，取约 10% 位置的一帧。"
-        "预览图片保存在隐藏目录中，不会出现在图库里。");
+        TR("首次进入视频时会为每个视频生成预览帧，取约 10% 位置的一帧。预览图片保存在隐藏目录中，不会出现在图库里。"));
     set_font(note, g_font_14);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
@@ -780,7 +779,7 @@ static bool video_page_snapshot_begin(void)
         return false;
     lv_obj_set_x(g_content, 0);
     lv_obj_set_y(g_content, 0);
-    lv_obj_set_style_bg_color(g_content, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(g_content, lv_color_hex(LIGHT_BG), 0);
     lv_obj_set_style_bg_opa(g_content, LV_OPA_COVER, 0);
     lv_draw_buf_t * buf = lv_snapshot_take(g_content, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_style_bg_opa(g_content, LV_OPA_TRANSP, 0);

@@ -1,5 +1,6 @@
 #include "shelf_lyrics.h"
 #include "shelf_embedded.h"
+#include "shelf_i18n.h"
 #include "shelf_ui_config.h"
 
 #include <ctype.h>
@@ -294,6 +295,8 @@ static void collapse_spaces(char * s)
 
 typedef struct {
     int latin;
+    int latin_ext;
+    int cyrillic;
     int cjk;
     int kana;
     int hangul;
@@ -410,9 +413,13 @@ static void count_scripts(const char * s, const char * end, script_counts_t * ou
         size_t adv = decode_utf8(p, &cp);
         if (p + adv > end) break;
         if (cp != ' ' && cp != '\t') out->total_chars++;
-        if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
-            (cp >= 0x00C0 && cp <= 0x024F)) {
+        if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) {
             out->latin++;
+        } else if (cp >= 0x00C0 && cp <= 0x024F) {
+            out->latin++;
+            out->latin_ext++;
+        } else if ((cp >= 0x0400 && cp <= 0x04FF) || (cp >= 0x0500 && cp <= 0x052F)) {
+            out->cyrillic++;
         } else if ((cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF)) {
             out->kana++;
         } else if ((cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0x1100 && cp <= 0x11FF)) {
@@ -459,8 +466,14 @@ static bool scripts_should_split_non_jp(const script_counts_t * a, const script_
     int b_asian = b->cjk + b->kana + b->hangul;
 
     /* Latin <-> CJK/Kana/Hangul (strict: never mix English & Chinese on one line) */
-    if (a->latin >= 3 && a_asian == 0 && b_asian >= 2 && b->latin == 0) return true;
-    if (a_asian >= 2 && a->latin == 0 && b->latin >= 3 && b_asian == 0) return true;
+    if (a->latin >= 3 && a_asian == 0 && a->cyrillic == 0 && b_asian >= 2 && b->latin == 0) return true;
+    if (a_asian >= 2 && a->latin == 0 && b->latin >= 3 && b_asian == 0 && b->cyrillic == 0) return true;
+    /* Latin <-> Cyrillic (e.g. English + Russian) */
+    if (a->latin >= 3 && a->cyrillic == 0 && b->cyrillic >= 3 && b->latin == 0) return true;
+    if (a->cyrillic >= 3 && a->latin == 0 && b->latin >= 3 && b->cyrillic == 0) return true;
+    /* Cyrillic <-> CJK/Kana/Hangul */
+    if (a->cyrillic >= 3 && a_asian == 0 && b_asian >= 2 && b->cyrillic == 0) return true;
+    if (a_asian >= 2 && a->cyrillic == 0 && b->cyrillic >= 3 && b_asian == 0) return true;
 
     if (strong_sep) {
         if (a->latin >= 2 && a_asian == 0 && b_asian >= 1 && b->latin == 0) return true;
@@ -718,27 +731,50 @@ int shelf_lyrics_split_inline(char * text, char * out_parts[], int max_parts)
     return split_inline_impl(text, out_parts, max_parts, SONG_PRIOR_NONE);
 }
 
-/* Promote current system language (Chinese) to sub[0] while preserving relative order of others. */
+/* Promote current system language to sub[0] while preserving relative order of others. */
 void shelf_lyrics_apply_lang_order(char * sub[], int sub_count, bool sys_lang_first)
 {
     if (!sys_lang_first || sub_count < 2) return;
-    int best_zh = -1;
+    const char * lang = shelf_i18n_lang();
+    bool want_ja = lang && strncmp(lang, "ja", 2) == 0;
+    bool want_ko = lang && strncmp(lang, "ko", 2) == 0;
+    bool want_ru = lang && strncmp(lang, "ru", 2) == 0;
+    bool want_fr_de = lang && (strncmp(lang, "fr", 2) == 0 || strncmp(lang, "de", 2) == 0);
+    bool want_en = lang && strncmp(lang, "en", 2) == 0;
+    int best_idx = -1;
     int best_score = 0;
     for (int i = 0; i < sub_count; i++) {
         if (!sub[i] || !sub[i][0]) continue;
         script_counts_t sc;
         count_scripts(sub[i], sub[i] + strlen(sub[i]), &sc);
-        if (sc.kana > 0 || sc.hangul > 0) continue;
-        if (sc.cjk < 2 || sc.latin > sc.cjk) continue;
-        int s = score_zh_span(&sc) + sc.cjk;
+        int s = 0;
+        if (want_ja) {
+            if (sc.kana > 0) s = sc.kana * 3 + sc.cjk;
+        } else if (want_ko) {
+            if (sc.hangul > 0) s = sc.hangul * 3;
+        } else if (want_ru) {
+            if (sc.cyrillic >= 2) s = sc.cyrillic * 3;
+        } else if (want_fr_de) {
+            if (sc.kana == 0 && sc.hangul == 0 && sc.cyrillic == 0 && sc.latin > sc.cjk && sc.latin >= 3) {
+                s = sc.latin + sc.latin_ext * 20;
+            }
+        } else if (want_en) {
+            if (sc.kana == 0 && sc.hangul == 0 && sc.cyrillic == 0 && sc.latin > sc.cjk && sc.latin >= 3) {
+                s = sc.latin - sc.latin_ext * 6;
+                if (s < 1) s = 1;
+            }
+        } else {
+            if (sc.kana == 0 && sc.hangul == 0 && sc.cyrillic == 0 && sc.cjk >= 2 && sc.latin <= sc.cjk)
+                s = score_zh_span(&sc) + sc.cjk;
+        }
         if (s > best_score) {
             best_score = s;
-            best_zh = i;
+            best_idx = i;
         }
     }
-    if (best_zh > 0) {
-        char * chosen = sub[best_zh];
-        for (int i = best_zh; i > 0; i--) sub[i] = sub[i - 1];
+    if (best_idx > 0) {
+        char * chosen = sub[best_idx];
+        for (int i = best_idx; i > 0; i--) sub[i] = sub[i - 1];
         sub[0] = chosen;
     }
 }

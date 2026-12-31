@@ -86,7 +86,7 @@ static void sw_refresh_ui(void)
     char buf[32];
     format_elapsed(sw_elapsed(), buf, sizeof(buf));
     lv_label_set_text(g_sw_time, buf);
-    if (g_sw_btn_label) lv_label_set_text(g_sw_btn_label, g_sw_running ? "暂停" : "开始");
+    if (g_sw_btn_label) lv_label_set_text(g_sw_btn_label, g_sw_running ? TR("暂停") : TR("开始"));
     if (g_sw_laps) {
         const shelf_app_t * app = NULL;
         (void) app;
@@ -96,7 +96,7 @@ static void sw_refresh_ui(void)
             char t[32];
             format_elapsed(g_sw_laps_ms[i], t, sizeof(t));
             char line[64];
-            snprintf(line, sizeof(line), "计次 %d    %s", g_sw_lap_count - i, t);
+            snprintf(line, sizeof(line), "%s %d    %s", TR("计次"), g_sw_lap_count - i, t);
             lv_label_set_text(lbl, line);
         }
     }
@@ -132,7 +132,7 @@ static void sw_lap_cb(lv_event_t * e)
             lv_obj_t * lbl = lv_label_create(g_sw_laps);
             char t[32], line[64];
             format_elapsed(g_sw_laps_ms[i], t, sizeof(t));
-            snprintf(line, sizeof(line), "计次 %d    %s", i + 1, t);
+            snprintf(line, sizeof(line), "%s %d    %s", TR("计次"), i + 1, t);
             lv_label_set_text(lbl, line);
             set_font(lbl, g_font_14);
             lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
@@ -228,7 +228,7 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_set_style_radius(card, 24, 0);
     lv_obj_add_event_cb(card, alarm_modal_card_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * title = lv_label_create(g_modal);
-    lv_label_set_text(title, "添加闹钟");
+    lv_label_set_text(title, TR("添加闹钟"));
     set_font(title, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(title, 96, 204);
@@ -265,7 +265,7 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_set_style_radius(ok, 16, 0);
     lv_obj_add_event_cb(ok, alarm_add_confirm_cb, LV_EVENT_SHORT_CLICKED, g_modal);
     lv_obj_t * ol = lv_label_create(ok);
-    lv_label_set_text(ol, "添加");
+    lv_label_set_text(ol, TR("添加"));
     set_font(ol, g_font_14);
     lv_obj_set_style_text_color(ol, lv_color_white(), 0);
     lv_obj_center(ol);
@@ -277,7 +277,7 @@ static void alarm_add_btn_cb(lv_event_t * e)
     lv_obj_set_style_radius(cancel, 16, 0);
     lv_obj_add_event_cb(cancel, alarm_modal_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * cl = lv_label_create(cancel);
-    lv_label_set_text(cl, "取消");
+    lv_label_set_text(cl, TR("取消"));
     set_font(cl, g_font_14);
     lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(cl);
@@ -325,7 +325,7 @@ static void build_alarm_tab(void)
     lv_obj_add_event_cb(add, alarm_add_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
     shelf_icon_create(add, "alarm_add", 44, 12, 24);
     lv_obj_t * al = lv_label_create(add);
-    lv_label_set_text(al, "添加闹钟");
+    lv_label_set_text(al, TR("添加闹钟"));
     set_font(al, g_font_14);
     lv_obj_set_style_text_color(al, lv_color_white(), 0);
     lv_obj_set_pos(al, 72, 15);
@@ -333,7 +333,7 @@ static void build_alarm_tab(void)
     int count = shelf_clock_alarm_count();
     if (count == 0) {
         lv_obj_t * empty = lv_label_create(g_content);
-        lv_label_set_text(empty, "还没有闹钟\n点右上角添加");
+        lv_label_set_text(empty, TR("还没有闹钟\n点右上角添加"));
         set_font(empty, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(empty, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
@@ -365,7 +365,7 @@ static void build_alarm_tab(void)
         lv_obj_set_style_radius(tg, 16, 0);
         lv_obj_add_event_cb(tg, alarm_row_toggle_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * tgl = lv_label_create(tg);
-        lv_label_set_text(tgl, a->enabled ? "已开" : "关闭");
+        lv_label_set_text(tgl, a->enabled ? TR("已开") : TR("关闭"));
         set_font(tgl, g_font_12);
         lv_obj_set_style_text_color(tgl, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(tgl);
@@ -404,7 +404,7 @@ static void build_stopwatch_tab(void)
     lv_obj_set_style_radius(start, 20, 0);
     lv_obj_add_event_cb(start, sw_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
     g_sw_btn_label = lv_label_create(start);
-    lv_label_set_text(g_sw_btn_label, "开始");
+    lv_label_set_text(g_sw_btn_label, TR("开始"));
     set_font(g_sw_btn_label, g_font_14);
     lv_obj_set_style_text_color(g_sw_btn_label, lv_color_white(), 0);
     lv_obj_center(g_sw_btn_label);
@@ -417,7 +417,7 @@ static void build_stopwatch_tab(void)
     lv_obj_set_style_radius(lap, 20, 0);
     lv_obj_add_event_cb(lap, sw_lap_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * ll = lv_label_create(lap);
-    lv_label_set_text(ll, "计次");
+    lv_label_set_text(ll, TR("计次"));
     set_font(ll, g_font_14);
     lv_obj_set_style_text_color(ll, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(ll);
@@ -430,7 +430,7 @@ static void build_stopwatch_tab(void)
     lv_obj_set_style_radius(reset, 20, 0);
     lv_obj_add_event_cb(reset, sw_reset_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * rl = lv_label_create(reset);
-    lv_label_set_text(rl, "清零");
+    lv_label_set_text(rl, TR("清零"));
     set_font(rl, g_font_14);
     lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(rl);
@@ -480,12 +480,17 @@ static void timer_cb(lv_timer_t * timer)
         if (tm.tm_year + 1900 < 2020) {
             snprintf(tbuf, sizeof(tbuf), "--:--:--");
             snprintf(dbuf, sizeof(dbuf), "");
-            if (g_rtc_note) lv_label_set_text(g_rtc_note, "RTC 时间不可用，请等待系统校时");
+            if (g_rtc_note) lv_label_set_text(g_rtc_note, TR("RTC 时间不可用，请等待系统校时"));
         } else {
             snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
-            static const char * const wd[] = {"日", "一", "二", "三", "四", "五", "六"};
-            snprintf(dbuf, sizeof(dbuf), "%04d年%02d月%02d日  星期%s",
-                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd[tm.tm_wday % 7]);
+            static const char * const wdays[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+            const char * lc = shelf_i18n_lang();
+            if (lc && (strncmp(lc, "zh", 2) == 0 || strcmp(lc, "ja") == 0))
+                snprintf(dbuf, sizeof(dbuf), "%04d年%02d月%02d日  %s",
+                         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, TR(wdays[tm.tm_wday % 7]));
+            else
+                snprintf(dbuf, sizeof(dbuf), "%04d-%02d-%02d  %s",
+                         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, TR(wdays[tm.tm_wday % 7]));
             if (g_rtc_note) lv_label_set_text(g_rtc_note, "");
         }
         lv_label_set_text(g_time_label, tbuf);
@@ -519,7 +524,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
         lv_obj_set_style_radius(b, 18, 0);
         lv_obj_add_event_cb(b, tab_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
         lv_obj_t * l = lv_label_create(b);
-        lv_label_set_text(l, names[i]);
+        lv_label_set_text(l, TR(names[i]));
         set_font(l, g_font_14);
         lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
         lv_obj_center(l);

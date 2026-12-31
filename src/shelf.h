@@ -77,6 +77,8 @@ void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);
 void shelf_ui_refresh_icons(void);
 void shelf_ui_refresh_app_labels(void);
+void shelf_ui_apply_theme(void);
+void shelf_ui_apply_language(void);
 void shelf_ui_enter_mass_storage(void);
 void shelf_ui_reload_apps(void);
 void shelf_ui_toast(const char * text, uint32_t ms);

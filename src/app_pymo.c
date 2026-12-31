@@ -339,13 +339,13 @@ static void row_clicked_cb(lv_event_t * e)
     if (idx < 0 || idx >= g_count) return;
     shelf_ime_hide();
     char msg[256];
-    snprintf(msg, sizeof(msg), "正在启动：%s", g_items[idx].name);
+    snprintf(msg, sizeof(msg), "%s %s", TR("正在启动："), g_items[idx].name);
     set_status(msg);
     pymo_remember(g_items[idx].path);
     pymo_update_play_btn();
     lv_refr_now(NULL);
     bool ok = shelf_pymo_launch(g_items[idx].path);
-    set_status(ok ? "游戏已退出" : "无法启动 PyMO 模拟器（请确认已安装 shelf-pymo）");
+    set_status(ok ? TR("游戏已退出") : TR("无法启动 PyMO 模拟器（请确认已安装 shelf-pymo）"));
     pymo_update_play_btn();
 }
 
@@ -385,15 +385,15 @@ static void populate_rows(void)
         lv_obj_set_size(name, 356, 24);
 
         lv_obj_t * sub = lv_label_create(row);
-        lv_label_set_text(sub, "PyMO 视觉小说 · 点击启动");
+        lv_label_set_text(sub, TR("PyMO 视觉小说 · 点击启动"));
         set_font(sub, g_font_12);
         lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(sub, 68, 38);
     }
     if (g_count == 0 && g_empty) {
         lv_label_set_text(g_empty, g_scanning
-            ? "正在扫描游戏…"
-            : "还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描");
+            ? TR("正在扫描游戏…")
+            : TR("还没有 PyMO 游戏\n把 .pymo 游戏文件夹放到存储卡\nGames 文件夹，再在设置里重新扫描"));
         lv_obj_remove_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_empty);
     } else if (g_empty) {
@@ -470,7 +470,7 @@ static void pymo_bar_build(lv_obj_t * parent)
         light_icon(pill, icons[i], 20, 4, 24);
         g_bar_pills[i] = pill;
         lv_obj_t * label = lv_label_create(item);
-        lv_label_set_text(label, labels[i]);
+        lv_label_set_text(label, TR(labels[i]));
         set_font(label, g_font_12);
         lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -534,7 +534,7 @@ static void pymo_render(void)
         lv_obj_clear_flag(rescan, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(rescan, pymo_rescan_cb, LV_EVENT_SHORT_CLICKED, NULL);
         lv_obj_t * rl = lv_label_create(rescan);
-        lv_label_set_text(rl, "重新扫描游戏");
+        lv_label_set_text(rl, TR("重新扫描游戏"));
         set_font(rl, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_pos(rl, 18, 20);
@@ -548,14 +548,14 @@ static void pymo_render(void)
             lv_obj_clear_flag(clear, LV_OBJ_FLAG_GESTURE_BUBBLE);
             lv_obj_add_event_cb(clear, pymo_clear_last_cb, LV_EVENT_SHORT_CLICKED, NULL);
             lv_obj_t * cl = lv_label_create(clear);
-            lv_label_set_text(cl, "清除上次游戏");
+            lv_label_set_text(cl, TR("清除上次游戏"));
             set_font(cl, g_font_24 ? g_font_24 : g_font_18);
             lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
             lv_obj_set_pos(cl, 18, 20);
         }
 
         lv_obj_t * note = lv_label_create(g_list);
-        lv_label_set_text(note, "重新扫描会按 Games 目录刷新游戏列表。\n清除上次游戏后，游戏页右侧的快速恢复按钮会隐藏。");
+        lv_label_set_text(note, TR("重新扫描会按 Games 目录刷新游戏列表。\n清除上次游戏后，游戏页右侧的快速恢复按钮会隐藏。"));
         set_font(note, g_font_14);
         lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
