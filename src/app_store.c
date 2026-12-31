@@ -146,6 +146,11 @@ static char g_install_toast[128];
 static bool g_batch_updating;
 static unsigned int g_state_seq;
 static unsigned int g_ui_rendered_seq;
+static unsigned int g_progress_seq;
+static unsigned int g_ui_progress_seq;
+static char g_expanded_app_id[33];
+static lv_obj_t * g_prog_fill;
+static lv_obj_t * g_prog_lbl;
 
 /* UI widgets (UI thread only) */
 static int g_cur_tab = STORE_TAB_APPS;
@@ -887,7 +892,7 @@ static void store_dl_progress_cb(size_t received, size_t file_total, void * user
     if (tot > g_install_total_bytes) g_install_total_bytes = tot;
     format_byte_progress(g_install_status, sizeof(g_install_status),
                          g_install_done_bytes, g_install_total_bytes);
-    g_state_seq++;
+    g_progress_seq++;
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -917,7 +922,7 @@ static void * store_install_thread(void * arg)
         g_install_done_bytes = 0;
         g_install_total_bytes = est_total;
         format_byte_progress(g_install_status, sizeof(g_install_status), 0, est_total);
-        g_state_seq++;
+        g_progress_seq++;
         pthread_mutex_unlock(&g_lock);
 
         char app_rel[96], app_dir[560], stage_dir[600];
@@ -947,7 +952,7 @@ static void * store_install_thread(void * arg)
             if (est_total > g_install_total_bytes) g_install_total_bytes = est_total;
             format_byte_progress(g_install_status, sizeof(g_install_status),
                                  g_install_done_bytes, g_install_total_bytes);
-            g_state_seq++;
+            g_progress_seq++;
             pthread_mutex_unlock(&g_lock);
         }
 
@@ -1009,7 +1014,7 @@ static void * store_install_thread(void * arg)
         g_install_done_bytes = 0;
         g_install_total_bytes = est_total;
         format_byte_progress(g_install_status, sizeof(g_install_status), 0, est_total);
-        g_state_seq++;
+        g_progress_seq++;
         pthread_mutex_unlock(&g_lock);
 
         char pk_rel[96], pk_dir[560], stage_dir[600];
@@ -1038,7 +1043,7 @@ static void * store_install_thread(void * arg)
             if (est_total > g_install_total_bytes) g_install_total_bytes = est_total;
             format_byte_progress(g_install_status, sizeof(g_install_status),
                                  g_install_done_bytes, g_install_total_bytes);
-            g_state_seq++;
+            g_progress_seq++;
             pthread_mutex_unlock(&g_lock);
         }
 
@@ -1264,6 +1269,21 @@ static void proxy_row_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     lv_async_call(open_wifi_settings_async_cb, NULL);
+}
+
+static void card_app_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    char id[33] = "";
+    pthread_mutex_lock(&g_lock);
+    if (idx >= 0 && idx < g_entry_count)
+        snprintf(id, sizeof(id), "%s", g_entries[idx].id);
+    pthread_mutex_unlock(&g_lock);
+    if (!id[0]) return;
+    if (strcmp(g_expanded_app_id, id) == 0) g_expanded_app_id[0] = '\0';
+    else snprintf(g_expanded_app_id, sizeof(g_expanded_app_id), "%s", id);
+    render_store_ui();
 }
 
 static void card_install_app_cb(lv_event_t * e)
@@ -1567,8 +1587,10 @@ static void render_progress_bar(lv_obj_t * card, int y,
     lv_obj_set_style_bg_color(fill, lv_color_hex(ST_PRI()), 0);
     lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(fill, 4, 0);
+    g_prog_fill = fill;
 
     lv_obj_t * sl = lv_label_create(card);
+    g_prog_lbl = sl;
     lv_label_set_text(sl, status && status[0] ? status : TR("正在安装…"));
     lv_obj_set_style_text_font(sl, g_font_12 ? g_font_12 : g_font_14, 0);
     lv_obj_set_style_text_color(sl, lv_color_hex(ST_PRI()), 0);
@@ -1582,6 +1604,25 @@ static void render_progress_bar(lv_obj_t * card, int y,
     lv_obj_set_style_arc_color(sp, lv_color_hex(ST_SEL()), LV_PART_MAIN);
     lv_obj_set_style_arc_color(sp, lv_color_hex(ST_PRI()), LV_PART_INDICATOR);
     lv_obj_set_pos(sp, 384, y - 2);
+}
+
+static void update_progress_widgets_inplace(void)
+{
+    if (!g_open || !g_list) return;
+    uint64_t done = 0, total = 1;
+    char status[96] = "";
+    pthread_mutex_lock(&g_lock);
+    done = g_install_done_bytes;
+    total = g_install_total_bytes > 0 ? g_install_total_bytes : 1;
+    snprintf(status, sizeof(status), "%s", g_install_status);
+    g_ui_progress_seq = g_progress_seq;
+    pthread_mutex_unlock(&g_lock);
+    if (done > total) done = total;
+    int pct_w = (int) ((done * 250ull) / total);
+    if (pct_w < 16) pct_w = 16;
+    if (pct_w > 250) pct_w = 250;
+    if (g_prog_fill) lv_obj_set_width(g_prog_fill, pct_w);
+    if (g_prog_lbl) lv_label_set_text(g_prog_lbl, status[0] ? status : TR("正在安装…"));
 }
 
 static void render_apps_tab(const store_entry_t * snap, int count,
@@ -1609,10 +1650,14 @@ static void render_apps_tab(const store_entry_t * snap, int count,
         if (g_filter_idx == 3 && is_mini) continue;
 
         bool installing_me = busy_inst && !inst_is_pack && strcmp(inst_id, e->id) == 0;
+        bool expanded = g_expanded_app_id[0] && strcmp(g_expanded_app_id, e->id) == 0;
         lv_obj_t * card = make_obj(g_list, 22, y, 436, 174);
         lv_obj_set_style_bg_color(card, lv_color_hex(ST_CARD()), 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, 24, 0);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(card, card_app_toggle_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
 
         lv_obj_t * icon_box = make_obj(card, 18, 18, 62, 62);
         lv_obj_set_style_bg_color(icon_box, lv_color_hex(e->color), 0);
@@ -1675,22 +1720,35 @@ static void render_apps_tab(const store_entry_t * snap, int count,
         lv_obj_t * sum = lv_label_create(card);
         lv_label_set_text(sum, disp_sum);
         lv_obj_set_style_text_font(sum, g_font_14, 0);
-        lv_label_set_long_mode(sum, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_color(sum, lv_color_hex(ST_SUB()), 0);
         lv_obj_set_pos(sum, 18, 86);
-        lv_obj_set_size(sum, 400, 30);
+        int sum_h = 30;
+        if (expanded) {
+            lv_label_set_long_mode(sum, LV_LABEL_LONG_MODE_WRAP);
+            lv_obj_set_width(sum, 400);
+            lv_obj_set_height(sum, LV_SIZE_CONTENT);
+            lv_obj_update_layout(sum);
+            sum_h = (int) lv_obj_get_height(sum);
+            if (sum_h < 30) sum_h = 30;
+        } else {
+            lv_label_set_long_mode(sum, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_size(sum, 400, 30);
+        }
+        int action_y = expanded ? (86 + sum_h + 10) : 120;
+        int card_h = action_y + 54;
+        lv_obj_set_height(card, card_h);
 
         if (installing_me) {
-            render_progress_bar(card, 128, inst_done_b, inst_total_b, inst_status);
+            render_progress_bar(card, action_y + 8, inst_done_b, inst_total_b, inst_status);
         } else {
             lv_obj_t * au = lv_label_create(card);
             lv_label_set_text(au, e->author[0] ? e->author : "Shelf Community");
             lv_obj_set_style_text_font(au, g_font_12 ? g_font_12 : g_font_14, 0);
             lv_obj_set_style_text_color(au, lv_color_hex(ST_MUTED()), 0);
-            lv_obj_set_pos(au, 18, 134);
+            lv_obj_set_pos(au, 18, action_y + 14);
 
             if (installed) {
-                lv_obj_t * un = make_obj(card, 220, 120, 96, 40);
+                lv_obj_t * un = make_obj(card, 220, action_y, 96, 40);
                 lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(un, LV_OBJ_FLAG_GESTURE_BUBBLE);
                 lv_obj_set_style_bg_color(un, lv_color_hex(ST_ERR_BG()), 0);
@@ -1704,7 +1762,7 @@ static void render_apps_tab(const store_entry_t * snap, int count,
                 lv_obj_set_style_text_color(ul, lv_color_hex(ST_ERR_FG()), 0);
                 lv_obj_center(ul);
 
-                lv_obj_t * act = make_obj(card, 326, 120, 92, 40);
+                lv_obj_t * act = make_obj(card, 326, action_y, 92, 40);
                 lv_obj_add_flag(act, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(act, LV_OBJ_FLAG_GESTURE_BUBBLE);
                 lv_obj_set_style_bg_color(act, lv_color_hex(ST_PRI()), 0);
@@ -1718,7 +1776,7 @@ static void render_apps_tab(const store_entry_t * snap, int count,
                 lv_obj_set_style_text_color(al, lv_color_white(), 0);
                 lv_obj_center(al);
             } else {
-                lv_obj_t * ins = make_obj(card, 316, 120, 102, 40);
+                lv_obj_t * ins = make_obj(card, 316, action_y, 102, 40);
                 lv_obj_add_flag(ins, LV_OBJ_FLAG_CLICKABLE);
                 lv_obj_clear_flag(ins, LV_OBJ_FLAG_GESTURE_BUBBLE);
                 lv_obj_set_style_bg_color(ins, lv_color_hex(ST_PRI()), 0);
@@ -1733,7 +1791,7 @@ static void render_apps_tab(const store_entry_t * snap, int count,
                 lv_obj_center(il);
             }
         }
-        y += 186;
+        y += card_h + 12;
         shown++;
     }
 
@@ -2268,6 +2326,7 @@ static void render_store_ui(void)
     char inst_id[33] = "";
     uint64_t inst_done_b = 0, inst_total_b = 1;
     char inst_status[96] = "";
+    int saved_scroll_y = g_list ? (int) lv_obj_get_scroll_y(g_list) : 0;
 
     pthread_mutex_lock(&g_lock);
     app_cnt = g_entry_count > STORE_MAX_APPS ? STORE_MAX_APPS : g_entry_count;
@@ -2283,6 +2342,7 @@ static void render_store_ui(void)
     inst_total_b = g_install_total_bytes > 0 ? g_install_total_bytes : 1;
     snprintf(inst_status, sizeof(inst_status), "%s", g_install_status);
     g_ui_rendered_seq = g_state_seq;
+    g_ui_progress_seq = g_progress_seq;
     pthread_mutex_unlock(&g_lock);
 
     /* Big title per tab — clean whitespace below, matching Gallery/Video/PyMO */
@@ -2359,6 +2419,8 @@ static void render_store_ui(void)
     /* Rebuild main list */
     lv_obj_clean(g_list);
     free_img_slots();
+    g_prog_fill = NULL;
+    g_prog_lbl = NULL;
 
     if (g_cur_tab == STORE_TAB_APPS) {
         render_apps_tab(app_snap, app_cnt, loading, err,
@@ -2376,6 +2438,11 @@ static void render_store_ui(void)
     if (g_nav_bar) lv_obj_move_foreground(g_nav_bar);
     if (g_confirm_modal) lv_obj_move_foreground(g_confirm_modal);
     shelf_ui_raise_home_bar();
+    if (g_list) {
+        lv_obj_update_layout(g_list);
+        if (saved_scroll_y > 0)
+            lv_obj_scroll_to_y(g_list, saved_scroll_y, LV_ANIM_OFF);
+    }
 }
 
 /* ---------------- App Lifecycle ---------------- */
@@ -2400,6 +2467,7 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     g_confirm_modal = NULL;
     g_confirm_uninst_id[0] = '\0';
     g_batch_updating = false;
+    g_expanded_app_id[0] = '\0';
 
     g_root = make_obj(parent, 0, 0, SHELF_W, SHELF_H);
     lv_obj_add_flag(g_root, LV_OBJ_FLAG_CLICKABLE);
@@ -2507,9 +2575,11 @@ static void store_tick(void)
     bool finished = false;
     char toast_msg[128] = "";
     unsigned int seq = 0;
+    unsigned int pseq = 0;
 
     pthread_mutex_lock(&g_lock);
     seq = g_state_seq;
+    pseq = g_progress_seq;
     if (g_install_done_flag) {
         g_install_done_flag = false;
         finished = true;
@@ -2530,7 +2600,10 @@ static void store_tick(void)
         }
     }
     if (toast_msg[0]) shelf_ui_toast(toast_msg, 2200);
-    if (seq != g_ui_rendered_seq || need_reload_apps || finished) render_store_ui();
+    if (seq != g_ui_rendered_seq || need_reload_apps || finished)
+        render_store_ui();
+    else if (pseq != g_ui_progress_seq)
+        update_progress_widgets_inplace();
 }
 
 static void store_destroy(void)
