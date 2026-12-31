@@ -24,6 +24,10 @@
 #include "shelf_vol_hud.h"
 
 void shelf_settings_preview_scroll(int y);
+void shelf_settings_preview_page(const char * name);
+void shelf_settings_preview_multiboot_progress(int target, const char * label,
+                                               uint64_t received, uint64_t total,
+                                               const char * stage);
 void shelf_preview_edit_mode(bool on);
 void shelf_preview_widget_picker(bool show);
 void shelf_preview_add_demo_widgets(void);
@@ -294,6 +298,42 @@ int main(int argc, char ** argv)
         shelf_preview_widget_picker(true);
         advance(400);
         save(dir, "home_widget_picker.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "store-drag-test") == 0) {
+        extern void shelf_store_preview_load_local(const char * json_path);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("store");
+        advance(800);
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(300);
+        fake_drag(240, 500, 240, 220);
+        advance(500);
+        save(dir, "store_dragged.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "store-expand-test") == 0) {
+        extern void shelf_store_preview_load_local(const char * json_path);
+        extern void shelf_store_preview_scroll(int y);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("store");
+        advance(800);
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(300);
+        save(dir, "store_before.raw");
+        click_at(70, 250);
+        advance(400);
+        save(dir, "store_expanded.raw");
+        shelf_store_preview_scroll(420);
+        advance(200);
+        save(dir, "store_scrolled.raw");
+        shelf_store_preview_load_local("/build/shelf/store/index.json");
+        advance(250);
+        save(dir, "store_scrolled_after.raw");
         return 0;
     }
 
@@ -700,6 +740,112 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "settings-multiboot-progress") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        shelf_settings_preview_multiboot_progress(1, "1.6.6 Mutiboot", 11300000, 41848832, "download");
+        advance(700);
+        save(dir, "settings_multiboot_progress.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-multiboot") == 0 ||
+        strcmp(only, "settings-multiboot-compas") == 0 ||
+        strcmp(only, "settings-multiboot-compas-check") == 0 ||
+        strcmp(only, "settings-multiboot-compas-avail-check") == 0 ||
+        strcmp(only, "settings-multiboot-compas-download") == 0 ||
+        strcmp(only, "settings-multiboot-rockbox-avail-check") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        const char * outname = "settings_multiboot.raw";
+        if (strcmp(only, "settings-multiboot") == 0) {
+            shelf_settings_preview_page("multiboot");
+            advance(700);
+            outname = "settings_multiboot.raw";
+        } else if (strcmp(only, "settings-multiboot-compas") == 0) {
+            shelf_settings_preview_page("multiboot-detail-compas");
+            advance(700);
+            outname = "settings_multiboot_compas.raw";
+        } else if (strcmp(only, "settings-multiboot-compas-check") == 0) {
+            shelf_settings_preview_page("multiboot-detail-compas");
+            advance(600);
+            click_label("检查更新");
+            for (int i = 0; i < 40; i++) { usleep(100000); advance(50); }
+            outname = "settings_multiboot_compas_check.raw";
+        } else if (strcmp(only, "settings-multiboot-compas-avail-check") == 0) {
+            shelf_settings_preview_page("multiboot-detail-compas");
+            advance(600);
+            click_label("安装");
+            for (int i = 0; i < 40; i++) { usleep(100000); advance(50); }
+            outname = "settings_multiboot_compas_avail.raw";
+        } else if (strcmp(only, "settings-multiboot-compas-download") == 0) {
+            shelf_settings_preview_page("multiboot-detail-compas");
+            advance(600);
+            click_label("检查更新");
+            for (int i = 0; i < 25; i++) { usleep(100000); advance(50); }
+            click_label("1.6.6 Mutiboot可用");
+            for (int i = 0; i < 40; i++) { usleep(100000); advance(50); }
+            save(dir, "settings_multiboot_compas_download.raw");
+            for (int i = 0; i < 80; i++) { usleep(100000); advance(50); }
+            save(dir, "settings_multiboot_compas_done.raw");
+            return 0;
+        } else {
+            shelf_settings_preview_page("multiboot-detail-rockbox");
+            advance(600);
+            click_label("安装");
+            for (int i = 0; i < 40; i++) { usleep(100000); advance(50); }
+            outname = "settings_multiboot_rockbox_avail.raw";
+        }
+        save(dir, outname);
+        return 0;
+    }
+
+    if (strcmp(only, "settings-system-menu") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        shelf_settings_preview_page("system");
+        advance(800);
+        save(dir, "settings_system_menu.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "settings-uninstall") == 0 ||
+        strcmp(only, "settings-uninstall-prepare") == 0 ||
+        strcmp(only, "settings-uninstall-denied") == 0 ||
+        strcmp(only, "settings-uninstall-progress") == 0) {
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("settings");
+        advance(800);
+        if (strcmp(only, "settings-uninstall") == 0) {
+            shelf_settings_preview_page("uninstall");
+        } else if (strcmp(only, "settings-uninstall-prepare") == 0) {
+            shelf_settings_preview_page("uninstall-prepare-hiby");
+        } else if (strcmp(only, "settings-uninstall-denied") == 0) {
+            shelf_settings_preview_page("uninstall-denied");
+        } else {
+            shelf_settings_preview_page("uninstall-progress");
+        }
+        advance(800);
+        if (strcmp(only, "settings-uninstall-prepare") == 0) {
+            for (int i = 0; i < 40; i++) {
+                usleep(100000);
+                advance(50);
+            }
+        }
+        save(dir, strcmp(only, "settings-uninstall") == 0 ? "settings_uninstall.raw" :
+                   strcmp(only, "settings-uninstall-prepare") == 0 ? "settings_uninstall_prepare.raw" :
+                   strcmp(only, "settings-uninstall-denied") == 0 ? "settings_uninstall_denied.raw" :
+                                                                   "settings_uninstall_progress.raw");
+        return 0;
+    }
+
     if (strcmp(only, "settings-scrolled") == 0) {
         shelf_preview_show_page(0);
         advance(200);
@@ -769,11 +915,8 @@ int main(int argc, char ** argv)
         advance(200);
         shelf_preview_open_app("settings");
         advance(800);
-        click_label("开发者选项");
-        advance(800);
         shelf_adb_preview_set(on, on, false, on ? "已开启，可通过 USB 使用 adb" : "未开启");
-        advance(100);
-        click_label("ADB 调试");
+        shelf_settings_preview_page("dev-adb");
         advance(800);
         save(dir, on ? "settings_adb_on.raw" : "settings_adb.raw");
         return 0;

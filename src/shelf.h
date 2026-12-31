@@ -72,6 +72,7 @@ void shelf_settings_open_database(void);
 void shelf_settings_open_page(const char * page_key);
 void shelf_ui_request_screenshot(void);
 void shelf_ui_app_gesture(lv_dir_t dir);
+void shelf_ui_set_exit_locked(bool locked);
 bool shelf_ui_is_closing(void);
 void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);

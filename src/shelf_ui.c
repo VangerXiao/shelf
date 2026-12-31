@@ -2,6 +2,7 @@
 #include "shelf_app_api.h"
 #include "shelf_music_ui.h"
 #include "shelf_notify_ui.h"
+#include "shelf_uninstall.h"
 #include "shelf_drawer.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
@@ -172,6 +173,7 @@ lv_font_t * g_font_72;
 
 static bool g_busy;
 static bool g_closing;
+static bool g_exit_locked;
 static bool g_dragging;
 static bool g_drag_animating;
 static shelf_cell_t * g_drag_cell;
@@ -831,7 +833,13 @@ static void start_close(void)
 
 void shelf_ui_app_gesture(lv_dir_t dir)
 {
+    if (g_exit_locked) return;
     if (dir == LV_DIR_TOP) start_close();
+}
+
+void shelf_ui_set_exit_locked(bool locked)
+{
+    g_exit_locked = locked;
 }
 
 bool shelf_ui_is_closing(void)
@@ -3851,6 +3859,7 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_battery_event_t bev;
     (void) shelf_battery_poll(&bst, &bev);
     refresh_battery_ui(&bst);
+    shelf_uninstall_check_interrupted();
     shelf_notify_ui_init(shelf_ui_open_app_index);
     shelf_drawer_init(shelf_ui_open_app_index);
     shelf_vol_hud_init();

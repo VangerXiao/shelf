@@ -33,6 +33,8 @@
 #include "shelf_persist.h"
 #include "shelf_power.h"
 #include "shelf_update.h"
+#include "shelf_uninstall.h"
+#include "shelf_multiboot.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <dirent.h>
@@ -86,6 +88,12 @@ enum {
     PAGE_IME,
     PAGE_SYSTEM_UPDATE_MENU,
     PAGE_SYSTEM_UPDATE,
+    PAGE_UNINSTALL,
+    PAGE_UNINSTALL_PREPARE,
+    PAGE_UNINSTALL_DENIED,
+    PAGE_UNINSTALL_PROGRESS,
+    PAGE_MULTIBOOT,
+    PAGE_MULTIBOOT_DETAIL,
     PAGE_LYRICS,
     PAGE_EQ_MENU,
     PAGE_FX_MENU,
@@ -146,7 +154,6 @@ static lv_obj_t * g_time_hero_date;
 static lv_obj_t * g_ntp_auto_track;
 static lv_obj_t * g_ntp_auto_knob;
 static lv_obj_t * g_ntp_sync_panel;
-static lv_obj_t * g_ntp_status_lbl;
 static lv_obj_t * g_ntp_spinner;
 static lv_obj_t * g_ntp_btn_pill;
 static lv_obj_t * g_time_manual_sub;
@@ -374,7 +381,6 @@ static void volume_ui_reset(void)
     g_ntp_auto_track = NULL;
     g_ntp_auto_knob = NULL;
     g_ntp_sync_panel = NULL;
-    g_ntp_status_lbl = NULL;
     g_ntp_spinner = NULL;
     g_ntp_btn_pill = NULL;
     g_time_manual_sub = NULL;
@@ -467,7 +473,18 @@ static void build_timezone_list_page(void);
 static void build_ime_page(void);
 static void build_system_update_menu_page(void);
 static void build_system_update_page(void);
+static void build_uninstall_page(void);
+static void build_uninstall_prepare_page(void);
+static void build_uninstall_denied_page(void);
+static void build_uninstall_progress_page(void);
+static void build_multiboot_page(void);
+static void build_multiboot_detail_page(void);
 static void upd_poll_tick(void);
+static void un_poll_tick(void);
+static void un_cancel_job(void);
+static void mb_poll_tick(void);
+static bool mb_update_active(void);
+static void un_entry_guard_cb(lv_event_t * e);
 static lv_obj_t * g_upd_modal;
 static lv_obj_t * g_upd_prog_bar;
 static lv_obj_t * g_upd_stage_lbl;
@@ -481,6 +498,98 @@ static lv_obj_t * g_upd_badge_box;
 static lv_obj_t * g_upd_badge_lbl;
 static lv_obj_t * g_upd_ver_lbl;
 static lv_obj_t * g_upd_chg_lbl;
+
+typedef struct {
+    pthread_mutex_t lock;
+    bool lock_init;
+    uint32_t gen;
+    int job_kind;
+    int target;
+    bool busy;
+    bool done;
+    bool ok;
+    int install_result;
+    int percent;
+    char stage[16];
+    char error[192];
+    shelf_uninstall_info_t info;
+} un_state_t;
+
+typedef struct {
+    int gen;
+    int target;
+    volatile bool cancel;
+    shelf_uninstall_info_t info;
+} un_job_t;
+
+static un_state_t g_un;
+static un_job_t * g_un_job;
+static int g_un_target = -1;
+static shelf_uninstall_info_t g_un_info;
+static bool g_un_info_valid;
+static int g_un_deny_reason;
+static lv_obj_t * g_un_version_lbl;
+static lv_obj_t * g_un_version_spin;
+static lv_obj_t * g_un_continue_btn;
+static lv_obj_t * g_un_continue_lbl;
+static lv_obj_t * g_un_progress_lbl;
+static lv_obj_t * g_un_progress_target;
+static lv_obj_t * g_un_progress_bar;
+
+typedef struct {
+    int gen;
+    int kind; /* 1 = check, 2 = install */
+    int target;
+    int active_idx;
+    bool installed;
+    int channel;
+    char version[80];
+    shelf_mb_candidate_t cand;
+} mb_job_t;
+
+typedef struct {
+    pthread_mutex_t lock;
+    bool lock_init;
+    uint32_t gen;
+    int job_kind;
+    int job_target;
+    int active_idx;
+    bool busy;
+    bool done;
+    bool ok;
+    bool up_to_date;
+    int result_count;
+    shelf_mb_candidate_t results[SHELF_MB_MAX_CANDIDATES];
+    bool install_ok;
+    char error[192];
+    uint64_t dl_received;
+    uint64_t dl_total;
+    char stage[20];
+} mb_state_t;
+
+static mb_state_t g_mb;
+static int g_mb_target = -1;
+typedef struct {
+    bool checked;
+    bool up_to_date;
+    int count;
+    shelf_mb_candidate_t results[SHELF_MB_MAX_CANDIDATES];
+} mb_cache_t;
+static mb_cache_t g_mb_cache[SHELF_MB_TARGET_COUNT];
+static bool g_mb_installing;
+static int g_mb_installing_idx = -1;
+static int g_mb_installing_target = -1;
+static bool g_mb_install_was_installed;
+static bool g_mb_cur_installed;
+static int g_mb_cur_channel;
+static char g_mb_cur_version[80];
+static char g_mb_cur_raw[80];
+static lv_obj_t * g_mb_row_spin;
+static lv_obj_t * g_mb_result_row[SHELF_MB_MAX_CANDIDATES];
+static lv_obj_t * g_mb_result_spin[SHELF_MB_MAX_CANDIDATES];
+static lv_obj_t * g_mb_result_arc[SHELF_MB_MAX_CANDIDATES];
+static lv_obj_t * g_mb_result_note[SHELF_MB_MAX_CANDIDATES];
+static lv_obj_t * g_mb_result_main[SHELF_MB_MAX_CANDIDATES];
 static void build_lyrics_page(void);
 static void build_persist_page(void);
 static void build_persist_app_page(void);
@@ -1035,6 +1144,9 @@ static void switch_page_async(void * user_data)
     if (page == g_page && !force) return;
 
     g_page = page;
+    shelf_ui_set_exit_locked(page == PAGE_UNINSTALL_PROGRESS);
+    if (page != PAGE_UNINSTALL_PREPARE && page != PAGE_UNINSTALL_PROGRESS)
+        un_cancel_job();
     shelf_eq_ui_reset();
     shelf_fx_ui_reset();
     lv_anim_delete(g_root, page_scroll_exec);
@@ -1272,6 +1384,21 @@ static void switch_page_async(void * user_data)
     g_upd_badge_lbl = NULL;
     g_upd_ver_lbl = NULL;
     g_upd_chg_lbl = NULL;
+    g_un_version_lbl = NULL;
+    g_un_version_spin = NULL;
+    g_un_continue_btn = NULL;
+    g_un_continue_lbl = NULL;
+    g_un_progress_lbl = NULL;
+    g_un_progress_target = NULL;
+    g_un_progress_bar = NULL;
+    g_mb_row_spin = NULL;
+    for (int i = 0; i < SHELF_MB_MAX_CANDIDATES; i++) {
+        g_mb_result_row[i] = NULL;
+        g_mb_result_spin[i] = NULL;
+        g_mb_result_arc[i] = NULL;
+        g_mb_result_note[i] = NULL;
+        g_mb_result_main[i] = NULL;
+    }
     g_last_refresh = lv_tick_get();
 
     if (g_page == PAGE_EQ) build_eq_page();
@@ -1309,6 +1436,12 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_IME) build_ime_page();
     else if (g_page == PAGE_SYSTEM_UPDATE_MENU) build_system_update_menu_page();
     else if (g_page == PAGE_SYSTEM_UPDATE) build_system_update_page();
+    else if (g_page == PAGE_UNINSTALL) build_uninstall_page();
+    else if (g_page == PAGE_UNINSTALL_PREPARE) build_uninstall_prepare_page();
+    else if (g_page == PAGE_UNINSTALL_DENIED) build_uninstall_denied_page();
+    else if (g_page == PAGE_UNINSTALL_PROGRESS) build_uninstall_progress_page();
+    else if (g_page == PAGE_MULTIBOOT) build_multiboot_page();
+    else if (g_page == PAGE_MULTIBOOT_DETAIL) build_multiboot_detail_page();
     else if (g_page == PAGE_LYRICS) build_lyrics_page();
     else if (g_page == PAGE_EQ_MENU) build_eq_menu_page();
     else if (g_page == PAGE_FX_MENU) build_fx_menu_page();
@@ -3482,6 +3615,1222 @@ static void build_system_update_menu_page(void)
     lv_obj_t * ch = shelf_icon_create(card, "chevron_right", 396, 30, 24);
     lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
+
+    lv_obj_t * mb = lv_obj_create(col);
+    lv_obj_remove_style_all(mb);
+    lv_obj_set_size(mb, 436, 84);
+    light_surface(mb, LIGHT_CARD, 24);
+    lv_obj_set_style_bg_color(mb, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(mb, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(mb, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(mb, row_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) PAGE_MULTIBOOT);
+    lv_obj_t * mib = ui_obj(mb, 18, 20, 44, 44);
+    lv_obj_clear_flag(mib, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(mib, LIGHT_SURFACE, 22);
+    lv_obj_t * mic = shelf_icon_create(mib, "devices", 10, 10, 24);
+    lv_obj_set_style_image_recolor(mic, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_image_recolor_opa(mic, LV_OPA_COVER, 0);
+    lv_obj_t * mt = lv_label_create(mb);
+    lv_label_set_text(mt, TR("多启动"));
+    set_font(mt, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(mt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(mt, 76, 16);
+    lv_obj_t * msl = lv_label_create(mb);
+    lv_label_set_text(msl, TR("管理与更新其它系统"));
+    set_font(msl, g_font_14);
+    lv_obj_set_style_text_color(msl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(msl, 76, 48);
+    lv_obj_t * mch = shelf_icon_create(mb, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(mch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(mch, LV_OPA_COVER, 0);
+
+    lv_obj_t * un = lv_obj_create(col);
+    lv_obj_remove_style_all(un);
+    lv_obj_set_size(un, 436, 84);
+    light_surface(un, LIGHT_CARD, 24);
+    lv_obj_set_style_bg_color(un, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(un, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(un, un_entry_guard_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) PAGE_UNINSTALL);
+
+    lv_obj_t * uib = ui_obj(un, 18, 20, 44, 44);
+    lv_obj_clear_flag(uib, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(uib, LIGHT_SURFACE, 22);
+    lv_obj_t * uic = shelf_icon_create(uib, "delete", 10, 10, 24);
+    lv_obj_set_style_image_recolor(uic, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_image_recolor_opa(uic, LV_OPA_COVER, 0);
+
+    lv_obj_t * ut = lv_label_create(un);
+    lv_label_set_text(ut, TR("卸载ShelfOS"));
+    set_font(ut, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(ut, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(ut, 76, 16);
+
+    lv_obj_t * us = lv_label_create(un);
+    lv_label_set_text(us, TR("重新安装其他系统"));
+    set_font(us, g_font_14);
+    lv_obj_set_style_text_color(us, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(us, 76, 48);
+
+    lv_obj_t * uch = shelf_icon_create(un, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(uch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(uch, LV_OPA_COVER, 0);
+}
+
+static void un_lock_ensure(void)
+{
+    if (!g_un.lock_init) {
+        pthread_mutex_init(&g_un.lock, NULL);
+        g_un.lock_init = true;
+    }
+}
+
+static void un_cancel_job(void)
+{
+    if (!g_un.lock_init) return;
+    pthread_mutex_lock(&g_un.lock);
+    g_un.gen++;
+    if (g_un_job) {
+        g_un_job->cancel = true;
+        g_un_job = NULL;
+    }
+    g_un.busy = false;
+    g_un.done = false;
+    pthread_mutex_unlock(&g_un.lock);
+}
+
+static void un_progress_cb(uint64_t done, uint64_t total, const char *stage, void *user)
+{
+    un_job_t * job = (un_job_t *) user;
+    if (!job) return;
+    pthread_mutex_lock(&g_un.lock);
+    if (g_un.gen == (uint32_t) job->gen) {
+        if (stage && strcmp(stage, "verify") == 0) {
+            snprintf(g_un.stage, sizeof(g_un.stage), "verify");
+        } else {
+            snprintf(g_un.stage, sizeof(g_un.stage), "download");
+            int pct = total > 0 ? (int) (done * 100ull / total) : (int) done;
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            g_un.percent = pct;
+        }
+    }
+    pthread_mutex_unlock(&g_un.lock);
+    (void) total;
+}
+
+static void * un_fetch_worker(void * arg)
+{
+    un_job_t * job = (un_job_t *) arg;
+    shelf_uninstall_info_t info;
+    char err[192] = "";
+    memset(&info, 0, sizeof(info));
+    bool ok = shelf_uninstall_fetch_info(job->target, &info, &job->cancel,
+                                         err, sizeof(err));
+    pthread_mutex_lock(&g_un.lock);
+    if (g_un.gen == (uint32_t) job->gen) {
+        g_un.info = info;
+        g_un.ok = ok;
+        g_un.error[0] = '\0';
+        if (!ok) snprintf(g_un.error, sizeof(g_un.error), "%s", err);
+        g_un.done = true;
+        g_un.busy = false;
+    }
+    if (g_un_job == job) g_un_job = NULL;
+    pthread_mutex_unlock(&g_un.lock);
+    free(job);
+    return NULL;
+}
+
+static void * un_install_worker(void * arg)
+{
+    un_job_t * job = (un_job_t *) arg;
+    char err[192] = "";
+    int res = (int) shelf_uninstall_install(&job->info, un_progress_cb, job,
+                                            &job->cancel, err, sizeof(err));
+    pthread_mutex_lock(&g_un.lock);
+    if (g_un.gen == (uint32_t) job->gen) {
+        g_un.install_result = res;
+        g_un.ok = res == SHELF_UNINSTALL_INSTALL_OK;
+        g_un.error[0] = '\0';
+        if (!g_un.ok) snprintf(g_un.error, sizeof(g_un.error), "%s", err);
+        g_un.done = true;
+        g_un.busy = false;
+    }
+    if (g_un_job == job) g_un_job = NULL;
+    pthread_mutex_unlock(&g_un.lock);
+    free(job);
+    return NULL;
+}
+
+static bool un_start_job(int kind)
+{
+    un_lock_ensure();
+    un_job_t * job = (un_job_t *) calloc(1, sizeof(*job));
+    if (!job) return false;
+    pthread_mutex_lock(&g_un.lock);
+    uint32_t gen = ++g_un.gen;
+    if (g_un_job) g_un_job->cancel = true;
+    job->gen = (int) gen;
+    job->target = g_un_target;
+    if (kind == 2) job->info = g_un_info;
+    job->cancel = false;
+    g_un_job = job;
+    g_un.job_kind = kind;
+    g_un.target = g_un_target;
+    g_un.busy = true;
+    g_un.done = false;
+    g_un.ok = false;
+    g_un.install_result = 0;
+    g_un.percent = 0;
+    snprintf(g_un.stage, sizeof(g_un.stage), "download");
+    g_un.error[0] = '\0';
+    pthread_mutex_unlock(&g_un.lock);
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&th, &attr,
+                            kind == 1 ? un_fetch_worker : un_install_worker, job);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        pthread_mutex_lock(&g_un.lock);
+        if (g_un_job == job) g_un_job = NULL;
+        g_un.busy = false;
+        g_un.done = false;
+        pthread_mutex_unlock(&g_un.lock);
+        free(job);
+        return false;
+    }
+    return true;
+}
+
+static void un_back_one_page(void)
+{
+    int sy = 0;
+    int target = nav_pop(&sy);
+    g_nav_reverse = true;
+    g_restore_scroll_y = sy;
+    request_page(target);
+}
+
+static void un_toast_download_failed(void)
+{
+    shelf_ui_toast(TR("下载更新包失败，请检查网络连接。"), 2800);
+}
+
+static void un_toast_version_failed(void)
+{
+    shelf_ui_toast(TR("获取版本信息失败，请检查网络连接。"), 2600);
+}
+
+static void un_toast_verify_failed(void)
+{
+    shelf_ui_toast(TR("校验失败，请重试。"), 2600);
+}
+
+static void un_poll_tick(void)
+{
+    if (!g_un.lock_init) return;
+    pthread_mutex_lock(&g_un.lock);
+    bool done = g_un.done;
+    int kind = g_un.job_kind;
+    bool ok = g_un.ok;
+    int result = g_un.install_result;
+    int pct = g_un.percent;
+    char stage[16], err[192];
+    shelf_uninstall_info_t info = g_un.info;
+    snprintf(stage, sizeof(stage), "%s", g_un.stage);
+    snprintf(err, sizeof(err), "%s", g_un.error);
+    if (done) g_un.done = false;
+    pthread_mutex_unlock(&g_un.lock);
+
+    if (g_page == PAGE_UNINSTALL_PREPARE) {
+        if (done && kind == 1) {
+            if (ok) {
+                g_un_info = info;
+                g_un_info_valid = true;
+                if (g_un_version_lbl) {
+                    lv_label_set_text(g_un_version_lbl, g_un_info.version);
+                    lv_obj_remove_flag(g_un_version_lbl, LV_OBJ_FLAG_HIDDEN);
+                }
+                if (g_un_version_spin) lv_obj_add_flag(g_un_version_spin, LV_OBJ_FLAG_HIDDEN);
+                if (g_un_continue_btn) {
+                    lv_obj_add_flag(g_un_continue_btn, LV_OBJ_FLAG_CLICKABLE);
+                    light_surface(g_un_continue_btn, 0xD32F2F, 30);
+                }
+                if (g_un_continue_lbl)
+                    lv_obj_set_style_text_color(g_un_continue_lbl, lv_color_white(), 0);
+            } else {
+                g_un_info_valid = false;
+                un_toast_version_failed();
+                un_back_one_page();
+            }
+        }
+        return;
+    }
+    if (g_page != PAGE_UNINSTALL_PROGRESS) return;
+
+    if (g_un_progress_lbl) {
+        if (strcmp(stage, "verify") == 0) {
+            lv_label_set_text(g_un_progress_lbl, TR("正在校验固件..."));
+        } else {
+            char text[64];
+            snprintf(text, sizeof(text), TR("正在下载固件，已完成%d%%"), pct);
+            lv_label_set_text(g_un_progress_lbl, text);
+        }
+    }
+    if (g_un_progress_bar) lv_bar_set_value(g_un_progress_bar, pct, LV_ANIM_OFF);
+    if (!done || kind != 2) return;
+
+    if (result == SHELF_UNINSTALL_INSTALL_OK) {
+        if (g_un_progress_lbl) lv_label_set_text(g_un_progress_lbl, TR("正在进入恢复模式…"));
+        if (g_un_progress_bar) lv_bar_set_value(g_un_progress_bar, 100, LV_ANIM_OFF);
+        shelf_uninstall_clear_marker();
+        char rerr[192] = "";
+        if (!shelf_update_enter_recovery(rerr, sizeof(rerr))) {
+            shelf_uninstall_clear_marker();
+            shelf_ui_toast(TR(rerr[0] ? rerr : "无法进入恢复模式，请重试。"), 2600);
+            shelf_ui_set_exit_locked(false);
+            request_page(PAGE_UNINSTALL_PREPARE);
+        }
+        return;
+    }
+    shelf_uninstall_clear_marker();
+    shelf_ui_set_exit_locked(false);
+    const char * toast = TR(result == SHELF_UNINSTALL_INSTALL_VERIFY_FAILED
+                            ? "校验失败，请重试。"
+                            : "下载更新包失败，请检查网络连接。");
+    shelf_ui_toast(toast, 2800);
+    (void) err;
+    request_page(PAGE_UNINSTALL_PREPARE);
+}
+
+static void un_target_clicked_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int target = (int) (intptr_t) lv_event_get_user_data(e);
+    if (target < 0 || target >= SHELF_UNINSTALL_TARGET_COUNT) return;
+    g_un_target = target;
+    g_un_info_valid = false;
+    memset(&g_un_info, 0, sizeof(g_un_info));
+    un_cancel_job();
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_UNINSTALL_PREPARE);
+}
+
+static void un_continue_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_un_info_valid) return;
+    if (!shelf_uninstall_battery_ok()) {
+        g_un_deny_reason = 0;
+        nav_push(PAGE_UNINSTALL_PREPARE);
+        g_nav_reverse = false;
+        request_page(PAGE_UNINSTALL_DENIED);
+        return;
+    }
+    if (!shelf_uninstall_space_ok()) {
+        g_un_deny_reason = 1;
+        nav_push(PAGE_UNINSTALL_PREPARE);
+        g_nav_reverse = false;
+        request_page(PAGE_UNINSTALL_DENIED);
+        return;
+    }
+    if (!shelf_uninstall_mark_started()) {
+        shelf_ui_toast(TR("无法写入安装状态，请重试。"), 2400);
+        return;
+    }
+    if (!un_start_job(2)) {
+        shelf_uninstall_clear_marker();
+        shelf_ui_toast(TR("无法启动安装任务，请重试。"), 2400);
+        return;
+    }
+    shelf_ui_set_exit_locked(true);
+    request_page(PAGE_UNINSTALL_PROGRESS);
+}
+
+static void build_uninstall_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("卸载ShelfOS");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * desc = lv_label_create(col);
+    lv_label_set_text(desc, TR(
+        "您可以卸载ShelfOS，并重新安装其他的主流系统。卸载ShelfOS后，"
+        "ShelfOS数据会被清除，但是您的歌曲、图片等资源不会消失。"
+        "您也可以将其他第三方固件放置到TF卡根目录，并按住音量上键和开机键，"
+        "来覆盖安装ShelfOS。"));
+    set_font(desc, g_font_14);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(desc, 420);
+    lv_obj_set_style_pad_left(desc, 6, 0);
+    lv_obj_set_style_pad_bottom(desc, 8, 0);
+
+    static const char * const opts[4] = {
+        "替换为原厂HibyOS",
+        "替换为Compas",
+        "替换为SonixOS",
+        "替换为Rockbox Host",
+    };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t * row = lv_obj_create(col);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 436, 84);
+        light_surface(row, LIGHT_CARD, 24);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(row, un_target_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        lv_obj_t * l = lv_label_create(row);
+        lv_label_set_text(l, TR(opts[i]));
+        set_font(l, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(l, 24, 27);
+    }
+}
+
+static void build_uninstall_prepare_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("准备重新安装");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 260);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * h = lv_label_create(col);
+    lv_label_set_text(h, TR("您即将要安装的是"));
+    set_font(h, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(h, lv_color_hex(LIGHT_INK), 0);
+
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * name = lv_label_create(card);
+    lv_label_set_text(name, TR(shelf_uninstall_target_name(g_un_target)));
+    set_font(name, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(name, 24, 27);
+
+    g_un_version_lbl = lv_label_create(card);
+    set_font(g_un_version_lbl, g_font_14);
+    lv_obj_set_style_text_color(g_un_version_lbl, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_text_align(g_un_version_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_un_version_lbl, 200, 32);
+    lv_obj_set_size(g_un_version_lbl, 212, 22);
+    lv_label_set_text(g_un_version_lbl, "");
+    lv_obj_add_flag(g_un_version_lbl, LV_OBJ_FLAG_HIDDEN);
+
+    g_un_version_spin = lv_spinner_create(card);
+    lv_spinner_set_anim_params(g_un_version_spin, 900, 220);
+    lv_obj_set_size(g_un_version_spin, 32, 32);
+    lv_obj_set_pos(g_un_version_spin, 376, 26);
+    lv_obj_set_style_arc_width(g_un_version_spin, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(g_un_version_spin, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(g_un_version_spin, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(g_un_version_spin, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+
+    g_un_continue_btn = lv_obj_create(col);
+    lv_obj_remove_style_all(g_un_continue_btn);
+    lv_obj_set_size(g_un_continue_btn, 436, 58);
+    light_surface(g_un_continue_btn, 0xE2DCE8, 29);
+    lv_obj_add_flag(g_un_continue_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_un_continue_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_un_continue_btn, un_continue_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    g_un_continue_lbl = lv_label_create(g_un_continue_btn);
+    lv_label_set_text(g_un_continue_lbl, TR("继续"));
+    set_font(g_un_continue_lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(g_un_continue_lbl, lv_color_hex(0x9A94A5), 0);
+    lv_obj_center(g_un_continue_lbl);
+
+    lv_obj_t * note = lv_label_create(col);
+    lv_label_set_text(note, TR(
+        "卸载ShelfOS后，您的ShelfOS数据不会被保存。在卸载前，您可以开启开发者选项中的"
+        "USB 大容量存储模式，并备份.Firmware中的数据。"));
+    set_font(note, g_font_12);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(note, 424);
+    lv_obj_set_style_pad_left(note, 6, 0);
+
+    if (g_un_info_valid && g_un_info.target == g_un_target) {
+        lv_label_set_text(g_un_version_lbl, g_un_info.version);
+        lv_obj_remove_flag(g_un_version_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_un_version_spin, LV_OBJ_FLAG_HIDDEN);
+        light_surface(g_un_continue_btn, 0xD32F2F, 29);
+        lv_obj_set_style_text_color(g_un_continue_lbl, lv_color_white(), 0);
+    } else {
+        lv_obj_clear_flag(g_un_continue_btn, LV_OBJ_FLAG_CLICKABLE);
+        if (!un_start_job(1)) {
+            shelf_ui_toast(TR("无法启动版本检查，请重试。"), 2400);
+            un_back_one_page();
+        }
+    }
+}
+
+static void build_uninstall_denied_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("安装被拒绝");
+    (void) sc;
+    lv_obj_t * msg = lv_label_create(g_root);
+    lv_label_set_text(msg, TR(g_un_deny_reason == 0
+                      ? "请将设备电量充至30%以上。"
+                      : "确保您的存储卡剩余100MB以上的剩余空间。"));
+    set_font(msg, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(msg, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(msg, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_pos(msg, 38, 345);
+    lv_obj_set_size(msg, 404, 140);
+}
+
+static lv_obj_t * build_uninstall_locked_page(const char * title_text)
+{
+    lv_obj_t * sc = lv_obj_create(g_root);
+    lv_obj_remove_style_all(sc);
+    lv_obj_set_pos(sc, 0, 0);
+    lv_obj_set_size(sc, SHELF_W, SHELF_H);
+    lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
+    lv_obj_clear_flag(sc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(sc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t * title = lv_label_create(sc);
+    const char * tr_title = TR(title_text);
+    lv_label_set_text(title, tr_title);
+    bool long_t = tr_title && strlen(tr_title) > 15;
+    set_font(title, long_t ? (g_font_30 ? g_font_30 : g_font_24)
+                           : (g_font_48 ? g_font_48 : g_font_30));
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(title, SHELF_W - 76);
+    lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(title, 38, long_t ? 88 : 78);
+    g_page_title = title;
+    g_cur_scroll = sc;
+    return sc;
+}
+
+static void build_uninstall_progress_page(void)
+{
+    lv_obj_t * sc = build_uninstall_locked_page("感谢使用，再见！");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 250);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * h = lv_label_create(col);
+    lv_label_set_text(h, TR("系统将在下载对应固件后\n自动重新启动。"));
+    set_font(h, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(h, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(h, 420);
+
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    g_un_progress_target = lv_label_create(card);
+    lv_label_set_text(g_un_progress_target, TR(shelf_uninstall_target_name(g_un_target)));
+    set_font(g_un_progress_target, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(g_un_progress_target, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_un_progress_target, 24, 27);
+
+    lv_obj_t * pc = lv_obj_create(col);
+    lv_obj_remove_style_all(pc);
+    lv_obj_set_size(pc, 436, 92);
+    light_surface(pc, LIGHT_CARD, 24);
+    lv_obj_clear_flag(pc, LV_OBJ_FLAG_SCROLLABLE);
+    g_un_progress_lbl = lv_label_create(pc);
+    lv_label_set_text(g_un_progress_lbl, TR("正在下载固件，已完成0%"));
+    set_font(g_un_progress_lbl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(g_un_progress_lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(g_un_progress_lbl, 24, 18);
+    g_un_progress_bar = lv_bar_create(pc);
+    lv_obj_remove_style_all(g_un_progress_bar);
+    lv_obj_set_pos(g_un_progress_bar, 24, 58);
+    lv_obj_set_size(g_un_progress_bar, 388, 10);
+    lv_bar_set_range(g_un_progress_bar, 0, 100);
+    lv_bar_set_value(g_un_progress_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(g_un_progress_bar, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(g_un_progress_bar, 30, LV_PART_MAIN);
+    lv_obj_set_style_radius(g_un_progress_bar, 5, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(g_un_progress_bar, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(g_un_progress_bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(g_un_progress_bar, 5, LV_PART_INDICATOR);
+
+    lv_obj_t * note = lv_label_create(col);
+    lv_label_set_text(note, TR(
+        "我们深知当前固件有较多缺陷。如果有任何想法或问题，欢迎前往Github提出issue。"));
+    set_font(note, g_font_12);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(note, 424);
+    lv_obj_set_style_pad_left(note, 6, 0);
+
+    un_poll_tick();
+}
+
+static void mb_lock_ensure(void)
+{
+    if (!g_mb.lock_init) {
+        pthread_mutex_init(&g_mb.lock, NULL);
+        g_mb.lock_init = true;
+    }
+}
+
+static bool mb_any_active(void)
+{
+    if (!g_mb.lock_init) return false;
+    pthread_mutex_lock(&g_mb.lock);
+    bool busy = g_mb.busy;
+    pthread_mutex_unlock(&g_mb.lock);
+    return busy;
+}
+
+static bool mb_update_active(void)
+{
+    if (!g_mb.lock_init) return g_mb_installing;
+    pthread_mutex_lock(&g_mb.lock);
+    bool active = (g_mb.job_kind == 2 && (g_mb.busy || g_mb.done));
+    pthread_mutex_unlock(&g_mb.lock);
+    return active || g_mb_installing;
+}
+
+static bool mb_check_running_for(int target)
+{
+    if (!g_mb.lock_init) return false;
+    pthread_mutex_lock(&g_mb.lock);
+    bool active = g_mb.busy && g_mb.job_kind == 1 && g_mb.job_target == target;
+    pthread_mutex_unlock(&g_mb.lock);
+    return active;
+}
+
+static void mb_progress_cb(uint64_t received, uint64_t total, const char * stage, void * user)
+{
+    mb_job_t * job = (mb_job_t *) user;
+    if (!job) return;
+    mb_lock_ensure();
+    pthread_mutex_lock(&g_mb.lock);
+    if (g_mb.gen == (uint32_t) job->gen) {
+        g_mb.dl_received = received;
+        g_mb.dl_total = total;
+        if (stage) snprintf(g_mb.stage, sizeof(g_mb.stage), "%s", stage);
+    }
+    pthread_mutex_unlock(&g_mb.lock);
+}
+
+static void * mb_check_worker(void * arg)
+{
+    mb_job_t * job = (mb_job_t *) arg;
+    shelf_mb_candidate_t results[SHELF_MB_MAX_CANDIDATES];
+    memset(results, 0, sizeof(results));
+    bool up_to_date = false;
+    char err[192] = "";
+    int n = shelf_mb_check(job->target, job->installed, job->channel, job->version,
+                           results, SHELF_MB_MAX_CANDIDATES, &up_to_date, err, sizeof(err));
+    pthread_mutex_lock(&g_mb.lock);
+    if (g_mb.gen == (uint32_t) job->gen) {
+        g_mb.ok = n >= 0;
+        g_mb.up_to_date = up_to_date;
+        g_mb.result_count = n > 0 ? n : 0;
+        memset(g_mb.results, 0, sizeof(g_mb.results));
+        if (n > 0) memcpy(g_mb.results, results, sizeof(results));
+        g_mb.error[0] = '\0';
+        if (n < 0) snprintf(g_mb.error, sizeof(g_mb.error), "%s", err);
+        g_mb.done = true;
+        g_mb.busy = false;
+    }
+    pthread_mutex_unlock(&g_mb.lock);
+    free(job);
+    return NULL;
+}
+
+static void * mb_install_worker(void * arg)
+{
+    mb_job_t * job = (mb_job_t *) arg;
+    char err[192] = "";
+    bool ok = shelf_mb_install(&job->cand, mb_progress_cb, job, err, sizeof(err));
+    pthread_mutex_lock(&g_mb.lock);
+    if (g_mb.gen == (uint32_t) job->gen) {
+        g_mb.install_ok = ok;
+        g_mb.ok = ok;
+        g_mb.error[0] = '\0';
+        if (!ok) snprintf(g_mb.error, sizeof(g_mb.error), "%s", err);
+        g_mb.done = true;
+        g_mb.busy = false;
+    }
+    pthread_mutex_unlock(&g_mb.lock);
+    free(job);
+    return NULL;
+}
+
+static bool mb_start_check_job(int target)
+{
+    mb_lock_ensure();
+    mb_job_t * job = (mb_job_t *) calloc(1, sizeof(*job));
+    if (!job) return false;
+    pthread_mutex_lock(&g_mb.lock);
+    uint32_t gen = ++g_mb.gen;
+    job->gen = (int) gen;
+    job->kind = 1;
+    job->target = target;
+    job->installed = g_mb_cur_installed;
+    job->channel = g_mb_cur_channel;
+    snprintf(job->version, sizeof(job->version), "%s", g_mb_cur_version);
+    g_mb.job_kind = 1;
+    g_mb.job_target = target;
+    g_mb.busy = true;
+    g_mb.done = false;
+    g_mb.ok = false;
+    g_mb.up_to_date = false;
+    g_mb.result_count = 0;
+    g_mb.error[0] = '\0';
+    g_mb.dl_received = 0;
+    g_mb.dl_total = 0;
+    snprintf(g_mb.stage, sizeof(g_mb.stage), "");
+    pthread_mutex_unlock(&g_mb.lock);
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&th, &attr, mb_check_worker, job);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        pthread_mutex_lock(&g_mb.lock);
+        g_mb.busy = false;
+        pthread_mutex_unlock(&g_mb.lock);
+        free(job);
+        return false;
+    }
+    return true;
+}
+
+static bool mb_start_install_job(int idx)
+{
+    if (idx < 0 || idx >= g_mb_cache[g_mb_target].count) return false;
+    mb_lock_ensure();
+    mb_job_t * job = (mb_job_t *) calloc(1, sizeof(*job));
+    if (!job) return false;
+    pthread_mutex_lock(&g_mb.lock);
+    uint32_t gen = ++g_mb.gen;
+    job->gen = (int) gen;
+    job->kind = 2;
+    job->target = g_mb_target;
+    job->active_idx = idx;
+    job->cand = g_mb_cache[g_mb_target].results[idx];
+    g_mb.job_kind = 2;
+    g_mb.job_target = g_mb_target;
+    g_mb.active_idx = idx;
+    g_mb.busy = true;
+    g_mb.done = false;
+    g_mb.ok = false;
+    g_mb.install_ok = false;
+    g_mb.error[0] = '\0';
+    g_mb.dl_received = 0;
+    g_mb.dl_total = 0;
+    snprintf(g_mb.stage, sizeof(g_mb.stage), "prepare");
+    pthread_mutex_unlock(&g_mb.lock);
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&th, &attr, mb_install_worker, job);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        pthread_mutex_lock(&g_mb.lock);
+        g_mb.busy = false;
+        pthread_mutex_unlock(&g_mb.lock);
+        free(job);
+        return false;
+    }
+    return true;
+}
+
+static lv_obj_t * mb_arc_create(lv_obj_t * parent, int x, int y, int size)
+{
+    lv_obj_t * arc = lv_arc_create(parent);
+    lv_obj_remove_style_all(arc);
+    lv_obj_set_pos(arc, x, y);
+    lv_obj_set_size(arc, size, size);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_range(arc, 0, 100);
+    lv_arc_set_value(arc, 0);
+    lv_obj_set_style_arc_width(arc, 3, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
+    lv_obj_clear_flag(arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(arc, LV_OBJ_FLAG_HIDDEN);
+    return arc;
+}
+
+static void mb_update_progress_widgets(void)
+{
+    if (!g_mb_installing) return;
+    int idx = g_mb_installing_idx;
+    if (idx < 0 || idx >= SHELF_MB_MAX_CANDIDATES) return;
+    if (!g_mb_result_row[idx]) return;
+    uint64_t received = 0, total = 0;
+    char stage[20] = "";
+    if (g_mb.lock_init) {
+        pthread_mutex_lock(&g_mb.lock);
+        received = g_mb.dl_received;
+        total = g_mb.dl_total;
+        snprintf(stage, sizeof(stage), "%s", g_mb.stage);
+        pthread_mutex_unlock(&g_mb.lock);
+    }
+    bool verify = strcmp(stage, "verify") == 0;
+    bool download = strcmp(stage, "download") == 0 && total > 0;
+    lv_obj_t * spin = g_mb_result_spin[idx];
+    lv_obj_t * arc = g_mb_result_arc[idx];
+    lv_obj_t * note = g_mb_result_note[idx];
+    lv_obj_t * main_lbl = g_mb_result_main[idx];
+    if (verify || download) {
+        m3_spinner_set_visible(spin, false);
+        if (arc) {
+            lv_obj_remove_flag(arc, LV_OBJ_FLAG_HIDDEN);
+            int pct = verify ? 100 : (int) ((received * 100ull) / total);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            lv_arc_set_value(arc, pct);
+        }
+        if (note) {
+            char text[80];
+            if (verify) snprintf(text, sizeof(text), "%s", TR("正在校验固件..."));
+            else snprintf(text, sizeof(text), TR("已下载%.1fMB，共%.0fMB"),
+                          (double) received / 1000000.0, (double) total / 1000000.0);
+            lv_label_set_text(note, text);
+            lv_obj_remove_flag(note, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (main_lbl) lv_obj_set_pos(main_lbl, 24, 16);
+    } else {
+        m3_spinner_set_visible(spin, true);
+        if (arc) lv_obj_add_flag(arc, LV_OBJ_FLAG_HIDDEN);
+        if (note) lv_obj_add_flag(note, LV_OBJ_FLAG_HIDDEN);
+        if (main_lbl) lv_obj_set_pos(main_lbl, 24, 27);
+    }
+}
+
+static void mb_poll_tick(void)
+{
+    if (!g_mb.lock_init) return;
+    bool done = false;
+    int kind = 0, target = -1, count = 0;
+    bool ok = false, up_to_date = false;
+    char err[192] = "";
+    shelf_mb_candidate_t results[SHELF_MB_MAX_CANDIDATES];
+    memset(results, 0, sizeof(results));
+    pthread_mutex_lock(&g_mb.lock);
+    done = g_mb.done;
+    if (done) {
+        kind = g_mb.job_kind;
+        target = g_mb.job_target;
+        ok = g_mb.ok;
+        up_to_date = g_mb.up_to_date;
+        count = g_mb.result_count;
+        if (count > SHELF_MB_MAX_CANDIDATES) count = SHELF_MB_MAX_CANDIDATES;
+        memcpy(results, g_mb.results, sizeof(results));
+        snprintf(err, sizeof(err), "%s", g_mb.error);
+        g_mb.done = false;
+    }
+    pthread_mutex_unlock(&g_mb.lock);
+
+    if (g_mb_installing && g_page == PAGE_MULTIBOOT_DETAIL &&
+        g_mb_target == g_mb_installing_target) {
+        mb_update_progress_widgets();
+    }
+    if (!done) return;
+
+    if (kind == 1) {
+        if (target >= 0 && target < SHELF_MB_TARGET_COUNT) {
+            mb_cache_t * cache = &g_mb_cache[target];
+            if (ok) {
+                cache->checked = true;
+                cache->up_to_date = up_to_date;
+                cache->count = count;
+                memset(cache->results, 0, sizeof(cache->results));
+                memcpy(cache->results, results, sizeof(results));
+            } else {
+                cache->checked = false;
+                cache->count = 0;
+                cache->up_to_date = false;
+                shelf_ui_toast(TR(err[0] ? err : "获取版本信息失败，请检查网络连接。"), 2600);
+            }
+            if (g_page == PAGE_MULTIBOOT_DETAIL && g_mb_target == target) {
+                g_force_rebuild = true;
+                request_page(PAGE_MULTIBOOT_DETAIL);
+            }
+        }
+    } else if (kind == 2) {
+        bool was_installed = g_mb_install_was_installed;
+        g_mb_installing = false;
+        g_mb_installing_idx = -1;
+        g_mb_installing_target = -1;
+        if (target >= 0 && target < SHELF_MB_TARGET_COUNT) {
+            if (ok) {
+                mb_cache_t * cache = &g_mb_cache[target];
+                cache->checked = false;
+                cache->count = 0;
+                cache->up_to_date = false;
+                shelf_ui_toast(TR(was_installed ? "更新完成" : "安装完成"), 1800);
+            } else {
+                shelf_ui_toast(TR(err[0] ? err : "安装失败，请重试。"), 2800);
+            }
+            if (g_page == PAGE_MULTIBOOT_DETAIL && g_mb_target == target) {
+                g_force_rebuild = true;
+                request_page(PAGE_MULTIBOOT_DETAIL);
+            }
+        }
+    }
+}
+
+static void un_entry_guard_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (mb_update_active()) {
+        shelf_ui_toast(TR("正在更新，暂时无法卸载"), 2400);
+        return;
+    }
+    row_cb(e);
+}
+
+static void mb_target_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int target = (int) (intptr_t) lv_event_get_user_data(e);
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) return;
+    g_mb_target = target;
+    nav_push(PAGE_MULTIBOOT);
+    g_nav_reverse = false;
+    request_page(PAGE_MULTIBOOT_DETAIL);
+}
+
+static void mb_check_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int target = g_mb_target;
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) return;
+    if (target == SHELF_MB_HIBY) return;
+    if (mb_any_active()) {
+        shelf_ui_toast(TR(mb_update_active() ? "正在更新，请稍候" : "正在检查更新，请稍候"), 2200);
+        return;
+    }
+    mb_cache_t * cache = &g_mb_cache[target];
+    cache->checked = false;
+    cache->up_to_date = false;
+    cache->count = 0;
+    if (!mb_start_check_job(target)) {
+        shelf_ui_toast(TR("无法开始检查更新"), 2200);
+        return;
+    }
+    g_force_rebuild = true;
+    request_page(PAGE_MULTIBOOT_DETAIL);
+}
+
+static void mb_install_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    int target = g_mb_target;
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) return;
+    if (mb_any_active() || g_mb_installing) {
+        shelf_ui_toast(TR("正在更新，请稍候"), 2200);
+        return;
+    }
+    mb_cache_t * cache = &g_mb_cache[target];
+    if (!cache->checked || idx < 0 || idx >= cache->count) return;
+    g_mb_install_was_installed = g_mb_cur_installed;
+    g_mb_installing = true;
+    g_mb_installing_idx = idx;
+    g_mb_installing_target = target;
+    if (!mb_start_install_job(idx)) {
+        g_mb_installing = false;
+        g_mb_installing_idx = -1;
+        g_mb_installing_target = -1;
+        shelf_ui_toast(TR("无法开始更新"), 2200);
+        return;
+    }
+    g_force_rebuild = true;
+    request_page(PAGE_MULTIBOOT_DETAIL);
+}
+
+static void mb_delete_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int target = g_mb_target;
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) return;
+    if (mb_update_active() || mb_any_active()) {
+        shelf_ui_toast(TR("正在更新，请稍候"), 2200);
+        return;
+    }
+    char err[192] = "";
+    if (!shelf_mb_delete(target, err, sizeof(err))) {
+        shelf_ui_toast(TR(err[0] ? err : "删除失败"), 2400);
+        return;
+    }
+    mb_cache_t * cache = &g_mb_cache[target];
+    cache->checked = false;
+    cache->count = 0;
+    cache->up_to_date = false;
+    shelf_ui_toast(TR("已删除"), 1800);
+    g_nav_reverse = true;
+    int sy = 0;
+    int back = nav_pop(&sy);
+    request_page(back);
+}
+
+static lv_obj_t * mb_card_create(lv_obj_t * parent, int height)
+{
+    lv_obj_t * card = lv_obj_create(parent);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, height);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    return card;
+}
+
+static lv_obj_t * mb_add_result_box(lv_obj_t * col, int idx, const char * text, bool clickable)
+{
+    lv_obj_t * card = mb_card_create(col, 84);
+    if (clickable) {
+        lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(card, mb_install_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) idx);
+    } else {
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_t * main_lbl = lv_label_create(card);
+    lv_label_set_text(main_lbl, text);
+    set_font(main_lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(main_lbl, lv_color_hex(clickable ? LIGHT_INK : LIGHT_MUTED), 0);
+    lv_obj_set_pos(main_lbl, 24, 27);
+    lv_obj_t * note = lv_label_create(card);
+    lv_label_set_text(note, "");
+    set_font(note, g_font_12);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(note, 24, 51);
+    lv_obj_add_flag(note, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t * spin = m3_spinner_create(card, 376, 26, 32);
+    lv_obj_t * arc = mb_arc_create(card, 376, 26, 32);
+    if (idx >= 0 && idx < SHELF_MB_MAX_CANDIDATES) {
+        g_mb_result_row[idx] = card;
+        g_mb_result_main[idx] = main_lbl;
+        g_mb_result_note[idx] = note;
+        g_mb_result_spin[idx] = spin;
+        g_mb_result_arc[idx] = arc;
+    }
+    return card;
+}
+
+static void mb_add_target_card(lv_obj_t * col, int target)
+{
+    lv_obj_t * card = mb_card_create(col, 84);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, mb_target_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) target);
+    lv_obj_t * l = lv_label_create(card);
+    lv_label_set_text(l, shelf_mb_target_name(target));
+    set_font(l, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(l, 24, 27);
+}
+
+static void build_multiboot_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("多启动");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * desc = lv_label_create(col);
+    lv_label_set_text(desc, TR(
+        "ShelfOS支持与其它系统并存启动。开机时按下音量减和开机键，"
+        "即可进入到多启动菜单，并选择默认启动的操作系统。注意，"
+        "这些系统为了兼容多启动框架，可能已经做了一定的修改。"));
+    set_font(desc, g_font_14);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(desc, 430);
+    lv_obj_set_style_pad_left(desc, 6, 0);
+    lv_obj_set_style_pad_bottom(desc, 8, 0);
+
+    bool installed[SHELF_MB_TARGET_COUNT];
+    int installed_count = 0, avail_count = 0;
+    for (int t = 0; t < SHELF_MB_TARGET_COUNT; t++) {
+        installed[t] = shelf_mb_is_installed(t);
+        if (installed[t]) installed_count++; else avail_count++;
+    }
+    if (installed_count > 0) {
+        lv_obj_t * h = lv_label_create(col);
+        lv_label_set_text(h, TR("已安装的系统"));
+        set_font(h, g_font_14);
+        lv_obj_set_style_text_color(h, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_pad_left(h, 6, 0);
+        lv_obj_set_style_pad_top(h, 4, 0);
+        for (int t = 0; t < SHELF_MB_TARGET_COUNT; t++)
+            if (installed[t]) mb_add_target_card(col, t);
+    }
+    if (avail_count > 0) {
+        lv_obj_t * h = lv_label_create(col);
+        lv_label_set_text(h, TR("可用"));
+        set_font(h, g_font_14);
+        lv_obj_set_style_text_color(h, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_pad_left(h, 6, 0);
+        lv_obj_set_style_pad_top(h, 6, 0);
+        for (int t = 0; t < SHELF_MB_TARGET_COUNT; t++)
+            if (!installed[t]) mb_add_target_card(col, t);
+    }
+}
+
+static void build_multiboot_detail_page(void)
+{
+    int target = g_mb_target;
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) target = SHELF_MB_COMPAS;
+    lv_obj_t * sc = build_db_scroll_page(shelf_mb_detail_title(target));
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 12, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    shelf_mb_local_t li;
+    memset(&li, 0, sizeof(li));
+    bool installed = shelf_mb_local_info(target, &li);
+    g_mb_cur_installed = installed;
+    g_mb_cur_channel = li.channel;
+    snprintf(g_mb_cur_version, sizeof(g_mb_cur_version), "%s", li.version);
+    snprintf(g_mb_cur_raw, sizeof(g_mb_cur_raw), "%s", li.raw);
+
+    /* Installed version row (all installed targets, including HibyOS). */
+    if (installed) {
+        lv_obj_t * row = mb_card_create(col, 84);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        const char * inst_lbl = TR("已安装版本");
+        bool compact = inst_lbl && strlen(inst_lbl) > 20;
+        lv_obj_t * l = lv_label_create(row);
+        lv_label_set_text(l, inst_lbl);
+        set_font(l, compact ? (g_font_18 ? g_font_18 : g_font_14)
+                            : (g_font_24 ? g_font_24 : g_font_18));
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(l, 24, compact ? 31 : 27);
+        lv_obj_t * v = lv_label_create(row);
+        lv_label_set_text(v, li.version[0] ? li.version : TR("未知"));
+        set_font(v, compact ? (g_font_14 ? g_font_14 : g_font_12)
+                            : (g_font_18 ? g_font_18 : g_font_14));
+        lv_obj_set_style_text_color(v, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(v, compact ? 180 : 170, compact ? 33 : 32);
+        lv_obj_set_size(v, compact ? 232 : 242, 26);
+    }
+
+    /* HibyOS cannot be updated or uninstalled here. */
+    if (target == SHELF_MB_HIBY) return;
+
+    mb_cache_t * cache = &g_mb_cache[target];
+    bool check_running = mb_check_running_for(target);
+    bool busy = mb_any_active();
+
+    if (installed) {
+        lv_obj_t * row = mb_card_create(col, 84);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(row, mb_check_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * l = lv_label_create(row);
+        lv_label_set_text(l, TR("检查更新"));
+        set_font(l, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(l, 24, 27);
+        lv_obj_t * spin = m3_spinner_create(row, 376, 26, 32);
+        g_mb_row_spin = spin;
+        if (check_running) m3_spinner_set_visible(spin, true);
+        (void) busy;
+
+        if (cache->checked) {
+            if (cache->up_to_date) {
+                mb_add_result_box(col, -1, TR("当前版本已是最新。"), false);
+            } else {
+                for (int i = 0; i < cache->count && i < SHELF_MB_MAX_CANDIDATES; i++) {
+                    char text[128];
+                    snprintf(text, sizeof(text), TR("%s可用"), cache->results[i].label);
+                    mb_add_result_box(col, i, text, true);
+                }
+            }
+        }
+    } else {
+        lv_obj_t * row = mb_card_create(col, 84);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(row, mb_check_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * l = lv_label_create(row);
+        lv_label_set_text(l, TR("安装"));
+        set_font(l, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(l, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(l, 24, 27);
+        lv_obj_t * spin = m3_spinner_create(row, 376, 26, 32);
+        g_mb_row_spin = spin;
+        if (check_running) m3_spinner_set_visible(spin, true);
+
+        if (cache->checked) {
+            for (int i = 0; i < cache->count && i < SHELF_MB_MAX_CANDIDATES; i++) {
+                char text[128];
+                snprintf(text, sizeof(text), TR("%s可用"), cache->results[i].label);
+                mb_add_result_box(col, i, text, true);
+            }
+        }
+    }
+
+    const char * del_label = shelf_mb_delete_label(target);
+    if (installed && del_label) {
+        lv_obj_t * row = mb_card_create(col, 84);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(row, mb_delete_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * l = lv_label_create(row);
+        lv_label_set_text(l, TR(del_label));
+        set_font(l, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(l, lv_color_hex(0xD32F2F), 0);
+        lv_obj_set_pos(l, 24, 27);
+    }
+
+    if (g_mb_installing && g_mb_installing_target == target)
+        mb_update_progress_widgets();
 }
 
 static lv_obj_t * build_update_action_card(lv_obj_t * col, const char * title,
@@ -4329,9 +5678,9 @@ static void adb_refresh_ui(bool force)
     if (!force && st.seq == g_adb_sig) return;
     g_adb_sig = st.seq;
     m3_switch_set(g_adb_sw_track, g_adb_sw_knob, st.enabled);
-    const char * text = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
-    lv_label_set_text(g_adb_status_lbl, text);
-    bool failed = strstr(text, "失败") != NULL;
+    const char * raw = st.message[0] ? st.message : (st.active ? "已开启" : "未开启");
+    bool failed = strstr(raw, "失败") != NULL;
+    lv_label_set_text(g_adb_status_lbl, TR(raw));
     uint32_t color = failed ? 0xB3261E : (st.active ? LIGHT_PRIMARY : LIGHT_MUTED);
     lv_obj_set_style_text_color(g_adb_status_lbl, lv_color_hex(color), 0);
 }
@@ -6025,10 +7374,7 @@ static void time_page_refresh(bool animate)
     m3_switch_set(g_ntp_auto_track, g_ntp_auto_knob, ns.auto_enabled);
     if (g_ntp_sync_panel)
         m3_expand_animate(g_ntp_sync_panel, ns.auto_enabled, 82, animate);
-    if (g_ntp_status_lbl)
-        lv_label_set_text(g_ntp_status_lbl,
-            ns.status_msg[0] ? TR(ns.status_msg) : TR("尚未进行网络校时"));
-    if (g_ntp_spinner && g_ntp_btn_pill) {
+        if (g_ntp_spinner && g_ntp_btn_pill) {
         if (ns.syncing) {
             lv_obj_remove_flag(g_ntp_spinner, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(g_ntp_btn_pill, LV_OBJ_FLAG_HIDDEN);
@@ -6155,14 +7501,7 @@ static void build_region_page(void)
     lv_label_set_text(st_lbl, TR("立即网络校时"));
     set_font(st_lbl, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(st_lbl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(st_lbl, 22, 16);
-
-    g_ntp_status_lbl = lv_label_create(g_ntp_sync_panel);
-    set_font(g_ntp_status_lbl, g_font_12);
-    lv_obj_set_style_text_color(g_ntp_status_lbl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_label_set_long_mode(g_ntp_status_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(g_ntp_status_lbl, 22, 46);
-    lv_obj_set_width(g_ntp_status_lbl, 310);
+    lv_obj_set_pos(st_lbl, 22, 29);
 
     g_ntp_btn_pill = ui_obj(g_ntp_sync_panel, 344, 24, 72, 34);
     lv_obj_clear_flag(g_ntp_btn_pill, LV_OBJ_FLAG_CLICKABLE);
@@ -7043,6 +8382,8 @@ static void app_settings_destroy(void)
     }
     shelf_eq_ui_reset();
     shelf_fx_ui_reset();
+    un_cancel_job();
+    shelf_ui_set_exit_locked(false);
     if (g_root) lv_obj_clean(g_root);
     wps_previews_free();
     g_root = NULL;
@@ -10469,6 +11810,7 @@ static void build_lock_page(void)
 
 static void app_settings_tick(void)
 {
+    mb_poll_tick();
     if (g_page == PAGE_WIFI) {
         wifi_refresh_ui(false);
         return;
@@ -10517,6 +11859,10 @@ static void app_settings_tick(void)
     }
     if (g_page == PAGE_SYSTEM_UPDATE) {
         upd_poll_tick();
+        return;
+    }
+    if (g_page == PAGE_UNINSTALL_PREPARE || g_page == PAGE_UNINSTALL_PROGRESS) {
+        un_poll_tick();
         return;
     }
     if (g_page != PAGE_AUDIO) return;
@@ -10574,6 +11920,34 @@ static int settings_page_from_key(const char * name)
     if (strcmp(name, "ime") == 0 || strcmp(name, "keyboard") == 0) return PAGE_IME;
     if (strcmp(name, "system") == 0 || strcmp(name, "system-menu") == 0) return PAGE_SYSTEM_UPDATE_MENU;
     if (strcmp(name, "system-update") == 0 || strcmp(name, "update") == 0) return PAGE_SYSTEM_UPDATE;
+    if (strcmp(name, "uninstall") == 0) return PAGE_UNINSTALL;
+    if (strcmp(name, "multiboot") == 0) return PAGE_MULTIBOOT;
+    if (strncmp(name, "multiboot-detail", 16) == 0) {
+        g_mb_target = SHELF_MB_COMPAS;
+        if (strstr(name, "hiby")) g_mb_target = SHELF_MB_HIBY;
+        else if (strstr(name, "sonix")) g_mb_target = SHELF_MB_SONIX;
+        else if (strstr(name, "rockbox")) g_mb_target = SHELF_MB_ROCKBOX;
+        else if (strstr(name, "gabagool")) g_mb_target = SHELF_MB_GABAGOOL;
+        return PAGE_MULTIBOOT_DETAIL;
+    }
+    if (strncmp(name, "uninstall-prepare", 17) == 0) {
+        g_un_target = SHELF_UNINSTALL_HIBY;
+        if (strstr(name, "compas")) g_un_target = SHELF_UNINSTALL_COMPAS;
+        else if (strstr(name, "sonix")) g_un_target = SHELF_UNINSTALL_SONIX;
+        else if (strstr(name, "rockbox")) g_un_target = SHELF_UNINSTALL_ROCKBOX;
+        g_un_info_valid = false;
+        return PAGE_UNINSTALL_PREPARE;
+    }
+    if (strncmp(name, "uninstall-denied", 16) == 0) {
+        g_un_target = SHELF_UNINSTALL_HIBY;
+        g_un_deny_reason = 0;
+        if (strstr(name, "space")) g_un_deny_reason = 1;
+        return PAGE_UNINSTALL_DENIED;
+    }
+    if (strcmp(name, "uninstall-progress") == 0) {
+        g_un_target = SHELF_UNINSTALL_COMPAS;
+        return PAGE_UNINSTALL_PROGRESS;
+    }
     if (strcmp(name, "keys") == 0) return PAGE_KEYS;
     if (strcmp(name, "key-action") == 0) return PAGE_KEY_ACTION;
     if (strcmp(name, "play") == 0 || strcmp(name, "rgain") == 0) return PAGE_PLAY;
@@ -10652,6 +12026,36 @@ void shelf_settings_preview_page(const char * name)
     g_nav_reverse = false;
     if (g_page == target) g_page = -1;
     request_page(target);
+}
+
+void shelf_settings_preview_multiboot_progress(int target, const char * label,
+                                               uint64_t received, uint64_t total,
+                                               const char * stage)
+{
+    if (target < 0 || target >= SHELF_MB_TARGET_COUNT) return;
+    g_mb_target = target;
+    mb_cache_t * cache = &g_mb_cache[target];
+    memset(cache, 0, sizeof(*cache));
+    cache->checked = true;
+    cache->count = 1;
+    snprintf(cache->results[0].label, sizeof(cache->results[0].label), "%s", label ? label : "");
+    mb_lock_ensure();
+    pthread_mutex_lock(&g_mb.lock);
+    g_mb.gen++;
+    g_mb.job_kind = 2;
+    g_mb.job_target = target;
+    g_mb.active_idx = 0;
+    g_mb.busy = false;
+    g_mb.done = false;
+    g_mb.dl_received = received;
+    g_mb.dl_total = total;
+    snprintf(g_mb.stage, sizeof(g_mb.stage), "%s", stage ? stage : "");
+    pthread_mutex_unlock(&g_mb.lock);
+    g_mb_installing = true;
+    g_mb_installing_idx = 0;
+    g_mb_installing_target = target;
+    g_force_rebuild = true;
+    request_page(PAGE_MULTIBOOT_DETAIL);
 }
 
 void shelf_settings_preview_wifi_detail(void)
