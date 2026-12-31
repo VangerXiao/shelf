@@ -998,6 +998,9 @@ static const tr_row_t g_dict[] = {
     {{"循环播放", "循環播放", "Loop", "ループ再生", "반복 재생", "Lecture en boucle", "Wiederholen", "Повтор"}},
     {{"开", "開", "On", "オン", "켜짐", "Activé", "Ein", "Вкл"}},
     {{"关", "關", "Off", "オフ", "꺼짐", "Désactivé", "Aus", "Выкл"}},
+    /* ---- Store update notification ---- */
+    {{"已成功安装%d个应用的更新。", "已成功安裝%d個應用的更新。", "Successfully installed updates for %d apps.", "%d個のアプリの更新をインストールしました。", "%d개 앱의 업데이트를 설치했습니다.", "Mises à jour installées pour %d applications.", "Updates für %d Apps wurden installiert.", "Обновления для %d приложений установлены."}},
+    {{"已更新 %s", "已更新 %s", "Updated %s", "%s を更新しました", "%s 업데이트됨", "%s mis à jour", "%s aktualisiert", "%s обновлено"}},
 };
 
 #define DICT_COUNT ((int) (sizeof(g_dict) / sizeof(g_dict[0])))

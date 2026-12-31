@@ -315,6 +315,21 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "store-components-test") == 0) {
+        extern void shelf_store_preview_load_local(const char * json_path);
+        extern void shelf_store_preview_tab(int tab);
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("store");
+        advance(800);
+        shelf_store_preview_load_local("/build/shelf_uninstall/store/index.json");
+        advance(300);
+        shelf_store_preview_tab(2);
+        advance(400);
+        save(dir, "store_components_options.raw");
+        return 0;
+    }
+
     if (strcmp(only, "store-expand-test") == 0) {
         extern void shelf_store_preview_load_local(const char * json_path);
         extern void shelf_store_preview_scroll(int y);

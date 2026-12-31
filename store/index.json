@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "updated": "2026-12-31",
   "apps": [
     {
@@ -248,6 +248,34 @@
         {
           "pack": "m3_vibrant",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/ons.png"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "video",
+      "name": "视频",
+      "version": "1.1",
+      "files": [
+        {
+          "path": "shelf-video",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/video/shelf-video",
+          "size": 599792,
+          "exec": true
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "name": "Shelf Web",
+      "version": "1.1",
+      "files": [
+        {
+          "path": "shelf-web",
+          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/web/shelf-web",
+          "size": 10022160,
+          "exec": true
         }
       ]
     }

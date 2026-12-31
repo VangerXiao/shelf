@@ -17,6 +17,7 @@
 #include "shelf_persist.h"
 #include "shelf_light.h"
 #include "shelf_ui_config.h"
+#include "shelf_notify.h"
 #include "cjson/cJSON.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -57,6 +58,7 @@
 #define STORE_MAX_FILES      24
 #define STORE_MAX_PACK_ICONS 4
 #define STORE_MAX_PACKS      16
+#define STORE_MAX_COMPONENTS 8
 #define STORE_TAB_APPS       0
 #define STORE_TAB_PERS       1
 #define STORE_TAB_OPTS       2
@@ -113,6 +115,14 @@ typedef struct {
 } store_pack_entry_t;
 
 typedef struct {
+    char id[33];
+    char name[65];
+    char version[24];
+    store_file_t files[STORE_MAX_FILES];
+    int file_count;
+} store_component_t;
+
+typedef struct {
     lv_obj_t * img_obj;
     uint16_t * px;
     lv_image_dsc_t dsc;
@@ -129,6 +139,8 @@ static store_entry_t g_entries[STORE_MAX_APPS];
 static int g_entry_count;
 static store_pack_entry_t g_packs[STORE_MAX_PACKS];
 static int g_pack_count;
+static store_component_t g_components[STORE_MAX_COMPONENTS];
+static int g_component_count;
 static bool g_catalog_loading;
 static bool g_catalog_loaded;
 static char g_catalog_err[192];
@@ -144,6 +156,7 @@ static bool g_install_ok_flag;
 static bool g_install_done_was_pack;
 static char g_install_toast[128];
 static bool g_batch_updating;
+static int g_update_success_count;
 static unsigned int g_state_seq;
 static unsigned int g_ui_rendered_seq;
 static unsigned int g_progress_seq;
@@ -432,16 +445,19 @@ static bool parse_catalog_json(const char * body, size_t len)
     if (!root) return false;
     cJSON * apps = cJSON_GetObjectItemCaseSensitive(root, "apps");
     cJSON * packs = cJSON_GetObjectItemCaseSensitive(root, "icon_packs");
-    if (!cJSON_IsArray(apps) && !cJSON_IsArray(packs)) {
+    cJSON * comps = cJSON_GetObjectItemCaseSensitive(root, "components");
+    if (!cJSON_IsArray(apps) && !cJSON_IsArray(packs) && !cJSON_IsArray(comps)) {
         cJSON_Delete(root);
         return false;
     }
 
     store_entry_t * parsed_apps = (store_entry_t *) calloc(STORE_MAX_APPS, sizeof(*parsed_apps));
     store_pack_entry_t * parsed_packs = (store_pack_entry_t *) calloc(STORE_MAX_PACKS, sizeof(*parsed_packs));
-    if (!parsed_apps || !parsed_packs) {
+    store_component_t * parsed_comps = (store_component_t *) calloc(STORE_MAX_COMPONENTS, sizeof(*parsed_comps));
+    if (!parsed_apps || !parsed_packs || !parsed_comps) {
         free(parsed_apps);
         free(parsed_packs);
+        free(parsed_comps);
         cJSON_Delete(root);
         return false;
     }
@@ -610,6 +626,48 @@ static bool parse_catalog_json(const char * body, size_t len)
         }
     }
 
+    int comp_count = 0;
+    if (cJSON_IsArray(comps)) {
+        cJSON * item = NULL;
+        cJSON_ArrayForEach(item, comps) {
+            if (comp_count >= STORE_MAX_COMPONENTS) break;
+            if (!cJSON_IsObject(item)) continue;
+            cJSON * jid = cJSON_GetObjectItemCaseSensitive(item, "id");
+            cJSON * jname = cJSON_GetObjectItemCaseSensitive(item, "name");
+            if (!cJSON_IsString(jid) || !safe_id(jid->valuestring)) continue;
+            if (!cJSON_IsString(jname) || !jname->valuestring[0]) continue;
+            store_component_t * c = &parsed_comps[comp_count];
+            snprintf(c->id, sizeof(c->id), "%s", jid->valuestring);
+            snprintf(c->name, sizeof(c->name), "%s", jname->valuestring);
+            cJSON * v;
+            if ((v = cJSON_GetObjectItemCaseSensitive(item, "version")) && cJSON_IsString(v))
+                snprintf(c->version, sizeof(c->version), "%s", v->valuestring);
+            else
+                snprintf(c->version, sizeof(c->version), "1.0");
+            cJSON * files = cJSON_GetObjectItemCaseSensitive(item, "files");
+            if (cJSON_IsArray(files)) {
+                cJSON * f = NULL;
+                cJSON_ArrayForEach(f, files) {
+                    if (c->file_count >= STORE_MAX_FILES) break;
+                    cJSON * fp = cJSON_GetObjectItemCaseSensitive(f, "path");
+                    cJSON * fu = cJSON_GetObjectItemCaseSensitive(f, "url");
+                    cJSON * fx = cJSON_GetObjectItemCaseSensitive(f, "exec");
+                    cJSON * fs = cJSON_GetObjectItemCaseSensitive(f, "size");
+                    if (cJSON_IsString(fp) && safe_rel_path(fp->valuestring) &&
+                        cJSON_IsString(fu) && fu->valuestring[0]) {
+                        store_file_t * sf = &c->files[c->file_count++];
+                        snprintf(sf->rel_path, sizeof(sf->rel_path), "%s", fp->valuestring);
+                        snprintf(sf->url, sizeof(sf->url), "%s", fu->valuestring);
+                        sf->is_exec = cJSON_IsTrue(fx);
+                        sf->size_bytes = (cJSON_IsNumber(fs) && fs->valuedouble > 0)
+                                         ? (uint64_t) fs->valuedouble : 0;
+                    }
+                }
+            }
+            if (c->file_count > 0) comp_count++;
+        }
+    }
+
     cJSON_Delete(root);
 
     pthread_mutex_lock(&g_lock);
@@ -617,6 +675,8 @@ static bool parse_catalog_json(const char * body, size_t len)
     g_entry_count = app_count;
     memcpy(g_packs, parsed_packs, (size_t) pack_count * sizeof(*parsed_packs));
     g_pack_count = pack_count;
+    memcpy(g_components, parsed_comps, (size_t) comp_count * sizeof(*parsed_comps));
+    g_component_count = comp_count;
     g_catalog_loaded = true;
     g_catalog_err[0] = '\0';
     g_state_seq++;
@@ -624,6 +684,7 @@ static bool parse_catalog_json(const char * body, size_t len)
 
     free(parsed_apps);
     free(parsed_packs);
+    free(parsed_comps);
     return true;
 }
 
@@ -844,8 +905,10 @@ static void store_start_fetch(void)
 typedef struct {
     unsigned int gen;
     bool is_pack;
+    bool is_component;
     store_entry_t app;
     store_pack_entry_t pack;
+    store_component_t component;
 } store_install_job_t;
 
 typedef struct {
@@ -903,6 +966,74 @@ static uint64_t file_actual_bytes(const char * path)
     return 0;
 }
 
+static bool component_path_allowed(const char * id, const char * rel)
+{
+    if (!id || !rel) return false;
+    if (strcmp(id, "video") == 0 && strcmp(rel, "shelf-video") == 0) return true;
+    if (strcmp(id, "web") == 0 && strcmp(rel, "shelf-web") == 0) return true;
+    return false;
+}
+
+static void component_version_path(const char * id, char * out, size_t cap)
+{
+    char rel[128];
+    snprintf(rel, sizeof(rel), "/data/store_components/%s.version", id);
+    shelf_path(out, cap, rel);
+}
+
+static bool component_version_read(const char * id, char * out, size_t cap)
+{
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    char path[640];
+    component_version_path(id, path, sizeof(path));
+    FILE * f = fopen(path, "r");
+    if (!f) return false;
+    char line[64] = "";
+    bool ok = fgets(line, sizeof(line), f) != NULL;
+    fclose(f);
+    if (!ok) return false;
+    char * nl = strpbrk(line, "\r\n");
+    if (nl) *nl = '\0';
+    if (!line[0]) return false;
+    snprintf(out, cap, "%s", line);
+    return true;
+}
+
+static bool component_version_write(const char * id, const char * ver)
+{
+    char dir[640], path[640], tmp[660];
+    shelf_path(dir, sizeof(dir), "/data/store_components");
+    mkdir_p(dir);
+    component_version_path(id, path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return false;
+    bool ok = fprintf(f, "%s\n", ver) > 0 && fflush(f) == 0;
+    int fd = fileno(f);
+    if (ok && fd >= 0) fsync(fd);
+    if (fclose(f) != 0) ok = false;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+static void component_current_version(const char * id, char * out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    if (!component_version_read(id, out, cap)) snprintf(out, cap, "1.0");
+}
+
+static bool component_has_update(const store_component_t * c)
+{
+    if (!c) return false;
+    char cur[32] = "";
+    component_current_version(c->id, cur, sizeof(cur));
+    return strcmp(cur, c->version) != 0;
+}
+
 static void * store_install_thread(void * arg)
 {
     store_install_job_t * job = (store_install_job_t *) arg;
@@ -910,7 +1041,94 @@ static void * store_install_thread(void * arg)
 
     bool ok = true;
 
-    if (!job->is_pack) {
+    if (job->is_component) {
+        const store_component_t * c = &job->component;
+        uint64_t est_total = 0;
+        for (int i = 0; i < c->file_count; i++) est_total += c->files[i].size_bytes;
+        if (est_total == 0) est_total = 1024;
+
+        pthread_mutex_lock(&g_lock);
+        g_install_done_bytes = 0;
+        g_install_total_bytes = est_total;
+        format_byte_progress(g_install_status, sizeof(g_install_status), 0, est_total);
+        g_progress_seq++;
+        pthread_mutex_unlock(&g_lock);
+
+        char tmp_paths[STORE_MAX_FILES][720];
+        char dst_paths[STORE_MAX_FILES][720];
+        memset(tmp_paths, 0, sizeof(tmp_paths));
+        memset(dst_paths, 0, sizeof(dst_paths));
+        int prepared = 0;
+        uint64_t done_bytes = 0;
+        for (int i = 0; i < c->file_count && ok; i++) {
+            const store_file_t * f = &c->files[i];
+            if (!component_path_allowed(c->id, f->rel_path)) { ok = false; break; }
+            char rel[160];
+            snprintf(rel, sizeof(rel), "/%s", f->rel_path);
+            shelf_path(dst_paths[i], sizeof(dst_paths[i]), rel);
+            if (snprintf(tmp_paths[i], sizeof(tmp_paths[i]), "%s.new", dst_paths[i]) >=
+                (int) sizeof(tmp_paths[i])) {
+                tmp_paths[i][0] = '\0';
+                ok = false;
+                break;
+            }
+            unlink(tmp_paths[i]);
+            char * slash = strrchr(dst_paths[i], '/');
+            if (slash) {
+                char dir[720];
+                size_t dn = (size_t) (slash - dst_paths[i]);
+                if (dn >= sizeof(dir)) { ok = false; break; }
+                memcpy(dir, dst_paths[i], dn);
+                dir[dn] = '\0';
+                mkdir_p(dir);
+            }
+            store_dl_prog_ctx_t pctx = { done_bytes, est_total, done_bytes };
+            bool dl = store_download_with_fallback(f->url, tmp_paths[i],
+                                                   32u * 1024u * 1024u,
+                                                   store_dl_progress_cb, &pctx);
+            if (!dl) { unlink(tmp_paths[i]); ok = false; break; }
+            uint64_t got = file_actual_bytes(tmp_paths[i]);
+            if (f->size_bytes > 0 && got != f->size_bytes) {
+                unlink(tmp_paths[i]);
+                ok = false;
+                break;
+            }
+            if (f->is_exec) chmod(tmp_paths[i], 0755);
+            done_bytes += got;
+            if (done_bytes > est_total) est_total = done_bytes;
+            prepared = i + 1;
+            pthread_mutex_lock(&g_lock);
+            g_install_done_bytes = done_bytes;
+            if (est_total > g_install_total_bytes) g_install_total_bytes = est_total;
+            format_byte_progress(g_install_status, sizeof(g_install_status),
+                                 g_install_done_bytes, g_install_total_bytes);
+            g_progress_seq++;
+            pthread_mutex_unlock(&g_lock);
+        }
+        if (ok) {
+            for (int i = 0; i < prepared; i++) {
+                if (rename(tmp_paths[i], dst_paths[i]) != 0) { ok = false; break; }
+            }
+            if (ok) ok = component_version_write(c->id, c->version);
+            if (ok) sync();
+        }
+        if (!ok) {
+            for (int i = 0; i < c->file_count && tmp_paths[i][0]; i++) unlink(tmp_paths[i]);
+        }
+
+        pthread_mutex_lock(&g_lock);
+        g_busy_install = false;
+        g_install_is_pack = false;
+        g_install_id[0] = '\0';
+        g_install_status[0] = '\0';
+        g_install_done_flag = true;
+        g_install_ok_flag = ok;
+        g_install_done_was_pack = false;
+        snprintf(g_install_toast, sizeof(g_install_toast),
+                 ok ? TR("已更新 %s") : TR("安装 %s 失败，请检查网络或代理"), c->name);
+        g_state_seq++;
+        pthread_mutex_unlock(&g_lock);
+    } else if (!job->is_pack) {
         const store_entry_t * e = &job->app;
         uint64_t est_total = 0;
         for (int i = 0; i < e->file_count; i++) est_total += e->files[i].size_bytes;
@@ -1157,10 +1375,56 @@ static bool store_start_install_pack(int idx)
     return true;
 }
 
+static bool store_start_install_component(int idx)
+{
+    pthread_mutex_lock(&g_lock);
+    if (g_busy_install || idx < 0 || idx >= g_component_count) {
+        pthread_mutex_unlock(&g_lock);
+        return false;
+    }
+    store_install_job_t * job = (store_install_job_t *) calloc(1, sizeof(*job));
+    if (!job) { pthread_mutex_unlock(&g_lock); return false; }
+    job->gen = atomic_load(&g_gen);
+    job->is_pack = false;
+    job->is_component = true;
+    job->component = g_components[idx];
+    uint64_t total = 0;
+    for (int i = 0; i < job->component.file_count; i++)
+        total += job->component.files[i].size_bytes;
+    if (total == 0) total = 1024;
+    g_busy_install = true;
+    g_install_is_pack = false;
+    snprintf(g_install_id, sizeof(g_install_id), "%s", job->component.id);
+    g_install_done_bytes = 0;
+    g_install_total_bytes = total;
+    snprintf(g_install_status, sizeof(g_install_status), "%s", TR("准备下载…"));
+    g_state_seq++;
+    pthread_mutex_unlock(&g_lock);
+
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256u * 1024u);
+    if (pthread_create(&th, &attr, store_install_thread, job) != 0) {
+        free(job);
+        pthread_mutex_lock(&g_lock);
+        g_busy_install = false;
+        g_install_id[0] = '\0';
+        g_state_seq++;
+        pthread_mutex_unlock(&g_lock);
+        pthread_attr_destroy(&attr);
+        return false;
+    }
+    pthread_attr_destroy(&attr);
+    return true;
+}
+
 /* ---------------- Update Count & Batch Update Helper ---------------- */
 
 static int count_available_updates(const store_entry_t * apps, int n_apps,
-                                   const store_pack_entry_t * packs, int n_packs)
+                                   const store_pack_entry_t * packs, int n_packs,
+                                   const store_component_t * comps, int n_comps)
 {
     int u = 0;
     for (int i = 0; i < n_apps; i++) {
@@ -1175,12 +1439,14 @@ static int count_available_updates(const store_entry_t * apps, int n_apps,
             ver[0] && strcmp(ver, packs[i].version) != 0)
             u++;
     }
+    for (int i = 0; i < n_comps; i++)
+        if (component_has_update(&comps[i])) u++;
     return u;
 }
 
 static bool kick_next_batch_update(void)
 {
-    int app_idx = -1, pack_idx = -1;
+    int app_idx = -1, pack_idx = -1, comp_idx = -1;
     pthread_mutex_lock(&g_lock);
     if (!g_busy_install) {
         for (int i = 0; i < g_entry_count; i++) {
@@ -1201,10 +1467,19 @@ static bool kick_next_batch_update(void)
                 }
             }
         }
+        if (app_idx < 0 && pack_idx < 0) {
+            for (int i = 0; i < g_component_count; i++) {
+                if (component_has_update(&g_components[i])) {
+                    comp_idx = i;
+                    break;
+                }
+            }
+        }
     }
     pthread_mutex_unlock(&g_lock);
     if (app_idx >= 0) return store_start_install_app(app_idx);
     if (pack_idx >= 0) return store_start_install_pack(pack_idx);
+    if (comp_idx >= 0) return store_start_install_component(comp_idx);
     return false;
 }
 
@@ -1291,6 +1566,7 @@ static void card_install_app_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     g_batch_updating = false;
+    g_update_success_count = 0;
     store_start_install_app(idx);
     render_store_ui();
 }
@@ -1311,7 +1587,18 @@ static void card_install_pack_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int idx = (int) (intptr_t) lv_event_get_user_data(e);
     g_batch_updating = false;
+    g_update_success_count = 0;
     store_start_install_pack(idx);
+    render_store_ui();
+}
+
+static void card_install_component_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    g_batch_updating = false;
+    g_update_success_count = 0;
+    store_start_install_component(idx);
     render_store_ui();
 }
 
@@ -1339,6 +1626,7 @@ static void update_all_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     g_batch_updating = true;
+    g_update_success_count = 0;
     if (!kick_next_batch_update()) {
         g_batch_updating = false;
         shelf_ui_toast(TR("所有项目均已是最新版本"), 1600);
@@ -2003,11 +2291,12 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
 
 static void render_options_tab(const store_entry_t * apps, int n_apps,
                                const store_pack_entry_t * packs, int n_packs,
+                               const store_component_t * comps, int n_comps,
                                bool busy_inst, uint64_t inst_done_b, uint64_t inst_total_b,
                                const char * inst_status)
 {
     int y = 6;
-    int upd_cnt = count_available_updates(apps, n_apps, packs, n_packs);
+    int upd_cnt = count_available_updates(apps, n_apps, packs, n_packs, comps, n_comps);
 
     /* ---- Section 1: 更新管理 ---- */
     lv_obj_t * s1 = lv_label_create(g_list);
@@ -2115,6 +2404,40 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(btn, 19, 0);
         lv_obj_add_event_cb(btn, card_install_pack_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+        lv_obj_t * bl = lv_label_create(btn);
+        lv_label_set_text(bl, TR("更新"));
+        lv_obj_set_style_text_font(bl, g_font_14, 0);
+        lv_obj_set_style_text_color(bl, lv_color_white(), 0);
+        lv_obj_center(bl);
+        y += 78;
+    }
+
+    for (int i = 0; i < n_comps; i++) {
+        if (!component_has_update(&comps[i])) continue;
+        char cur[32] = "";
+        component_current_version(comps[i].id, cur, sizeof(cur));
+        lv_obj_t * row = make_obj(g_list, 22, y, 436, 68);
+        lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD_ACT()), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_t * nm = lv_label_create(row);
+        lv_label_set_text(nm, shelf_i18n_app_name(comps[i].id, comps[i].name));
+        lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
+        lv_obj_set_pos(nm, 20, 12);
+        lv_obj_t * vl = lv_label_create(row);
+        lv_label_set_text_fmt(vl, "v%s → v%s", cur, comps[i].version);
+        lv_obj_set_style_text_font(vl, g_font_12 ? g_font_12 : g_font_14, 0);
+        lv_obj_set_style_text_color(vl, lv_color_hex(ST_ACC()), 0);
+        lv_obj_set_pos(vl, 20, 40);
+
+        lv_obj_t * btn = make_obj(row, 336, 15, 82, 38);
+        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(ST_PRI()), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(btn, 19, 0);
+        lv_obj_add_event_cb(btn, card_install_component_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
         lv_obj_t * bl = lv_label_create(btn);
         lv_label_set_text(bl, TR("更新"));
         lv_obj_set_style_text_font(bl, g_font_14, 0);
@@ -2319,7 +2642,8 @@ static void render_store_ui(void)
 
     store_entry_t app_snap[STORE_MAX_APPS];
     store_pack_entry_t pack_snap[STORE_MAX_PACKS];
-    int app_cnt = 0, pack_cnt = 0;
+    store_component_t comp_snap[STORE_MAX_COMPONENTS];
+    int app_cnt = 0, pack_cnt = 0, comp_cnt = 0;
     bool loading = false;
     char err[192] = "";
     bool busy_inst = false, inst_is_pack = false;
@@ -2333,6 +2657,8 @@ static void render_store_ui(void)
     if (app_cnt > 0) memcpy(app_snap, g_entries, (size_t) app_cnt * sizeof(*app_snap));
     pack_cnt = g_pack_count > STORE_MAX_PACKS ? STORE_MAX_PACKS : g_pack_count;
     if (pack_cnt > 0) memcpy(pack_snap, g_packs, (size_t) pack_cnt * sizeof(*pack_snap));
+    comp_cnt = g_component_count > STORE_MAX_COMPONENTS ? STORE_MAX_COMPONENTS : g_component_count;
+    if (comp_cnt > 0) memcpy(comp_snap, g_components, (size_t) comp_cnt * sizeof(*comp_snap));
     loading = g_catalog_loading;
     snprintf(err, sizeof(err), "%s", g_catalog_err);
     busy_inst = g_busy_install;
@@ -2396,7 +2722,7 @@ static void render_store_ui(void)
     }
 
     /* Bottom 3-Bar Navigation Pill Active States (Gallery/Music M3 style) */
-    int upd_cnt = count_available_updates(app_snap, app_cnt, pack_snap, pack_cnt);
+    int upd_cnt = count_available_updates(app_snap, app_cnt, pack_snap, pack_cnt, comp_snap, comp_cnt);
     for (int i = 0; i < 3; i++) {
         bool act = (i == g_cur_tab);
         if (g_nav_pills[i]) {
@@ -2431,7 +2757,7 @@ static void render_store_ui(void)
                                busy_inst, inst_is_pack, inst_id,
                                inst_done_b, inst_total_b, inst_status);
     } else {
-        render_options_tab(app_snap, app_cnt, pack_snap, pack_cnt,
+        render_options_tab(app_snap, app_cnt, pack_snap, pack_cnt, comp_snap, comp_cnt,
                            busy_inst, inst_done_b, inst_total_b, inst_status);
     }
 
@@ -2467,6 +2793,7 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     g_confirm_modal = NULL;
     g_confirm_uninst_id[0] = '\0';
     g_batch_updating = false;
+    g_update_success_count = 0;
     g_expanded_app_id[0] = '\0';
 
     g_root = make_obj(parent, 0, 0, SHELF_W, SHELF_H);
@@ -2566,6 +2893,18 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     render_store_ui();
 }
 
+static void store_post_update_notification(void)
+{
+    if (g_update_success_count <= 0) {
+        g_update_success_count = 0;
+        return;
+    }
+    char body[160];
+    snprintf(body, sizeof(body), TR("已成功安装%d个应用的更新。"), g_update_success_count);
+    shelf_notify_post("store", "update", TR("更新"), body, 1);
+    g_update_success_count = 0;
+}
+
 static void store_tick(void)
 {
     if (!g_open) return;
@@ -2590,14 +2929,18 @@ static void store_tick(void)
     }
     pthread_mutex_unlock(&g_lock);
 
+    if (finished && ok_done) g_update_success_count++;
     if (need_reload_apps) shelf_ui_reload_apps();
     if (finished && g_batch_updating) {
         if (!ok_done || !kick_next_batch_update()) {
             g_batch_updating = false;
             if (ok_done) snprintf(toast_msg, sizeof(toast_msg), "%s", TR("全部更新已完成"));
+            store_post_update_notification();
         } else {
             toast_msg[0] = '\0';
         }
+    } else if (finished) {
+        store_post_update_notification();
     }
     if (toast_msg[0]) shelf_ui_toast(toast_msg, 2200);
     if (seq != g_ui_rendered_seq || need_reload_apps || finished)
