@@ -77,6 +77,7 @@ bool shelf_ui_is_closing(void);
 void shelf_ui_raise_home_bar(void);
 void shelf_ui_refresh_wallpaper(void);
 void shelf_ui_refresh_icons(void);
+bool shelf_ui_resolve_app_icon(const shelf_app_t * app, char * out, size_t cap);
 void shelf_ui_refresh_app_labels(void);
 void shelf_ui_apply_theme(void);
 void shelf_ui_apply_language(void);

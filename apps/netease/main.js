@@ -24,31 +24,31 @@
     note: "缓存网易云歌单与歌曲封面缩略图，加快离线浏览与翻页速度。"
   });
 
-  /* Register desktop widgets (Official Stage C Mini-App Widget Demo) */
+  /* Register desktop widgets (Official Stage C Mini-App Cover Widget Demo) */
   if (shelf.widget && shelf.widget.register) {
     shelf.widget.register({
       id: "daily",
       name: "网易云每日推荐",
       cols: 2,
       rows: 2,
+      style: "cover",
       icon: "calendar_month",
       bgColor: "#5A1B27",
       accentColor: "#EC4141",
       title: "每日推荐",
-      subtitle: "点击同步专属30首",
-      badge: "网易云"
+      subtitle: "网易云音乐"
     });
     shelf.widget.register({
       id: "liked",
       name: "我喜欢的音乐",
       cols: 2,
       rows: 2,
+      style: "cover",
       icon: "favorite_fill",
       bgColor: "#3D1828",
       accentColor: "#EC4141",
       title: "我喜欢的音乐",
-      subtitle: "红心歌单",
-      badge: "红心"
+      subtitle: "网易云音乐"
     });
   }
 
@@ -716,9 +716,10 @@
         state.discoverTracks = out;
         if (out.length > 0 && shelf.widget && shelf.widget.update) {
           shelf.widget.update("daily", {
+            style: "cover",
             title: "每日推荐",
-            subtitle: out[0].title + " 等" + out.length + "首",
-            badge: "每日"
+            subtitle: out[0].title + (out[0].artist ? " · " + out[0].artist : ""),
+            coverUrl: out[0].coverUrl || ""
           });
         }
       }
@@ -741,13 +742,6 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
-        if (out.length > 0 && shelf.widget && shelf.widget.update) {
-          shelf.widget.update("daily", {
-            title: "每日推荐",
-            subtitle: out[0].title + " 等" + out.length + "首",
-            badge: "每日"
-          });
-        }
       }
       refreshDiscoverUi();
     });
@@ -803,13 +797,6 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
-        if (out.length > 0 && shelf.widget && shelf.widget.update) {
-          shelf.widget.update("daily", {
-            title: "每日推荐",
-            subtitle: out[0].title + " 等" + out.length + "首",
-            badge: "每日"
-          });
-        }
       }
       refreshDiscoverUi();
     });
@@ -908,6 +895,14 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
+        if (String(pid) === String(state.likedPlId) && out.length > 0 && shelf.widget && shelf.widget.update) {
+          shelf.widget.update("liked", {
+            style: "cover",
+            title: "我喜欢的音乐",
+            subtitle: out[0].title + (out[0].artist ? " · " + out[0].artist : ""),
+            coverUrl: out[0].coverUrl || ""
+          });
+        }
         var tids = pl.trackIds || [];
         var allIds = [];
         for (var j = 0; j < tids.length && allIds.length < 200; j++) {
@@ -1453,13 +1448,7 @@
                 state.likedPlName = liked.name || "我喜欢的音乐";
                 shelf.storage.set("liked_pl_id", state.likedPlId);
                 shelf.storage.set("liked_pl_name", state.likedPlName);
-                if (shelf.widget && shelf.widget.update) {
-                  shelf.widget.update("liked", {
-                    title: "我喜欢的音乐",
-                    subtitle: (liked.trackCount || 0) + " 首红心歌曲",
-                    badge: "红心"
-                  });
-                }
+                syncCoverWidgetsOnOpen(state.likedPlId, liked.coverImgUrl || "", liked.trackCount || 0);
                 if (state.openLikedAfterFetch) {
                   state.openLikedAfterFetch = false;
                   state.tab = 0;
@@ -1977,6 +1966,47 @@
   }
 
   setInterval(syncMiniPlayer, 700);
+
+  /* Refresh Liked & Daily desktop widget covers ONLY when user manually opens NetEase. */
+  var widgetCoversSyncedThisOpen = false;
+  function syncCoverWidgetsOnOpen(likedId, fallbackCover, trackCount) {
+    if (widgetCoversSyncedThisOpen || !shelf.widget || !shelf.widget.update) return;
+    widgetCoversSyncedThisOpen = true;
+    if (likedId) {
+      ncmRequest(
+        "/api/v6/playlist/detail?id=" + encodeURIComponent(likedId) + "&n=1&s=0",
+        "/playlist/detail?id=" + encodeURIComponent(likedId),
+        function (d) {
+          var raw = d && d.playlist && d.playlist.tracks ? d.playlist.tracks : [];
+          var first = raw.length > 0 ? mapTrack(raw[0]) : null;
+          var pic = (first && first.coverUrl) || fallbackCover || "";
+          var sub = first
+            ? (first.title + (first.artist ? " · " + first.artist : ""))
+            : (trackCount > 0 ? (trackCount + " 首红心歌曲") : "网易云音乐");
+          shelf.widget.update("liked", {
+            style: "cover",
+            title: "我喜欢的音乐",
+            subtitle: sub,
+            coverUrl: pic
+          });
+        }
+      );
+    }
+    if (hasValidMusicU(state.cookie)) {
+      ncmRequest("/api/v3/discovery/recommend/songs", "/recommend/songs", function (d) {
+        var raw = (d && d.data && d.data.dailySongs) || (d && d.recommend) || null;
+        if (!raw || !raw.length) return;
+        var first = mapTrack(raw[0]);
+        if (!first) return;
+        shelf.widget.update("daily", {
+          style: "cover",
+          title: "每日推荐",
+          subtitle: first.title + (first.artist ? " · " + first.artist : ""),
+          coverUrl: first.coverUrl || ""
+        });
+      });
+    }
+  }
 
   /* Boot */
   refreshNavHighlight();

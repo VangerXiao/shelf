@@ -51,7 +51,7 @@ static const char * const action_names[SHELF_ACT_COUNT] = {
 };
 static const char * const action_titles[SHELF_ACT_COUNT] = {
     "无动作", "播放/暂停", "下一曲", "上一曲", "音量 +", "音量 -",
-    "开关屏幕", "关机", "快进", "快退"
+    "开关屏幕", "电源菜单", "快进", "快退"
 };
 
 static void set_defaults(shelf_keys_config_t * c)

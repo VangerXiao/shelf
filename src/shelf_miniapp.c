@@ -1479,11 +1479,92 @@ static JSValue js_notify_cancel_all(JSContext * ctx, JSValueConst this_val, int 
     return JS_NewBool(ctx, shelf_notify_cancel_all(g_cur_app.id));
 }
 
+typedef struct {
+    char app_id[33];
+    char widget_id[33];
+    char url[1024];
+    char dest[256];
+} wcov_job_t;
+
+static void wcov_done_ui(void * ud)
+{
+    wcov_job_t * j = (wcov_job_t *) ud;
+    if (!j) return;
+    lv_image_cache_drop(NULL);
+    shelf_ext_widget_set_style_cover(j->app_id, j->widget_id, "cover", j->dest);
+    shelf_log("miniapp: updated widget cover %s:%s -> %s", j->app_id, j->widget_id, j->dest);
+    free(j);
+}
+
+static void * wcov_thread(void * arg)
+{
+    wcov_job_t * j = (wcov_job_t *) arg;
+    (void) nice(5);
+
+    char dir[256];
+    shelf_path(dir, sizeof(dir), "/data/widget_covers");
+    mkdir_p(dir);
+
+    char raw_path[300], tmp_png[300];
+    snprintf(raw_path, sizeof(raw_path), "%s.raw", j->dest);
+    snprintf(tmp_png, sizeof(tmp_png), "%s.tmp.png", j->dest);
+
+    char ct[64] = "";
+    bool ok = false;
+    if (strstr(j->url, "music.126.net/") && !strchr(j->url, '?')) {
+        char small_url[1088];
+        snprintf(small_url, sizeof(small_url), "%s?param=240y240", j->url);
+        ok = shelf_http_download(small_url, raw_path, 512u * 1024u,
+                                 ct, sizeof(ct), NULL, NULL, NULL);
+    }
+    if (!ok) {
+        ok = shelf_http_download(j->url, raw_path, 2u * 1024u * 1024u,
+                                 ct, sizeof(ct), NULL, NULL, NULL);
+    }
+    if (ok) {
+        ok = shelf_image_downscale_to_png(raw_path, tmp_png, 240);
+    }
+    unlink(raw_path);
+    if (ok && rename(tmp_png, j->dest) == 0) {
+        lv_async_call(wcov_done_ui, j);
+        return NULL;
+    }
+    unlink(tmp_png);
+    free(j);
+    return NULL;
+}
+
+static void widget_cover_fetch_async(const char * app_id, const char * widget_id, const char * url)
+{
+    if (!app_id || !app_id[0] || !widget_id || !widget_id[0] || !url || !url[0]) return;
+    if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) return;
+
+    wcov_job_t * j = (wcov_job_t *) calloc(1, sizeof(*j));
+    if (!j) return;
+    snprintf(j->app_id, sizeof(j->app_id), "%s", app_id);
+    snprintf(j->widget_id, sizeof(j->widget_id), "%s", widget_id);
+    snprintf(j->url, sizeof(j->url), "%s", url);
+    char rel[128];
+    snprintf(rel, sizeof(rel), "/data/widget_covers/%s_%s.png", app_id, widget_id);
+    shelf_path(j->dest, sizeof(j->dest), rel);
+
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256u * 1024u);
+    if (pthread_create(&t, &attr, wcov_thread, j) != 0) {
+        free(j);
+    }
+    pthread_attr_destroy(&attr);
+}
+
 static JSValue js_widget_register(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
 {
     (void) this_val;
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
     char id[33] = "main", name[64] = "", title[96] = "", subtitle[128] = "", badge[32] = "", icon[32] = "inventory_2";
+    char style[16] = "", cover_url[1024] = "";
     int cols = 4, rows = 2, progress = -1;
     uint32_t bg_col = g_cur_app.color ? g_cur_app.color : 0x3A2E5C;
     uint32_t ac_col = 0xE8DEF8;
@@ -1493,6 +1574,8 @@ static JSValue js_widget_register(JSContext * ctx, JSValueConst this_val, int ar
     js_prop_str(ctx, argv[0], "subtitle", subtitle, sizeof(subtitle));
     js_prop_str(ctx, argv[0], "badge", badge, sizeof(badge));
     js_prop_str(ctx, argv[0], "icon", icon, sizeof(icon));
+    js_prop_str(ctx, argv[0], "style", style, sizeof(style));
+    js_prop_str(ctx, argv[0], "coverUrl", cover_url, sizeof(cover_url));
     js_prop_int(ctx, argv[0], "cols", &cols);
     js_prop_int(ctx, argv[0], "rows", &rows);
     js_prop_int(ctx, argv[0], "progress", &progress);
@@ -1503,6 +1586,10 @@ static JSValue js_widget_register(JSContext * ctx, JSValueConst this_val, int ar
     bool ok = shelf_ext_widget_register(g_cur_app.id, id, name, cols, rows,
                                         title, subtitle, badge, icon,
                                         bg_col, ac_col, progress);
+    if (ok && style[0])
+        shelf_ext_widget_set_style_cover(g_cur_app.id, id, style, NULL);
+    if (ok && cover_url[0])
+        widget_cover_fetch_async(g_cur_app.id, id, cover_url);
     return JS_NewBool(ctx, ok);
 }
 
@@ -1513,9 +1600,12 @@ static JSValue js_widget_update(JSContext * ctx, JSValueConst this_val, int argc
     const char * id = JS_ToCString(ctx, argv[0]);
     if (!id) return JS_NewBool(ctx, false);
     char title[96] = "", subtitle[128] = "", badge[32] = "";
+    char style[16] = "", cover_url[1024] = "";
     bool has_t = js_prop_str(ctx, argv[1], "title", title, sizeof(title));
     bool has_s = js_prop_str(ctx, argv[1], "subtitle", subtitle, sizeof(subtitle));
     bool has_b = js_prop_str(ctx, argv[1], "badge", badge, sizeof(badge));
+    bool has_st = js_prop_str(ctx, argv[1], "style", style, sizeof(style));
+    bool has_cu = js_prop_str(ctx, argv[1], "coverUrl", cover_url, sizeof(cover_url));
     int prog = -2;
     js_prop_int(ctx, argv[1], "progress", &prog);
     uint32_t bg = 0, ac = 0;
@@ -1526,6 +1616,10 @@ static JSValue js_widget_update(JSContext * ctx, JSValueConst this_val, int argc
                                       has_s ? subtitle : NULL,
                                       has_b ? badge : NULL,
                                       prog, has_bg, bg, has_ac, ac);
+    if (ok && has_st && style[0])
+        shelf_ext_widget_set_style_cover(g_cur_app.id, id, style, NULL);
+    if (ok && has_cu && cover_url[0])
+        widget_cover_fetch_async(g_cur_app.id, id, cover_url);
     JS_FreeCString(ctx, id);
     return JS_NewBool(ctx, ok);
 }

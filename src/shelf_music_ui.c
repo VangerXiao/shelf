@@ -4520,7 +4520,7 @@ static void home_light_build_appbar(lv_obj_t * parent)
 }
 
 enum { NAV_MUSIC, NAV_ARTISTS, NAV_LIBRARY, NAV_FOLDERS, NAV_COUNT };
-#define BROWSE_ROWS 8
+#define BROWSE_ROWS 11
 #define BROWSE_STEP 62
 
 static struct {
@@ -4590,7 +4590,7 @@ static void browse_render(void)
         char info[SHELF_AUDIO_PATH_LEN], duration[24] = "";
         if (browse_groups() && browse.tab == NAV_ARTISTS) {
             title = g_groups[id].name;
-            snprintf(info, sizeof(info), "%d 首曲目", g_groups[id].count);
+            snprintf(info, sizeof(info), TR("%d 首曲目"), g_groups[id].count);
             subtitle = info;
         } else if (browse_groups()) {
             folder_path(id, info);
@@ -4647,7 +4647,7 @@ static void browse_filter(void)
     }
     lv_label_set_text(browse.empty, browse.count ? "" :
                       n && !browse.matches ? "内存不足" : *q ? "没有匹配的结果" : "暂无音乐");
-    lv_obj_set_height(browse.spacer, browse.count ? browse.count * BROWSE_STEP - 6 : 0);
+    lv_obj_set_height(browse.spacer, browse.count ? browse.count * BROWSE_STEP + 114 : 0);
     browse.first = -1;
     lv_obj_scroll_to_y(browse.list, 0, LV_ANIM_OFF);
     browse_render();
@@ -4670,8 +4670,8 @@ static void browse_scroll_cb(lv_event_t * e)
  * scrubber and a search header that collapses into a pinned search bar. */
 
 #define COL_HEADER_H 252
-#define COL_SCROLL_Y 118
-#define COL_SCROLL_H (HOME_NAV_Y - COL_SCROLL_Y)
+#define COL_SCROLL_Y 0
+#define COL_SCROLL_H SHELF_H
 #define COL_COLLAPSE 133
 #define COL_CARD_W 196
 #define COL_CARD_H 232
@@ -4683,7 +4683,7 @@ static void browse_scroll_cb(lv_event_t * e)
 #define COL_ROW_W 436
 #define COL_ROW_H 92
 #define COL_ROW_STEP 100
-#define COL_ROW_POOL 8
+#define COL_ROW_POOL 10
 #define COL_YEAR_LABEL_POOL 8
 #define COL_INDEX_X 444
 #define COL_INDEX_Y 80
@@ -6267,6 +6267,14 @@ static void col_row_apply_playing(col_row_t * row, const col_item_t * it, bool f
     uint32_t row_bg_norm = shelf_ui_dark_mode() ? LIGHT_CARD : 0xF8F4FF;
     uint32_t row_bg_act = shelf_ui_dark_mode() ? LIGHT_SELECTED : 0xEDE7F8;
     lv_obj_set_style_bg_color(row->box, lv_color_hex(act ? row_bg_act : row_bg_norm), 0);
+    /* Cached 76x76 RGB565 covers have corners pre-baked against row_bg_norm for
+     * zero-layer scrolling. Only the single currently-playing row switches to
+     * row_bg_act, so enable clip_corner (r=17) exclusively on that active row
+     * to cleanly hide the pre-baked dark corners with negligible cost. */
+    if (row->art.box) {
+        lv_obj_set_style_radius(row->art.box, act ? 17 : 16, 0);
+        lv_obj_set_style_clip_corner(row->art.box, act != 0, 0);
+    }
     if (row->title) {
         lv_obj_set_style_text_color(row->title, lv_color_hex(act ? LIGHT_PRIMARY : LIGHT_INK), 0);
         lv_obj_set_width(row->title, act ? (COL_ROW_W - 144) : (COL_ROW_W - 110));
@@ -6308,7 +6316,7 @@ static void col_bind_card(col_card_t * card, int display_index)
         card->bound = display_index;
         lv_label_set_text(card->title, it->name);
         char sub[32];
-        snprintf(sub, sizeof(sub), "%d 首", it->count);
+        snprintf(sub, sizeof(sub), TR("%d 首"), it->count);
         lv_label_set_text(card->sub, sub);
         col_art_bind(&card->art, it->track, 164, it->name);
         col_card_apply_playing(card, it, false);
@@ -6412,8 +6420,8 @@ static void col_render_year_rows(int sy, int header_bottom)
     for (int i = 0; i < COL_YEAR_LABEL_POOL; i++)
         if (g_col_year_labels[i]) lv_obj_add_flag(g_col_year_labels[i], LV_OBJ_FLAG_HIDDEN);
     if (g_col_year_row_count <= 0) return;
-    int vis_top = header_bottom > COL_SCROLL_Y ? (header_bottom - COL_SCROLL_Y) : 0;
-    int top = sy + vis_top - g_col_content_top;
+    (void) header_bottom;
+    int top = sy - g_col_content_top;
     if (top < 0) top = 0;
     int view_end = top + (int) lv_obj_get_height(g_col_scroll) + 80;
     int label_at = 0;
@@ -6506,8 +6514,7 @@ static void col_render(void)
                 if (g_col_cards[i].box && !lv_obj_has_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN))
                     lv_obj_add_flag(g_col_cards[i].box, LV_OBJ_FLAG_HIDDEN);
         }
-        int vis_top = header_bottom > COL_SCROLL_Y ? (header_bottom - COL_SCROLL_Y) : 0;
-        int diff = sy + vis_top - g_col_content_top;
+        int diff = sy - g_col_content_top;
         int first = diff > 0 ? diff / COL_ROW_STEP : 0;
         g_col_vis_first = first;
         g_col_vis_last = first + COL_ROW_POOL - 1;
@@ -6521,15 +6528,16 @@ static void col_render(void)
             }
             col_bind_row(&g_col_rows[i], row < count ? row : -1);
         }
-        if (count > 0 && first < count) top = first;
+        int idx_diff = sy + header_bottom - g_col_content_top;
+        int idx_row = idx_diff > 0 ? idx_diff / COL_ROW_STEP : 0;
+        if (count > 0 && idx_row < count) top = idx_row;
     } else {
         if (mode_changed) {
             for (int i = 0; i < COL_ROW_POOL; i++)
                 if (g_col_rows[i].box && !lv_obj_has_flag(g_col_rows[i].box, LV_OBJ_FLAG_HIDDEN))
                     lv_obj_add_flag(g_col_rows[i].box, LV_OBJ_FLAG_HIDDEN);
         }
-        int vis_top = header_bottom > COL_SCROLL_Y ? (header_bottom - COL_SCROLL_Y) : 0;
-        int diff = sy + vis_top - g_col_content_top;
+        int diff = sy - g_col_content_top;
         int first_row = diff > 0 ? diff / COL_CARD_STEP : 0;
         const int card_rows = COL_CARD_POOL / 2;
         g_col_vis_first = first_row * 2;
@@ -6548,7 +6556,9 @@ static void col_render(void)
             }
             col_bind_card(&g_col_cards[i], idx < count ? idx : -1);
         }
-        if (count > 0 && first_row * 2 < count) top = first_row * 2;
+        int idx_diff = sy + header_bottom - g_col_content_top;
+        int idx_row = idx_diff > 0 ? idx_diff / COL_CARD_STEP : 0;
+        if (count > 0 && idx_row * 2 < count) top = idx_row * 2;
     }
     if (!g_col_index_dragging) {
         if (count > 0 && top < count) {
@@ -6885,7 +6895,7 @@ static void col_filter(void)
     if (g_col_mode == COL_MODE_LIB_YEARS) col_build_year_rows();
     else col_year_rows_reset();
     if (g_col_spacer) {
-        int h = g_col_content_top + 28;
+        int h = g_col_content_top + (g_col_mode == COL_MODE_ALBUMS ? 48 : 128);
         if (g_col_mode == COL_MODE_LIBRARY)
             h += g_col_filtered_count * COL_ROW_STEP;
         else if (g_col_mode == COL_MODE_LIB_YEARS)
@@ -7386,9 +7396,8 @@ static bool col_playing_item_visible(int track_idx)
     if (sy < 0) sy = 0;
     int search_y = (g_col_search && !lv_obj_has_flag(g_col_search, LV_OBJ_FLAG_HIDDEN))
         ? (int) lv_obj_get_y(g_col_search) : 84;
-    int vis_top_local = (search_y + 64) > COL_SCROLL_Y ? (search_y + 64 - COL_SCROLL_Y) : 0;
-    int vis_top = sy + vis_top_local;
-    int vis_bot = sy + (int) lv_obj_get_height(g_col_scroll);
+    int vis_top = sy + search_y + 64;
+    int vis_bot = sy + (g_col_mode == COL_MODE_ALBUMS ? (SHELF_H - 28) : (HOME_NAV_Y - 8));
     int mid = iy + ih / 2;
     return mid >= vis_top && mid <= vis_bot;
 }
@@ -8341,9 +8350,6 @@ static void col_scroll_cb(lv_event_t * e)
     else if (sy < g_col_last_scroll_y) g_col_scroll_dir = -1;
     g_col_last_scroll_y = sy;
     g_col_scroll_tick = lv_tick_get();
-    /* Tuck floating locate pill while scrolling so ZERO overlays intersect
-     * g_col_scroll -> unlocks 100% LVGL Framebuffer Scroll-Blit (60-70 FPS)! */
-    if (g_col_locate_shown) col_locate_tuck_for_scroll();
     col_header_update();
     col_render();
 }
@@ -8497,7 +8503,7 @@ static void col_build(lv_obj_t * parent)
         g_col_year_labels[i] = l;
     }
 
-    g_col_header_bg = ui_obj(g_col_page, 0, 0, SHELF_W, COL_SCROLL_Y);
+    g_col_header_bg = ui_obj(g_col_page, 0, 0, SHELF_W, 232);
     lv_obj_clear_flag(g_col_header_bg, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_opa(g_col_header_bg, LV_OPA_TRANSP, 0);
     g_col_title = light_title(g_col_page, "", 77);
@@ -8633,8 +8639,7 @@ static void col_open_mode(int mode)
     g_col_mode = mode;
     g_col_content_top = (mode == COL_MODE_ALBUMS ? 214 : COL_HEADER_H) - COL_SCROLL_Y;
     if (g_col_scroll) {
-        lv_obj_set_height(g_col_scroll,
-                          mode == COL_MODE_ALBUMS ? (SHELF_H - COL_SCROLL_Y - 40) : COL_SCROLL_H);
+        lv_obj_set_height(g_col_scroll, SHELF_H);
     }
     g_col_search_focused = false;
     if (g_col_search_timer) {
@@ -8965,9 +8970,12 @@ static void album_refresh_playing_badges(void)
     uint32_t row_bg_act = shelf_ui_dark_mode() ? LIGHT_SELECTED : 0xEDE7F8;
     for (int i = 0; i < g_album_row_ui_count && i < g_album_track_count; i++) {
         bool act = (g_playing_track >= 0 && g_album_tracks[i] == g_playing_track);
-        if (g_album_row_boxes && g_album_row_boxes[i])
+        if (g_album_row_boxes && g_album_row_boxes[i]) {
             lv_obj_set_style_bg_color(g_album_row_boxes[i],
                 lv_color_hex(act ? row_bg_act : row_bg_norm), 0);
+            if (g_album_row_arts && i < g_album_row_art_count && g_album_row_arts[i].box)
+                lv_obj_set_style_radius(g_album_row_arts[i].box, act ? 17 : 16, 0);
+        }
         if (g_album_row_titles && g_album_row_titles[i]) {
             lv_obj_set_style_text_color(g_album_row_titles[i],
                 lv_color_hex(act ? LIGHT_PRIMARY : LIGHT_INK), 0);
@@ -9378,10 +9386,10 @@ static void album_page_build(lv_obj_t * parent)
     light_page(g_album_page);
     lv_obj_add_flag(g_album_page, LV_OBJ_FLAG_HIDDEN);
 
-    g_album_scroll = ui_obj(g_album_page, 0, 0, SHELF_W, SHELF_H - 40);
+    g_album_scroll = ui_obj(g_album_page, 0, 0, SHELF_W, SHELF_H);
     lv_obj_remove_style_all(g_album_scroll);
     lv_obj_set_pos(g_album_scroll, 0, 0);
-    lv_obj_set_size(g_album_scroll, SHELF_W, SHELF_H - 40);
+    lv_obj_set_size(g_album_scroll, SHELF_W, SHELF_H);
     lv_obj_set_style_bg_opa(g_album_scroll, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_album_scroll, 0, 0);
     lv_obj_set_style_pad_all(g_album_scroll, 0, 0);
@@ -9780,7 +9788,7 @@ static void browse_build(lv_obj_t * parent)
     lv_obj_add_flag(menu, LV_OBJ_FLAG_HIDDEN);
     browse.empty = browse_label(browse.page, 20, 376, 440, g_font_18, LIGHT_MUTED);
     lv_obj_set_style_text_align(browse.empty, LV_TEXT_ALIGN_CENTER, 0);
-    browse.list = ui_obj(browse.page, 22, 252, 436, HOME_NAV_Y - 252);
+    browse.list = ui_obj(browse.page, 22, 252, 436, SHELF_H - 252);
     lv_obj_add_flag(browse.list, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(browse.list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(browse.list, LV_DIR_VER);

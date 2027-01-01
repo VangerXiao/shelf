@@ -279,7 +279,7 @@ static void rebuild_list(void)
         lv_obj_set_style_opa(dl, 220, 0);
         shown++;
     }
-    lv_obj_t * spacer = note_obj(g_list, 0, shown * (NOTE_ROW_H + NOTE_ROW_GAP), 1, 40);
+    lv_obj_t * spacer = note_obj(g_list, 0, shown * (NOTE_ROW_H + NOTE_ROW_GAP), 1, 48);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
     if (g_empty) {
         if (shown == 0) {
@@ -301,6 +301,7 @@ static void search_changed_cb(lv_event_t * e)
 {
     (void) e;
     rebuild_list();
+    shelf_ui_raise_home_bar();
 }
 
 static void show_list_page(void)
@@ -345,7 +346,7 @@ static void show_list_page(void)
     g_list = lv_obj_create(page);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 16, NOTE_LIST_Y);
-    lv_obj_set_size(g_list, 448, SHELF_H - NOTE_LIST_Y - 64);
+    lv_obj_set_size(g_list, 448, SHELF_H - NOTE_LIST_Y);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_list, 0, 0);
     lv_obj_set_style_pad_all(g_list, 0, 0);
@@ -364,6 +365,7 @@ static void show_list_page(void)
     lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
 
     rebuild_list();
+    shelf_ui_raise_home_bar();
 }
 
 static void show_edit_page(const char * file)
@@ -435,7 +437,7 @@ static void show_edit_page(const char * file)
 
     g_body = lv_textarea_create(page);
     lv_obj_set_pos(g_body, 20, 184);
-    lv_obj_set_size(g_body, 440, 530);
+    lv_obj_set_size(g_body, 440, 576);
     lv_textarea_set_one_line(g_body, false);
     lv_textarea_set_placeholder_text(g_body, TR("写点什么…"));
     lv_textarea_set_max_length(g_body, SHELF_NOTE_BODY_MAX - 1);
@@ -449,6 +451,7 @@ static void show_edit_page(const char * file)
     g_loading = false;
     g_dirty = false;
     update_status(file ? "已保存" : "新笔记");
+    shelf_ui_raise_home_bar();
 }
 
 static void app_create(lv_obj_t * parent, const shelf_app_t * app)

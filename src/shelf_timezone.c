@@ -1,5 +1,6 @@
 #include "shelf_timezone.h"
 #include "shelf.h"
+#include "shelf_i18n.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -20,41 +21,50 @@
 #define REGION_LOCALTIME "/usr/data/localtime"
 #define REGION_TIMEZONE "/usr/data/timezone"
 
-/* Curated, region-grouped IANA timezone catalog (all 24 verified on HiBy R1). */
+/* Curated, geographically grouped IANA timezone catalog (all 29 verified on HiBy R1). */
 static const shelf_region_t g_regions[] = {
-    /* 中国与东亚 */
-    { "CN",   "中国与东亚",   "中国标准时间（北京 / 上海）", "Asia/Shanghai",       "UTC+8" },
-    { "HK",   "中国与东亚",   "中国香港",                     "Asia/Hong_Kong",      "UTC+8" },
-    { "MO",   "中国与东亚",   "中国澳门",                     "Asia/Macau",          "UTC+8" },
-    { "TW",   "中国与东亚",   "中国台北",                     "Asia/Taipei",         "UTC+8" },
-    { "JP",   "中国与东亚",   "日本（东京）",                 "Asia/Tokyo",          "UTC+9" },
-    { "KR",   "中国与东亚",   "韩国（首尔）",                 "Asia/Seoul",          "UTC+9" },
+    /* 东亚 */
+    { "CN",   "东亚",         "中国标准时间（北京 / 上海）", "Asia/Shanghai",        "UTC+8" },
+    { "HK",   "东亚",         "中国香港",                     "Asia/Hong_Kong",       "UTC+8" },
+    { "MO",   "东亚",         "中国澳门",                     "Asia/Macau",           "UTC+8" },
+    { "TW",   "东亚",         "中国台北",                     "Asia/Taipei",          "UTC+8" },
+    { "JP",   "东亚",         "日本（东京）",                 "Asia/Tokyo",           "UTC+9" },
+    { "KR",   "东亚",         "韩国（首尔）",                 "Asia/Seoul",           "UTC+9" },
 
-    /* 东南亚、南亚与大洋洲 */
-    { "SG",   "亚太与大洋洲", "新加坡",                       "Asia/Singapore",      "UTC+8" },
-    { "MY",   "亚太与大洋洲", "马来西亚（吉隆坡）",           "Asia/Kuala_Lumpur",   "UTC+8" },
-    { "TH",   "亚太与大洋洲", "泰国（曼谷）",                 "Asia/Bangkok",        "UTC+7" },
-    { "VN",   "亚太与大洋洲", "越南（胡志明市）",             "Asia/Ho_Chi_Minh",    "UTC+7" },
-    { "IN",   "亚太与大洋洲", "印度（加尔各答）",             "Asia/Kolkata",        "UTC+5:30" },
-    { "AE",   "亚太与大洋洲", "阿联酋（迪拜）",               "Asia/Dubai",          "UTC+4" },
-    { "AU",   "亚太与大洋洲", "澳大利亚（悉尼）",             "Australia/Sydney",    "UTC+10 / 夏令时 +11" },
-    { "NZ",   "亚太与大洋洲", "新西兰（奥克兰）",             "Pacific/Auckland",    "UTC+12 / 夏令时 +13" },
+    /* 东南亚与南亚 */
+    { "SG",   "东南亚与南亚", "新加坡",                       "Asia/Singapore",       "UTC+8" },
+    { "MY",   "东南亚与南亚", "马来西亚（吉隆坡）",           "Asia/Kuala_Lumpur",    "UTC+8" },
+    { "TH",   "东南亚与南亚", "泰国（曼谷）",                 "Asia/Bangkok",         "UTC+7" },
+    { "VN",   "东南亚与南亚", "越南（胡志明市）",             "Asia/Ho_Chi_Minh",     "UTC+7" },
+    { "ID",   "东南亚与南亚", "印度尼西亚（雅加达）",         "Asia/Jakarta",         "UTC+7" },
+    { "IN",   "东南亚与南亚", "印度（加尔各答）",             "Asia/Kolkata",         "UTC+5:30" },
+
+    /* 中东与非洲 */
+    { "AE",   "中东与非洲",   "阿联酋（迪拜）",               "Asia/Dubai",           "UTC+4" },
+    { "EG",   "中东与非洲",   "埃及（开罗）",                 "Africa/Cairo",         "UTC+2 / 夏令时 +3" },
+    { "ZA",   "中东与非洲",   "南非（约翰内斯堡）",           "Africa/Johannesburg",  "UTC+2" },
+
+    /* 大洋洲 */
+    { "AU-W", "大洋洲",       "澳大利亚西部（珀斯）",         "Australia/Perth",      "UTC+8" },
+    { "AU",   "大洋洲",       "澳大利亚东部（悉尼）",         "Australia/Sydney",     "UTC+10 / 夏令时 +11" },
+    { "NZ",   "大洋洲",       "新西兰（奥克兰）",             "Pacific/Auckland",     "UTC+12 / 夏令时 +13" },
 
     /* 欧洲 */
-    { "GB",   "欧洲",         "英国（伦敦）",                 "Europe/London",       "UTC+0 / 夏令时 +1" },
-    { "FR",   "欧洲",         "法国（巴黎）",                 "Europe/Paris",        "UTC+1 / 夏令时 +2" },
-    { "DE",   "欧洲",         "德国（柏林）",                 "Europe/Berlin",       "UTC+1 / 夏令时 +2" },
-    { "RU",   "欧洲",         "俄罗斯（莫斯科）",             "Europe/Moscow",       "UTC+3" },
+    { "GB",   "欧洲",         "英国（伦敦）",                 "Europe/London",        "UTC+0 / 夏令时 +1" },
+    { "FR",   "欧洲",         "法国（巴黎）",                 "Europe/Paris",         "UTC+1 / 夏令时 +2" },
+    { "DE",   "欧洲",         "德国（柏林）",                 "Europe/Berlin",        "UTC+1 / 夏令时 +2" },
+    { "RU",   "欧洲",         "俄罗斯（莫斯科）",             "Europe/Moscow",        "UTC+3" },
 
     /* 美洲 */
-    { "US-E", "美洲",         "美国东部（纽约）",             "America/New_York",    "UTC-5 / 夏令时 -4" },
-    { "US-C", "美洲",         "美国中部（芝加哥）",           "America/Chicago",     "UTC-6 / 夏令时 -5" },
-    { "US-W", "美洲",         "美国西部（洛杉矶）",           "America/Los_Angeles", "UTC-8 / 夏令时 -7" },
-    { "CA-E", "美洲",         "加拿大（多伦多）",             "America/Toronto",     "UTC-5 / 夏令时 -4" },
-    { "BR",   "美洲",         "巴西（圣保罗）",               "America/Sao_Paulo",   "UTC-3" },
+    { "US-E", "美洲",         "美国东部（纽约）",             "America/New_York",     "UTC-5 / 夏令时 -4" },
+    { "US-C", "美洲",         "美国中部（芝加哥）",           "America/Chicago",      "UTC-6 / 夏令时 -5" },
+    { "US-M", "美洲",         "美国山地（丹佛）",             "America/Denver",       "UTC-7 / 夏令时 -6" },
+    { "US-W", "美洲",         "美国西部（洛杉矶）",           "America/Los_Angeles",  "UTC-8 / 夏令时 -7" },
+    { "CA-E", "美洲",         "加拿大（多伦多）",             "America/Toronto",      "UTC-5 / 夏令时 -4" },
+    { "BR",   "美洲",         "巴西（圣保罗）",               "America/Sao_Paulo",    "UTC-3" },
 
     /* 标准时间 */
-    { "UTC",  "标准时间",     "协调世界时 (UTC)",             "Etc/UTC",             "UTC+0" },
+    { "UTC",  "标准时间",     "协调世界时 (UTC)",             "Etc/UTC",              "UTC+0" },
 };
 
 static int g_current = -1;
@@ -101,6 +111,37 @@ static void trim_line(char * s)
 }
 
 #ifndef HOST_PREVIEW
+static bool copy_file_direct(const char * src, const char * dst)
+{
+    FILE * in = fopen(src, "rb");
+    if (!in) {
+        shelf_log("timezone: cannot open %s: %s", src, strerror(errno));
+        return false;
+    }
+    FILE * out = fopen(dst, "wb");
+    if (!out) {
+        shelf_log("timezone: cannot open %s for overwrite: %s", dst, strerror(errno));
+        fclose(in);
+        return false;
+    }
+    char buf[1024];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            ok = false;
+            break;
+        }
+    }
+    if (ferror(in)) ok = false;
+    fflush(out);
+    int fd = fileno(out);
+    if (fd >= 0) fsync(fd);
+    if (fclose(out) != 0) ok = false;
+    fclose(in);
+    return ok;
+}
+
 static bool copy_file(const char * src, const char * dst)
 {
     FILE * in = fopen(src, "rb");
@@ -112,9 +153,8 @@ static bool copy_file(const char * src, const char * dst)
     snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
     FILE * out = fopen(tmp, "wb");
     if (!out) {
-        shelf_log("timezone: cannot write %s: %s", tmp, strerror(errno));
         fclose(in);
-        return false;
+        return copy_file_direct(src, dst);
     }
     char buf[1024];
     size_t n;
@@ -135,10 +175,16 @@ static bool copy_file(const char * src, const char * dst)
         remove(tmp);
         return false;
     }
-    remove(dst);
+    /* On HiBy R1, /usr/data/localtime is a single-file bind mount from /card;
+     * remove/rename returns EBUSY on bind-mounted files, so fall back to an
+     * in-place overwrite through the bind mount. */
     if (rename(tmp, dst) != 0) {
-        shelf_log("timezone: rename %s -> %s failed: %s", tmp, dst, strerror(errno));
+        int err = errno;
         remove(tmp);
+        if (err == EBUSY || err == EXDEV || err == EPERM || err == EACCES) {
+            if (copy_file_direct(src, dst)) return true;
+        }
+        shelf_log("timezone: rename %s -> %s failed: %s", tmp, dst, strerror(err));
         return false;
     }
     return true;
@@ -276,6 +322,21 @@ int shelf_region_current(void)
 {
     if (g_current < 0) shelf_timezone_init();
     return g_current;
+}
+
+void shelf_region_format_offset(const shelf_region_t * r, char * out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    if (!r || !r->offset) { out[0] = '\0'; return; }
+    const char * tag = "夏令时";
+    const char * pos = strstr(r->offset, tag);
+    if (!pos) {
+        snprintf(out, cap, "%s", r->offset);
+        return;
+    }
+    size_t pre = (size_t) (pos - r->offset);
+    snprintf(out, cap, "%.*s%s%s", (int) pre, r->offset,
+             shelf_tr("夏令时"), pos + strlen(tag));
 }
 
 bool shelf_region_set(int index)

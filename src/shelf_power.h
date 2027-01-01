@@ -45,6 +45,7 @@ bool shelf_power_screen_is_blanked(void);
 void shelf_power_screen_set(bool on);
 void shelf_power_screen_toggle(void);
 void shelf_power_shutdown(void);
+void shelf_power_reboot(void);
 
 /* Called from the display FLUSH_FINISH event.  Smooth wake waits for the first
  * post-wake frame that was actually presented (plus a short panel settle)

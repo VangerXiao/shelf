@@ -176,9 +176,12 @@ static void build_band_column(lv_obj_t * parent, int band, int x, int y)
     lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s, 15, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_radius(s, 15, LV_PART_KNOB);
+    lv_obj_set_style_border_width(s, 1, LV_PART_KNOB);
+    lv_obj_set_style_border_color(s, lv_color_hex(0xB5ACC8), LV_PART_KNOB);
+    lv_obj_set_style_border_opa(s, 175, LV_PART_KNOB);
     lv_obj_clear_flag(s, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s, band_cb, LV_EVENT_VALUE_CHANGED, (void *) (intptr_t) band);
 

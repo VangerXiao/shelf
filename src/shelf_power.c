@@ -534,3 +534,15 @@ void shelf_power_shutdown(void)
     reboot(RB_POWER_OFF);
 #endif
 }
+
+void shelf_power_reboot(void)
+{
+    shelf_log("power: reboot requested");
+    g_fade_active = false;
+    write_backlight_raw(0);
+    save_brightness_cfg();
+    sync();
+#ifndef HOST_PREVIEW
+    reboot(RB_AUTOBOOT);
+#endif
+}

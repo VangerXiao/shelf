@@ -54,6 +54,7 @@ static bool g_dark_mode = false;
 static char g_lang[16] = "zh-CN";
 static unsigned g_ime_mask = (1u << SHELF_IME_EN) | (1u << SHELF_IME_ZH);
 static int g_ime_default = SHELF_IME_EN;
+static bool g_boot_splash = true;
 
 static bool is_valid_order(const int order[8])
 {
@@ -132,6 +133,7 @@ static void save_config(void)
     fprintf(f, "lang=%s\n", g_lang);
     fprintf(f, "ime_mask=%u\n", g_ime_mask);
     fprintf(f, "ime_default=%d\n", g_ime_default);
+    fprintf(f, "boot_splash=%d\n", g_boot_splash ? 1 : 0);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -228,6 +230,8 @@ void shelf_ui_config_load(void)
             }
         } else if (strncmp(line, "perf_overlay=", 13) == 0) {
             g_perf_overlay = atoi(line + 13) != 0;
+        } else if (strncmp(line, "boot_splash=", 12) == 0) {
+            g_boot_splash = atoi(line + 12) != 0;
         } else if (strncmp(line, "cover_lazy_enabled=", 19) == 0) {
             g_cover_lazy_enabled = atoi(line + 19) != 0;
         } else if (strncmp(line, "cover_prefetch_enabled=", 23) == 0) {
@@ -931,6 +935,46 @@ int shelf_ui_github_url_candidates(const char * raw_url, char out[][768], int ma
     return n;
 }
 
+int shelf_ui_github_fresh_candidates(const char * raw_url, char out[][768], int max_out)
+{
+    if (!raw_url || !raw_url[0] || !out || max_out <= 0) return 0;
+    shelf_ui_config_load();
+    int n = 0;
+    bool is_gh = (strncmp(raw_url, "https://github.com/", 19) == 0 ||
+                  strncmp(raw_url, "https://raw.githubusercontent.com/", 34) == 0);
+    if (!is_gh) {
+        add_candidate_uniq(out, &n, max_out, raw_url);
+        return n;
+    }
+
+    char tmp[768];
+    if (g_gh_proxy_enabled) {
+        /* Custom proxy or live gh-proxy first; avoid jsDelivr's long @master CDN cache. */
+        if (g_gh_proxy_mode == SHELF_GH_PROXY_CUSTOM && g_gh_proxy_custom[0]) {
+            rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_CUSTOM, tmp, sizeof(tmp));
+            add_candidate_uniq(out, &n, max_out, tmp);
+        }
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_GHPROXY_ORG, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+        /* Direct raw.githubusercontent.com before CDN mirrors in case user has direct access */
+        add_candidate_uniq(out, &n, max_out, raw_url);
+        /* jsDelivr mirrors only as last-resort fallback */
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_FASTLY_JSD, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_JSDELIVR, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+    } else {
+        add_candidate_uniq(out, &n, max_out, raw_url);
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_GHPROXY_ORG, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_FASTLY_JSD, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+        rewrite_github_for_mode(raw_url, SHELF_GH_PROXY_JSDELIVR, tmp, sizeof(tmp));
+        add_candidate_uniq(out, &n, max_out, tmp);
+    }
+    return n;
+}
+
 int shelf_ui_bg_app_limit(void)
 {
     shelf_ui_config_load();
@@ -1039,4 +1083,18 @@ void shelf_ui_set_ime_default(int lang)
         changed = true;
     }
     if (changed) save_config();
+}
+
+bool shelf_ui_boot_splash(void)
+{
+    shelf_ui_config_load();
+    return g_boot_splash;
+}
+
+void shelf_ui_set_boot_splash(bool on)
+{
+    shelf_ui_config_load();
+    if (g_boot_splash == on) return;
+    g_boot_splash = on;
+    save_config();
 }

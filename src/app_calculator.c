@@ -29,21 +29,21 @@ typedef struct {
 } calc_btn_t;
 
 static const calc_btn_t k_buttons[] = {
-    { ACT_CLEAR, 24, 334, 80, 56 }, { ACT_DEL, 112, 334, 80, 56 },
-    { ACT_OPEN, 200, 334, 80, 56 }, { ACT_CLOSE, 288, 334, 80, 56 },
-    { ACT_DIV, 376, 334, 80, 56 },
+    { ACT_CLEAR, 24, 356, 80, 56 }, { ACT_DEL, 112, 356, 80, 56 },
+    { ACT_OPEN, 200, 356, 80, 56 }, { ACT_CLOSE, 288, 356, 80, 56 },
+    { ACT_DIV, 376, 356, 80, 56 },
 
-    { ACT_7, 20, 398, 104, 78 }, { ACT_8, 132, 398, 104, 78 },
-    { ACT_9, 244, 398, 104, 78 }, { ACT_MUL, 356, 398, 104, 78 },
+    { ACT_7, 20, 420, 104, 78 }, { ACT_8, 132, 420, 104, 78 },
+    { ACT_9, 244, 420, 104, 78 }, { ACT_MUL, 356, 420, 104, 78 },
 
-    { ACT_4, 20, 484, 104, 78 }, { ACT_5, 132, 484, 104, 78 },
-    { ACT_6, 244, 484, 104, 78 }, { ACT_SUB, 356, 484, 104, 78 },
+    { ACT_4, 20, 506, 104, 78 }, { ACT_5, 132, 506, 104, 78 },
+    { ACT_6, 244, 506, 104, 78 }, { ACT_SUB, 356, 506, 104, 78 },
 
-    { ACT_1, 20, 570, 104, 78 }, { ACT_2, 132, 570, 104, 78 },
-    { ACT_3, 244, 570, 104, 78 }, { ACT_ADD, 356, 570, 104, 78 },
+    { ACT_1, 20, 592, 104, 78 }, { ACT_2, 132, 592, 104, 78 },
+    { ACT_3, 244, 592, 104, 78 }, { ACT_ADD, 356, 592, 104, 78 },
 
-    { ACT_PERCENT, 20, 656, 104, 78 }, { ACT_0, 132, 656, 104, 78 },
-    { ACT_DOT, 244, 656, 104, 78 }, { ACT_EQ, 356, 656, 104, 78 },
+    { ACT_PERCENT, 20, 678, 104, 78 }, { ACT_0, 132, 678, 104, 78 },
+    { ACT_DOT, 244, 678, 104, 78 }, { ACT_EQ, 356, 678, 104, 78 },
 };
 
 typedef struct {
@@ -272,11 +272,12 @@ static lv_obj_t * make_button(lv_obj_t * parent, const calc_btn_t * b)
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
     uint32_t color = is_equals ? LIGHT_PRIMARY :
-                     b->action == ACT_CLEAR ? LIGHT_ROSE :
+                     b->action == ACT_CLEAR ? 0xFCE8E6u :
                      is_operator ? LIGHT_SELECTED :
                      is_number ? LIGHT_SURFACE : LIGHT_FIELD;
     light_surface(btn, color, b->h / 2);
-    lv_obj_set_style_bg_color(btn, lv_color_mix(lv_color_black(), lv_color_hex(color), 32),
+    lv_obj_set_style_bg_color(btn, lv_color_mix(lv_color_black(),
+                                                lv_color_hex(shelf_theme_surface_color(color)), 32),
                               LV_STATE_PRESSED);
     lv_obj_add_event_cb(btn, button_cb, LV_EVENT_SHORT_CLICKED,
                         (void *) (intptr_t) b->action);
@@ -286,7 +287,9 @@ static lv_obj_t * make_button(lv_obj_t * parent, const calc_btn_t * b)
     set_font(l, b->h < 70 ? (g_font_18 ? g_font_18 : g_font_14) : (g_font_30 ? g_font_30 : g_font_18));
     if (b->action == ACT_DEL || b->action == ACT_CLEAR || b->action == ACT_PERCENT)
         set_font(l, g_font_18 ? g_font_18 : g_font_14);
-    lv_obj_set_style_text_color(l, is_equals ? lv_color_white() : lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_text_color(l, is_equals ? lv_color_white() :
+                                   b->action == ACT_CLEAR ? lv_color_hex(LIGHT_ERROR) :
+                                   lv_color_hex(LIGHT_INK), 0);
     lv_obj_center(l);
     return btn;
 }
@@ -295,7 +298,7 @@ static void build_view(lv_obj_t * parent, const shelf_app_t * app)
 {
     light_page(parent);
     light_title(parent, app->name, 50);
-    lv_obj_t * display = ui_obj(parent, 20, 128, 440, 186);
+    lv_obj_t * display = ui_obj(parent, 20, 128, 440, 206);
     light_surface(display, LIGHT_SURFACE, 28);
 
     g_expr_small = lv_label_create(display);

@@ -63,6 +63,9 @@ void shelf_ui_set_dock_app(int slot, const char * app_id);
 bool shelf_ui_perf_overlay(void);
 void shelf_ui_set_perf_overlay(bool on);
 
+bool shelf_ui_boot_splash(void);
+void shelf_ui_set_boot_splash(bool on);
+
 bool shelf_ui_cover_lazy_enabled(void);
 void shelf_ui_set_cover_lazy_enabled(bool on);
 
@@ -144,6 +147,9 @@ const char * shelf_ui_gh_proxy_label(int mode);
 void shelf_ui_rewrite_github_url(const char * raw_url, char * out, size_t cap);
 /* Build ordered deduplicated fallback URL list (primary proxy -> healthy mirrors -> direct). */
 int shelf_ui_github_url_candidates(const char * raw_url, char out[][768], int max_out);
+/* Same as above, but prioritizes non-CDN live mirrors (gh-proxy/custom/direct) ahead of
+ * jsDelivr so mutable @master manifests & app updates never get stuck on 24h CDN cache. */
+int shelf_ui_github_fresh_candidates(const char * raw_url, char out[][768], int max_out);
 
 /* Developer option: number of recent app UIs kept resident in RAM (0..4, default 2). */
 int shelf_ui_bg_app_limit(void);

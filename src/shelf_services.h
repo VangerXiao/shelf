@@ -28,6 +28,8 @@ typedef struct {
     char subtitle[128];
     char badge[32];
     char icon[32];      /* Material icon fallback */
+    char style[16];     /* "" = default card, "cover" = full-bleed cover + bottom-left text */
+    char cover[256];    /* local cached cover image path */
     uint32_t bg_color;
     uint32_t accent_color;
     int progress;       /* -1 = hidden, 0..100 = bar */
@@ -84,6 +86,8 @@ bool shelf_ext_widget_update(const char * app_id, const char * widget_id,
                              const char * badge, int progress,
                              bool has_bg, uint32_t bg_color,
                              bool has_accent, uint32_t accent_color);
+bool shelf_ext_widget_set_style_cover(const char * app_id, const char * widget_id,
+                                      const char * style, const char * cover_path);
 bool shelf_ext_widget_remove(const char * app_id, const char * widget_id);
 void shelf_ext_widget_remove_app(const char * app_id);
 

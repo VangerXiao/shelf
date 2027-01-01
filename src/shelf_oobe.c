@@ -786,8 +786,10 @@ static void oobe_build_step2_tz(lv_obj_t * parent)
         lv_obj_set_pos(lbl, 20, 18);
         lv_obj_set_width(lbl, 270);
 
+        char off_buf[48];
+        shelf_region_format_offset(r, off_buf, sizeof(off_buf));
         lv_obj_t * off = lv_label_create(row);
-        lv_label_set_text(off, r->offset);
+        lv_label_set_text(off, off_buf);
         lv_obj_set_style_text_font(off, g_font_14, 0);
         lv_obj_set_style_text_color(off, lv_color_hex(sel ? pal.primary : pal.muted), 0);
         lv_obj_align(off, LV_ALIGN_RIGHT_MID, -20, 0);
@@ -912,7 +914,7 @@ static void oobe_build_step3_theme(lv_obj_t * parent)
         lv_obj_add_event_cb(row, oobe_pack_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
 
         lv_obj_t * lbl = lv_label_create(row);
-        lv_label_set_text(lbl, g_packs[i].name);
+        lv_label_set_text(lbl, TR(g_packs[i].name));
         lv_obj_set_style_text_font(lbl, g_font_18 ? g_font_18 : g_font_14, 0);
         lv_obj_set_style_text_color(lbl, lv_color_hex(pal.ink), 0);
         lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);

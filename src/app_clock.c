@@ -531,7 +531,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
         g_tab_btns[i] = b;
     }
 
-    g_content = c_obj(parent, 20, 190, 448, 560);
+    g_content = c_obj(parent, 20, 190, 448, SHELF_H - 190);
     show_tab(0);
     g_timer = lv_timer_create(timer_cb, 50, NULL);
 }

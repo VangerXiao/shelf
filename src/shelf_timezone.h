@@ -26,6 +26,7 @@ int shelf_region_count(void);
 const shelf_region_t * shelf_region_at(int index);
 int shelf_region_current(void);
 bool shelf_region_set(int index);
+void shelf_region_format_offset(const shelf_region_t * r, char * out, size_t cap);
 
 /* Network Auto Time Sync (SNTP over UDP + hardware RTC persistence). */
 bool shelf_time_auto_ntp_get(void);

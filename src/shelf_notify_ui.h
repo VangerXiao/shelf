@@ -20,6 +20,7 @@ void shelf_notify_ui_set_chrome_visible(bool visible);
  * drawer calls unbind() when it closes or leaves the notification tab. */
 void shelf_notify_ui_embed(lv_obj_t * list, shelf_notify_ui_close_cb close_cb);
 void shelf_notify_ui_embed_close(void);
+void shelf_notify_ui_refresh_icons(void);
 int shelf_notify_ui_count(void);
 
 #endif

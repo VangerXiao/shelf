@@ -121,9 +121,10 @@ static void make_icon(lv_obj_t * parent, const shelf_app_t * app,
     lv_obj_set_style_radius(wrap, size / 3, 0);
     lv_obj_set_style_clip_corner(wrap, true, 0);
 
-    if (app && app->icon[0] && access(app->icon, R_OK) == 0) {
-        char src[640];
-        snprintf(src, sizeof(src), "S:%s", app->icon);
+    char icon_path[640];
+    if (app && shelf_ui_resolve_app_icon(app, icon_path, sizeof(icon_path))) {
+        char src[656];
+        snprintf(src, sizeof(src), "S:%s", icon_path);
         lv_obj_set_style_bg_opa(wrap, LV_OPA_TRANSP, 0);
         lv_obj_t * img = lv_image_create(wrap);
         lv_image_set_src(img, src);
@@ -267,9 +268,10 @@ static void show_banner(int index)
     banner_apply_theme();
 
     if (g_banner_icon_wrap && g_banner_icon && g_banner_icon_lbl) {
-        if (app && app->icon[0] && access(app->icon, R_OK) == 0) {
-            char src[640];
-            snprintf(src, sizeof(src), "S:%s", app->icon);
+        char icon_path[640];
+        if (app && shelf_ui_resolve_app_icon(app, icon_path, sizeof(icon_path))) {
+            char src[656];
+            snprintf(src, sizeof(src), "S:%s", icon_path);
             lv_obj_set_style_bg_opa(g_banner_icon_wrap, LV_OPA_TRANSP, 0);
             lv_image_set_src(g_banner_icon, src);
             lv_obj_remove_flag(g_banner_icon, LV_OBJ_FLAG_HIDDEN);
@@ -837,6 +839,15 @@ void shelf_notify_ui_embed_close(void)
     row_swipe_reset_state();
     g_embed_list = NULL;
     g_embed_close_cb = NULL;
+}
+
+void shelf_notify_ui_refresh_icons(void)
+{
+    g_need_refresh = true;
+    if (g_embed_list && !g_sw_animating_dismiss) {
+        rebuild_embed_list();
+        g_need_refresh = false;
+    }
 }
 
 int shelf_notify_ui_count(void)

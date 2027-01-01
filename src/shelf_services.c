@@ -295,6 +295,8 @@ static void ext_widgets_save(void)
         cJSON_AddStringToObject(o, "subtitle", w->subtitle);
         cJSON_AddStringToObject(o, "badge", w->badge);
         cJSON_AddStringToObject(o, "icon", w->icon);
+        if (w->style[0]) cJSON_AddStringToObject(o, "style", w->style);
+        if (w->cover[0]) cJSON_AddStringToObject(o, "cover", w->cover);
         cJSON_AddNumberToObject(o, "bg_color", (double) w->bg_color);
         cJSON_AddNumberToObject(o, "accent_color", (double) w->accent_color);
         cJSON_AddNumberToObject(o, "progress", w->progress);
@@ -339,6 +341,8 @@ static void ext_widgets_load(void)
         cJSON * js = cJSON_GetObjectItemCaseSensitive(o, "subtitle");
         cJSON * jb = cJSON_GetObjectItemCaseSensitive(o, "badge");
         cJSON * ji = cJSON_GetObjectItemCaseSensitive(o, "icon");
+        cJSON * jst = cJSON_GetObjectItemCaseSensitive(o, "style");
+        cJSON * jcv = cJSON_GetObjectItemCaseSensitive(o, "cover");
         cJSON * jbg = cJSON_GetObjectItemCaseSensitive(o, "bg_color");
         cJSON * jac = cJSON_GetObjectItemCaseSensitive(o, "accent_color");
         cJSON * jp = cJSON_GetObjectItemCaseSensitive(o, "progress");
@@ -350,6 +354,8 @@ static void ext_widgets_load(void)
         snprintf(w->subtitle, sizeof(w->subtitle), "%s", cJSON_IsString(js) ? js->valuestring : "");
         snprintf(w->badge, sizeof(w->badge), "%s", cJSON_IsString(jb) ? jb->valuestring : "");
         snprintf(w->icon, sizeof(w->icon), "%s", cJSON_IsString(ji) && ji->valuestring[0] ? ji->valuestring : "inventory_2");
+        snprintf(w->style, sizeof(w->style), "%s", cJSON_IsString(jst) ? jst->valuestring : "");
+        snprintf(w->cover, sizeof(w->cover), "%s", cJSON_IsString(jcv) ? jcv->valuestring : "");
         w->bg_color = cJSON_IsNumber(jbg) ? (uint32_t) jbg->valuedouble : shelf_color_for_id(w->app_id);
         w->accent_color = cJSON_IsNumber(jac) ? (uint32_t) jac->valuedouble : 0xD0BCFF;
         w->progress = cJSON_IsNumber(jp) ? (int) jp->valuedouble : -1;
@@ -371,9 +377,11 @@ bool shelf_ext_widget_register(const char * app_id, const char * widget_id,
     snprintf(key, sizeof(key), "%s:%s", app_id, widget_id);
 
     int slot = -1;
+    bool existing = false;
     for (int i = 0; i < SHELF_EXT_WIDGET_MAX; i++) {
         if (g_ext_widgets[i].used && strcmp(g_ext_widgets[i].key, key) == 0) {
             slot = i;
+            existing = true;
             break;
         }
         if (!g_ext_widgets[i].used && slot < 0) slot = i;
@@ -388,9 +396,14 @@ bool shelf_ext_widget_register(const char * app_id, const char * widget_id,
     snprintf(w->name, sizeof(w->name), "%s", (name && name[0]) ? name : widget_id);
     w->cols = (cols >= 4) ? 4 : 2;
     w->rows = (rows <= 1 && w->cols == 4) ? 1 : 2;
-    snprintf(w->title, sizeof(w->title), "%s", title ? title : w->name);
-    snprintf(w->subtitle, sizeof(w->subtitle), "%s", subtitle ? subtitle : "");
-    snprintf(w->badge, sizeof(w->badge), "%s", badge ? badge : "");
+    /* Preserve cached dynamic title/subtitle/cover on re-register so reopening an app
+     * never wipes previously fetched cover art or song subtitles before a refresh. */
+    if (!existing || !w->title[0])
+        snprintf(w->title, sizeof(w->title), "%s", title ? title : w->name);
+    if (!existing || !w->subtitle[0])
+        snprintf(w->subtitle, sizeof(w->subtitle), "%s", subtitle ? subtitle : "");
+    if (!existing || !w->badge[0])
+        snprintf(w->badge, sizeof(w->badge), "%s", badge ? badge : "");
     snprintf(w->icon, sizeof(w->icon), "%s", (icon && icon[0]) ? icon : "inventory_2");
     w->bg_color = bg_color ? (bg_color & 0xFFFFFFu) : shelf_color_for_id(app_id);
     w->accent_color = accent_color ? (accent_color & 0xFFFFFFu) : 0xE8DEF8;
@@ -400,6 +413,35 @@ bool shelf_ext_widget_register(const char * app_id, const char * widget_id,
     ext_widgets_save();
     shelf_log("services: registered widget %s (%dx%d)", key, w->cols, w->rows);
     return true;
+}
+
+bool shelf_ext_widget_set_style_cover(const char * app_id, const char * widget_id,
+                                      const char * style, const char * cover_path)
+{
+    if (!g_inited) shelf_services_init();
+    if (!safe_token(app_id, 32) || !safe_token(widget_id, 32)) return false;
+    char key[68];
+    snprintf(key, sizeof(key), "%s:%s", app_id, widget_id);
+    for (int i = 0; i < SHELF_EXT_WIDGET_MAX; i++) {
+        shelf_ext_widget_t * w = &g_ext_widgets[i];
+        if (!w->used || strcmp(w->key, key) != 0) continue;
+        bool changed = false;
+        if (style && strcmp(w->style, style) != 0) {
+            snprintf(w->style, sizeof(w->style), "%s", style);
+            changed = true;
+        }
+        if (cover_path) {
+            snprintf(w->cover, sizeof(w->cover), "%s", cover_path);
+            changed = true;
+        }
+        if (changed) {
+            w->rev++;
+            g_ext_widget_rev++;
+            ext_widgets_save();
+        }
+        return true;
+    }
+    return false;
 }
 
 bool shelf_ext_widget_update(const char * app_id, const char * widget_id,

@@ -118,9 +118,12 @@ static void style_slider(lv_obj_t * s, int min, int max, int value, uint32_t acc
     lv_obj_set_style_bg_color(s, lv_color_hex(accent), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s, 14, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s, lv_color_hex(LIGHT_PRIMARY), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_KNOB);
     lv_obj_set_style_radius(s, 14, LV_PART_KNOB);
+    lv_obj_set_style_border_width(s, 1, LV_PART_KNOB);
+    lv_obj_set_style_border_color(s, lv_color_hex(0xB5ACC8), LV_PART_KNOB);
+    lv_obj_set_style_border_opa(s, 175, LV_PART_KNOB);
     lv_obj_clear_flag(s, LV_OBJ_FLAG_GESTURE_BUBBLE);
 }
 

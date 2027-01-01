@@ -711,12 +711,13 @@ static bool load_catalog_file(const char * path)
     return ok;
 }
 
-static bool store_download_with_fallback(const char * raw_url, const char * dst,
-                                         size_t max_bytes,
-                                         shelf_http_progress_cb_t progress, void * user)
+static bool store_download_with_fallback_ex(const char * raw_url, const char * dst,
+                                            size_t max_bytes, bool prefer_fresh,
+                                            shelf_http_progress_cb_t progress, void * user)
 {
     char cands[6][768];
-    int nc = shelf_ui_github_url_candidates(raw_url, cands, 6);
+    int nc = prefer_fresh ? shelf_ui_github_fresh_candidates(raw_url, cands, 6)
+                          : shelf_ui_github_url_candidates(raw_url, cands, 6);
     for (int i = 0; i < nc; i++) {
         shelf_log("store: download try %d/%d %s", i + 1, nc, cands[i]);
         if (shelf_http_download(cands[i], dst, max_bytes, NULL, 0, progress, user, NULL))
@@ -724,6 +725,13 @@ static bool store_download_with_fallback(const char * raw_url, const char * dst,
         unlink(dst);
     }
     return false;
+}
+
+static bool store_download_with_fallback(const char * raw_url, const char * dst,
+                                         size_t max_bytes,
+                                         shelf_http_progress_cb_t progress, void * user)
+{
+    return store_download_with_fallback_ex(raw_url, dst, max_bytes, true, progress, user);
 }
 
 static void cache_download_icon(const char * url, char * local_out, size_t cap)
@@ -734,7 +742,7 @@ static void cache_download_icon(const char * url, char * local_out, size_t cap)
              g_cache_dir, (unsigned long long) fnv1a_64(url));
     if (access(cp, R_OK) != 0) {
         snprintf(tmp, sizeof(tmp), "%s.raw", cp);
-        if (store_download_with_fallback(url, tmp, 512u * 1024u, NULL, NULL)) {
+        if (store_download_with_fallback_ex(url, tmp, 512u * 1024u, false, NULL, NULL)) {
             /* Keep PNG with alpha intact when already PNG; downscale otherwise. */
             FILE * f = fopen(tmp, "rb");
             uint8_t sig[8] = {0};
@@ -765,7 +773,7 @@ static void * store_fetch_catalog_thread(void * arg)
     store_catalog_url(raw_url, sizeof(raw_url));
 
     char cands[6][768];
-    int nc = shelf_ui_github_url_candidates(raw_url, cands, 6);
+    int nc = shelf_ui_github_fresh_candidates(raw_url, cands, 6);
 
     int status = 0;
     char * body = NULL;
@@ -1031,12 +1039,37 @@ static void component_current_version(const char * id, char * out, size_t cap)
     if (!component_version_read(id, out, cap)) snprintf(out, cap, "1.0");
 }
 
+static int store_ver_cmp(const char * a, const char * b)
+{
+    if (!a) a = "";
+    if (!b) b = "";
+    if (*a == 'v' || *a == 'V') a++;
+    if (*b == 'v' || *b == 'V') b++;
+    while (*a || *b) {
+        long na = 0, nb = 0;
+        while (*a >= '0' && *a <= '9') { na = na * 10 + (*a - '0'); a++; }
+        while (*b >= '0' && *b <= '9') { nb = nb * 10 + (*b - '0'); b++; }
+        if (na != nb) return na > nb ? 1 : -1;
+        while (*a && *a != '.' && !(*a >= '0' && *a <= '9')) a++;
+        while (*b && *b != '.' && !(*b >= '0' && *b <= '9')) b++;
+        if (*a == '.') a++;
+        if (*b == '.') b++;
+    }
+    return 0;
+}
+
+static bool store_ver_gt(const char * remote, const char * installed)
+{
+    if (!remote || !remote[0] || !installed || !installed[0]) return false;
+    return store_ver_cmp(remote, installed) > 0;
+}
+
 static bool component_has_update(const store_component_t * c)
 {
     if (!c) return false;
     char cur[32] = "";
     component_current_version(c->id, cur, sizeof(cur));
-    return strcmp(cur, c->version) != 0;
+    return store_ver_gt(c->version, cur);
 }
 
 static void * store_install_thread(void * arg)
@@ -1434,14 +1467,13 @@ static int count_available_updates(const store_entry_t * apps, int n_apps,
     int u = 0;
     for (int i = 0; i < n_apps; i++) {
         int idx = shelf_app_find(apps[i].id);
-        if (idx >= 0 && g_apps[idx].version[0] &&
-            strcmp(g_apps[idx].version, apps[i].version) != 0)
+        if (idx >= 0 && store_ver_gt(apps[i].version, g_apps[idx].version))
             u++;
     }
     for (int i = 0; i < n_packs; i++) {
         char nm[64], ver[32];
         if (read_installed_pack_meta(packs[i].id, nm, sizeof(nm), ver, sizeof(ver)) &&
-            ver[0] && strcmp(ver, packs[i].version) != 0)
+            store_ver_gt(packs[i].version, ver))
             u++;
     }
     for (int i = 0; i < n_comps; i++)
@@ -1456,8 +1488,7 @@ static bool kick_next_batch_update(void)
     if (!g_busy_install) {
         for (int i = 0; i < g_entry_count; i++) {
             int idx = shelf_app_find(g_entries[i].id);
-            if (idx >= 0 && g_apps[idx].version[0] &&
-                strcmp(g_apps[idx].version, g_entries[i].version) != 0) {
+            if (idx >= 0 && store_ver_gt(g_entries[i].version, g_apps[idx].version)) {
                 app_idx = i;
                 break;
             }
@@ -1466,7 +1497,7 @@ static bool kick_next_batch_update(void)
             for (int i = 0; i < g_pack_count; i++) {
                 char nm[64], ver[32];
                 if (read_installed_pack_meta(g_packs[i].id, nm, sizeof(nm), ver, sizeof(ver)) &&
-                    ver[0] && strcmp(ver, g_packs[i].version) != 0) {
+                    store_ver_gt(g_packs[i].version, ver)) {
                     pack_idx = i;
                     break;
                 }
@@ -1925,8 +1956,7 @@ static void render_apps_tab(const store_entry_t * snap, int count,
         int installed_idx = shelf_app_find(e->id);
         bool installed = (installed_idx >= 0);
         bool is_mini = (strcmp(e->type, "miniapp") == 0);
-        bool has_update = installed && g_apps[installed_idx].version[0] &&
-                          strcmp(g_apps[installed_idx].version, e->version) != 0;
+        bool has_update = installed && store_ver_gt(e->version, g_apps[installed_idx].version);
 
         if (g_filter_idx == 1 && !installed) continue;
         if (g_filter_idx == 2 && !is_mini) continue;
@@ -2116,7 +2146,7 @@ static void render_personalize_tab(const store_pack_entry_t * packs, int count,
         bool installed = read_installed_pack_meta(p->id, inst_name, sizeof(inst_name),
                                                   inst_ver, sizeof(inst_ver));
         bool active = installed && cur_pack && strcmp(cur_pack, p->id) == 0;
-        bool has_update = installed && inst_ver[0] && strcmp(inst_ver, p->version) != 0;
+        bool has_update = installed && store_ver_gt(p->version, inst_ver);
         bool installing_me = busy_inst && inst_is_pack && strcmp(inst_id, p->id) == 0;
 
         lv_obj_t * card = make_obj(g_list, 22, y, 436, 196);
@@ -2343,14 +2373,14 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     /* List individual updatable apps & packs when present */
     for (int i = 0; i < n_apps; i++) {
         int idx = shelf_app_find(apps[i].id);
-        if (idx < 0 || !g_apps[idx].version[0] ||
-            strcmp(g_apps[idx].version, apps[i].version) == 0) continue;
+        if (idx < 0 || !store_ver_gt(apps[i].version, g_apps[idx].version)) continue;
         lv_obj_t * row = make_obj(g_list, 22, y, 436, 68);
         lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD_ACT()), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(row, 20, 0);
         lv_obj_t * nm = lv_label_create(row);
-        lv_label_set_text(nm, apps[i].name);
+        lv_label_set_text(nm, pick_i18n_field(&apps[i].name_i18n[0][0], sizeof(apps[i].name_i18n[0]),
+                                              shelf_i18n_app_name(apps[i].id, apps[i].name)));
         lv_obj_set_style_text_font(nm, g_font_18 ? g_font_18 : g_font_14, 0);
         lv_obj_set_style_text_color(nm, lv_color_hex(ST_INK()), 0);
         lv_obj_set_pos(nm, 20, 12);
@@ -2377,7 +2407,7 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     for (int i = 0; i < n_packs; i++) {
         char pnm[64], pver[32];
         if (!read_installed_pack_meta(packs[i].id, pnm, sizeof(pnm), pver, sizeof(pver)) ||
-            !pver[0] || strcmp(pver, packs[i].version) == 0) continue;
+            !store_ver_gt(packs[i].version, pver)) continue;
         lv_obj_t * row = make_obj(g_list, 22, y, 436, 68);
         lv_obj_set_style_bg_color(row, lv_color_hex(ST_CARD_ACT()), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
@@ -2825,7 +2855,7 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     g_list = lv_obj_create(g_page);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 0, 204);
-    lv_obj_set_size(g_list, SHELF_W, 660 - 204);
+    lv_obj_set_size(g_list, SHELF_W, SHELF_H - 204);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(g_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
