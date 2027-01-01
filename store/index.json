@@ -15,7 +15,7 @@
         "de": "NetEase Music",
         "ru": "NetEase Music"
       },
-      "version": "1.1",
+      "version": "1.2",
       "type": "miniapp",
       "author": "Shelf Official Demo",
       "category": "音乐流媒体",
@@ -30,18 +30,18 @@
         "ru": "Стриминг"
       },
       "color": "#E60026",
-      "summary": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、热门歌单与榜单，支持扫码登录、同步双语歌词与系统 WPS 后台播放。",
+      "summary": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、历史搜索与桌面小组件（每日推荐/红心歌单），支持同步双语歌词与 WPS 后台播放。",
       "summary_i18n": {
-        "zh-CN": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、热门歌单与榜单，支持扫码登录、同步双语歌词与系统 WPS 后台播放。",
-        "zh-TW": "直連網易雲每日推薦、私人雷達、私人 FM、音樂雲碟、熱門歌單與榜單，支援掃碼登入、同步雙語歌詞與系統 WPS 背景播放。",
-        "en": "NetEase Cloud Music with Daily Mix, Personal Radar, FM, Cloud Drive, Hot Playlists, QR login, synced lyrics, and WPS playback.",
-        "ja": "NetEase Music クライアント。デイリー推薦・レーダー・FM・クラウド・人気プレイリスト・QR ログイン・WPS 再生に対応。",
-        "ko": "데일리 추천·레이더·FM·클라우드·인기 플레이리스트·QR 로그인·WPS 재생을 지원하는 NetEase 클라이언트.",
-        "fr": "Client NetEase Music avec Daily Mix, Radar, FM, Cloud Drive, playlists populaires, connexion QR et lecture WPS.",
-        "de": "NetEase-Music-Client mit Tagesmix, Radar, FM, Cloud Drive, beliebten Playlists, QR-Login und WPS-Wiedergabe.",
-        "ru": "Клиент NetEase Music с ежедневными рекомендациями, радарами, FM, облаком, QR-входом и WPS-воспроизведением."
+        "zh-CN": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、历史搜索与桌面小组件（每日推荐/红心歌单），支持同步双语歌词与 WPS 后台播放。",
+        "zh-TW": "直連網易雲每日推薦、私人雷達、私人 FM、音樂雲碟、歷史搜尋與桌面小工具（每日推薦/紅心歌單），支援同步雙語歌詞與 WPS 背景播放。",
+        "en": "NetEase Cloud Music with Daily Mix, Radar, FM, Cloud Drive, search history, desktop widgets (Daily Mix / Liked), synced lyrics, and WPS playback.",
+        "ja": "NetEase Music。デイリー推薦・レーダー・FM・クラウド・検索履歴・デスクトップウィジェット（デイリー/お気に入り）・WPS 再生対応。",
+        "ko": "데일리 추천·레이더·FM·클라우드·검색 기록·데스크톱 위젯(데일리/좋아요)·WPS 재생을 지원하는 NetEase 클라이언트.",
+        "fr": "Client NetEase Music avec Daily Mix, Radar, FM, Cloud Drive, historique, widgets bureau et lecture WPS.",
+        "de": "NetEase-Music-Client mit Tagesmix, Radar, FM, Cloud Drive, Suchverlauf, Desktop-Widgets und WPS-Wiedergabe.",
+        "ru": "Клиент NetEase Music с рекомендациями, радарами, FM, облаком, историей поиска, виджетами рабочего стола и WPS."
       },
-      "size_kb": 61,
+      "size_kb": 66,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
       "files": [
         {
@@ -52,7 +52,7 @@
         {
           "path": "main.js",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/main.js",
-          "size": 52481
+          "size": 57663
         },
         {
           "path": "icon.png",

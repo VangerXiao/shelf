@@ -68,6 +68,10 @@
 #define HALF_NOTIF_Y 488
 #define HALF_NOTIF_H 194
 
+#define NOTIF_EXP_MUSIC_Y 72
+#define NOTIF_EXP_CARD_Y  236
+#define NOTIF_EXP_CARD_H  446
+
 #define FULL_CLIP_H (NORM_TILE_H * 4 + NORM_GAP_Y * 3 + 4) /* 328 */
 #define FULL_DOTS_Y 408
 #define FULL_BRIGHT_Y 440
@@ -91,6 +95,7 @@ enum {
     MODE_HALF = 0,
     MODE_FULL,
     MODE_NOTIF_ONLY,
+    MODE_NOTIF_EXPANDED,
     MODE_EDIT,
 };
 
@@ -145,11 +150,15 @@ static lv_obj_t * g_tile_track;
 static lv_obj_t * g_dots_wrap;
 static lv_obj_t * g_expand_bar;
 static lv_obj_t * g_notif_card;
+static lv_obj_t * g_notif_handle_bar;
+static lv_obj_t * g_notif_handle_pill;
 static lv_obj_t * g_notif_hdr;
 static lv_obj_t * g_notif_ic;
 static lv_obj_t * g_notif_empty;
 static lv_obj_t * g_notif_list;
 static bool g_notif_embedded;
+static int g_nh_x0, g_nh_y0;
+static bool g_nh_fired;
 
 /* Album-cover Music Media Control Card (retained in both Half and Full modes!) */
 static lv_obj_t * g_music_card;
@@ -277,7 +286,8 @@ static void spin_exec(void * var, int32_t v) { lv_arc_set_rotation((lv_obj_t *) 
 static void notif_hide_anim_done(lv_anim_t * a)
 {
     (void) a;
-    if (g_notif_card && g_mode != MODE_HALF && g_mode != MODE_NOTIF_ONLY)
+    if (g_notif_card && g_mode != MODE_HALF &&
+        g_mode != MODE_NOTIF_ONLY && g_mode != MODE_NOTIF_EXPANDED)
         lv_obj_add_flag(g_notif_card, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -597,7 +607,8 @@ static void drawer_notif_close_cb(void)
 static void sync_notifications_view(void)
 {
     if (!g_notif_list) return;
-    bool show_mode = g_open && (g_mode == MODE_HALF || g_mode == MODE_NOTIF_ONLY);
+    bool show_mode = g_open && (g_mode == MODE_HALF || g_mode == MODE_NOTIF_ONLY ||
+                                g_mode == MODE_NOTIF_EXPANDED);
     if (show_mode) {
         if (!g_notif_embedded) {
             shelf_notify_ui_embed(g_notif_list, drawer_notif_close_cb);
@@ -635,7 +646,7 @@ static void apply_mode_layout(bool animate)
 
     if (g_header_title) {
         const char * title = (g_mode == MODE_EDIT) ? TR("编辑控制中心") :
-                             (g_mode == MODE_NOTIF_ONLY) ? TR("通知") : TR("控制中心");
+                             (g_mode == MODE_NOTIF_ONLY || g_mode == MODE_NOTIF_EXPANDED) ? TR("通知") : TR("控制中心");
         lv_label_set_text(g_header_title, title);
         lv_obj_set_y(g_header_title, g_mode == MODE_EDIT ? 22 : 28);
     }
@@ -650,7 +661,7 @@ static void apply_mode_layout(bool animate)
     }
 
     if (g_tile_clip) {
-        if (g_mode == MODE_NOTIF_ONLY) {
+        if (g_mode == MODE_NOTIF_ONLY || g_mode == MODE_NOTIF_EXPANDED) {
             lv_obj_add_flag(g_tile_clip, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_remove_flag(g_tile_clip, LV_OBJ_FLAG_HIDDEN);
@@ -681,8 +692,9 @@ static void apply_mode_layout(bool animate)
     }
 
     if (g_music_card) {
-        if (g_mode == MODE_HALF || g_mode == MODE_FULL) {
-            int my = (g_mode == MODE_HALF) ? HALF_MUSIC_Y : FULL_MUSIC_Y;
+        if (g_mode == MODE_HALF || g_mode == MODE_FULL || g_mode == MODE_NOTIF_EXPANDED) {
+            int my = (g_mode == MODE_HALF) ? HALF_MUSIC_Y :
+                     (g_mode == MODE_NOTIF_EXPANDED) ? NOTIF_EXP_MUSIC_Y : FULL_MUSIC_Y;
             lv_obj_remove_flag(g_music_card, LV_OBJ_FLAG_HIDDEN);
             anim_pos_to(g_music_card, 12, my, animate ? 220 : 0, lv_anim_path_ease_out);
         } else {
@@ -697,9 +709,10 @@ static void apply_mode_layout(bool animate)
         if (g_mode == MODE_HALF) {
             bool was_hidden = lv_obj_has_flag(g_notif_card, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(g_notif_card, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_handle_bar) lv_obj_remove_flag(g_notif_handle_bar, LV_OBJ_FLAG_HIDDEN);
             if (g_notif_hdr) lv_obj_remove_flag(g_notif_hdr, LV_OBJ_FLAG_HIDDEN);
-            if (g_notif_ic) lv_obj_set_pos(g_notif_ic, 196, 70);
-            if (g_notif_empty) lv_obj_set_pos(g_notif_empty, 0, 114);
+            if (g_notif_ic) lv_obj_set_pos(g_notif_ic, 196, 78);
+            if (g_notif_empty) lv_obj_set_pos(g_notif_empty, 0, 122);
             if (animate && was_hidden) {
                 lv_obj_set_pos(g_notif_card, 12, HALF_NOTIF_Y + HALF_NOTIF_H);
                 lv_obj_set_size(g_notif_card, PAGE_W, 0);
@@ -717,16 +730,49 @@ static void apply_mode_layout(bool animate)
                 lv_anim_set_values(&ao, 0, LV_OPA_COVER);
                 lv_anim_set_duration(&ao, 200); lv_anim_set_path_cb(&ao, lv_anim_path_ease_out);
                 lv_anim_set_exec_cb(&ao, anim_opa_cb); lv_anim_start(&ao);
+            } else if (animate) {
+                lv_obj_set_style_opa(g_notif_card, LV_OPA_COVER, 0);
+                lv_anim_t ay, ah;
+                lv_anim_init(&ay); lv_anim_set_var(&ay, g_notif_card);
+                lv_anim_set_values(&ay, lv_obj_get_y(g_notif_card), HALF_NOTIF_Y);
+                lv_anim_set_duration(&ay, 220); lv_anim_set_path_cb(&ay, lv_anim_path_ease_out);
+                lv_anim_set_exec_cb(&ay, anim_y_cb); lv_anim_start(&ay);
+                lv_anim_init(&ah); lv_anim_set_var(&ah, g_notif_card);
+                lv_anim_set_values(&ah, lv_obj_get_height(g_notif_card), HALF_NOTIF_H);
+                lv_anim_set_duration(&ah, 220); lv_anim_set_path_cb(&ah, lv_anim_path_ease_out);
+                lv_anim_set_exec_cb(&ah, anim_h_cb); lv_anim_start(&ah);
             } else {
                 lv_obj_set_pos(g_notif_card, 12, HALF_NOTIF_Y);
                 lv_obj_set_size(g_notif_card, PAGE_W, HALF_NOTIF_H);
                 lv_obj_set_style_opa(g_notif_card, LV_OPA_COVER, 0);
+            }
+        } else if (g_mode == MODE_NOTIF_EXPANDED) {
+            lv_obj_remove_flag(g_notif_card, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_opa(g_notif_card, LV_OPA_COVER, 0);
+            if (g_notif_handle_bar) lv_obj_remove_flag(g_notif_handle_bar, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_hdr) lv_obj_remove_flag(g_notif_hdr, LV_OBJ_FLAG_HIDDEN);
+            if (g_notif_ic) lv_obj_set_pos(g_notif_ic, 196, 178);
+            if (g_notif_empty) lv_obj_set_pos(g_notif_empty, 0, 222);
+            if (animate) {
+                lv_anim_t ay, ah;
+                lv_anim_init(&ay); lv_anim_set_var(&ay, g_notif_card);
+                lv_anim_set_values(&ay, lv_obj_get_y(g_notif_card), NOTIF_EXP_CARD_Y);
+                lv_anim_set_duration(&ay, 220); lv_anim_set_path_cb(&ay, lv_anim_path_ease_out);
+                lv_anim_set_exec_cb(&ay, anim_y_cb); lv_anim_start(&ay);
+                lv_anim_init(&ah); lv_anim_set_var(&ah, g_notif_card);
+                lv_anim_set_values(&ah, lv_obj_get_height(g_notif_card), NOTIF_EXP_CARD_H);
+                lv_anim_set_duration(&ah, 220); lv_anim_set_path_cb(&ah, lv_anim_path_ease_out);
+                lv_anim_set_exec_cb(&ah, anim_h_cb); lv_anim_start(&ah);
+            } else {
+                lv_obj_set_pos(g_notif_card, 12, NOTIF_EXP_CARD_Y);
+                lv_obj_set_size(g_notif_card, PAGE_W, NOTIF_EXP_CARD_H);
             }
         } else if (g_mode == MODE_NOTIF_ONLY) {
             lv_obj_remove_flag(g_notif_card, LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_style_opa(g_notif_card, LV_OPA_COVER, 0);
             lv_obj_set_pos(g_notif_card, 12, 78);
             lv_obj_set_size(g_notif_card, PAGE_W, 602);
+            if (g_notif_handle_bar) lv_obj_add_flag(g_notif_handle_bar, LV_OBJ_FLAG_HIDDEN);
             if (g_notif_hdr) lv_obj_add_flag(g_notif_hdr, LV_OBJ_FLAG_HIDDEN);
             if (g_notif_ic) lv_obj_set_pos(g_notif_ic, 196, 236);
             if (g_notif_empty) lv_obj_set_pos(g_notif_empty, 0, 282);
@@ -756,11 +802,14 @@ static void apply_mode_layout(bool animate)
     }
     if (g_notif_list) {
         if (g_mode == MODE_HALF) {
-            lv_obj_set_pos(g_notif_list, 8, 48);
-            lv_obj_set_size(g_notif_list, PAGE_W - 16, HALF_NOTIF_H - 56);
+            lv_obj_set_pos(g_notif_list, 8, 52);
+            lv_obj_set_size(g_notif_list, PAGE_W - 16, HALF_NOTIF_H - 60);
+        } else if (g_mode == MODE_NOTIF_EXPANDED) {
+            lv_obj_set_pos(g_notif_list, 8, 52);
+            lv_obj_set_size(g_notif_list, PAGE_W - 16, NOTIF_EXP_CARD_H - 60);
         } else if (g_mode == MODE_NOTIF_ONLY) {
-            lv_obj_set_pos(g_notif_list, 8, 8);
-            lv_obj_set_size(g_notif_list, PAGE_W - 16, 586);
+            lv_obj_set_pos(g_notif_list, 8, 10);
+            lv_obj_set_size(g_notif_list, PAGE_W - 16, 582);
         }
     }
     sync_notifications_view();
@@ -866,7 +915,7 @@ static void mc_free_cover(void)
 
 static void refresh_music_card(const shelf_audio_state_t * mst, const shelf_bt_state_t * bt)
 {
-    if (!g_music_card || (g_mode != MODE_HALF && g_mode != MODE_FULL)) return;
+    if (!g_music_card || (g_mode != MODE_HALF && g_mode != MODE_FULL && g_mode != MODE_NOTIF_EXPANDED)) return;
 
     int src = 0;
     const char * badge = "本地音乐";
@@ -1822,6 +1871,11 @@ static void panel_touch_cb(lv_event_t * e)
             g_mode = MODE_FULL;
             apply_mode_layout(true);
             refresh_states();
+        } else if (g_mode == MODE_NOTIF_EXPANDED && dy >= 32 && dy > abs(dx) * 3 / 2) {
+            g_panel_gesture_fired = true;
+            g_mode = MODE_HALF;
+            apply_mode_layout(true);
+            refresh_states();
         } else if (dy <= -42 && -dy > abs(dx) * 3 / 2) {
             g_panel_gesture_fired = true;
             if (g_mode == MODE_EDIT) return;
@@ -2139,6 +2193,53 @@ static void build_music_card(lv_obj_t * panel)
     lv_obj_set_style_image_recolor_opa(ni, LV_OPA_COVER, 0);
 }
 
+static void notif_handle_touch_cb(lv_event_t * e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t * indev = lv_event_get_indev(e);
+    if (!indev) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+
+    if (code == LV_EVENT_PRESSED) {
+        g_nh_x0 = p.x;
+        g_nh_y0 = p.y;
+        g_nh_fired = false;
+    } else if (code == LV_EVENT_PRESSING) {
+        if (g_nh_fired) return;
+        int dy = p.y - g_nh_y0;
+        int dx = p.x - g_nh_x0;
+        if (g_mode == MODE_HALF && dy <= -24 && -dy > abs(dx)) {
+            g_nh_fired = true;
+            g_mode = MODE_NOTIF_EXPANDED;
+            apply_mode_layout(true);
+            refresh_states();
+        } else if (g_mode == MODE_NOTIF_EXPANDED && dy >= 24 && dy > abs(dx)) {
+            g_nh_fired = true;
+            g_mode = MODE_HALF;
+            apply_mode_layout(true);
+            refresh_states();
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        g_nh_fired = false;
+    }
+}
+
+static void notif_handle_click_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_nh_fired) return;
+    if (g_mode == MODE_HALF) {
+        g_mode = MODE_NOTIF_EXPANDED;
+        apply_mode_layout(true);
+        refresh_states();
+    } else if (g_mode == MODE_NOTIF_EXPANDED) {
+        g_mode = MODE_HALF;
+        apply_mode_layout(true);
+        refresh_states();
+    }
+}
+
 static void build_notifications_placeholder(lv_obj_t * panel)
 {
     g_notif_card = ui_obj(panel, 12, HALF_NOTIF_Y, PAGE_W, HALF_NOTIF_H);
@@ -2149,14 +2250,32 @@ static void build_notifications_placeholder(lv_obj_t * panel)
     lv_obj_set_style_border_width(g_notif_card, 1, 0);
     lv_obj_set_style_border_color(g_notif_card, lv_color_hex(0xE6E0F0), 0);
     lv_obj_set_style_border_opa(g_notif_card, LV_OPA_COVER, 0);
+    lv_obj_set_style_clip_corner(g_notif_card, true, 0);
+
+    /* Top drag handle bar (pull up to hide tiles & expand notifications below music card) */
+    g_notif_handle_bar = ui_obj(g_notif_card, 0, 0, PAGE_W, 44);
+    lv_obj_add_flag(g_notif_handle_bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_notif_handle_bar, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(g_notif_handle_bar, notif_handle_touch_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(g_notif_handle_bar, notif_handle_touch_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(g_notif_handle_bar, notif_handle_touch_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(g_notif_handle_bar, notif_handle_touch_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(g_notif_handle_bar, notif_handle_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    g_notif_handle_pill = ui_obj(g_notif_handle_bar, (PAGE_W - 36) / 2, 8, 36, 4);
+    lv_obj_clear_flag(g_notif_handle_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_notif_handle_pill, lv_color_hex(0xC4BCD4), 0);
+    lv_obj_set_style_bg_opa(g_notif_handle_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(g_notif_handle_pill, 2, 0);
 
     g_notif_hdr = lv_label_create(g_notif_card);
     lv_label_set_text(g_notif_hdr, "通知");
     set_font(g_notif_hdr, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(g_notif_hdr, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(g_notif_hdr, 20, 16);
+    lv_obj_set_pos(g_notif_hdr, 20, 20);
+    lv_obj_clear_flag(g_notif_hdr, LV_OBJ_FLAG_CLICKABLE);
 
-    g_notif_list = ui_obj(g_notif_card, 8, 48, PAGE_W - 16, HALF_NOTIF_H - 56);
+    g_notif_list = ui_obj(g_notif_card, 8, 52, PAGE_W - 16, HALF_NOTIF_H - 60);
     lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(g_notif_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -2165,7 +2284,7 @@ static void build_notifications_placeholder(lv_obj_t * panel)
     lv_obj_set_style_pad_all(g_notif_list, 0, 0);
     lv_obj_add_flag(g_notif_list, LV_OBJ_FLAG_HIDDEN);
 
-    g_notif_ic = shelf_icon_create(g_notif_card, "notifications", 196, 132, 32);
+    g_notif_ic = shelf_icon_create(g_notif_card, "notifications", 196, 78, 32);
     lv_obj_set_style_image_recolor(g_notif_ic, lv_color_hex(0xB3A9C5), 0);
     lv_obj_set_style_image_recolor_opa(g_notif_ic, LV_OPA_COVER, 0);
 
@@ -2174,7 +2293,7 @@ static void build_notifications_placeholder(lv_obj_t * panel)
     set_font(g_notif_empty, g_font_14);
     lv_obj_set_style_text_color(g_notif_empty, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_text_align(g_notif_empty, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(g_notif_empty, 0, 178);
+    lv_obj_set_pos(g_notif_empty, 0, 122);
     lv_obj_set_width(g_notif_empty, PAGE_W);
 }
 
@@ -2346,10 +2465,12 @@ void shelf_drawer_refresh_theme(void)
         lv_obj_set_style_bg_color(g_panel_handle, lv_color_hex(dark ? 0x4D465E : 0xBDB6CA), 0);
     if (g_expand_pill)
         lv_obj_set_style_bg_color(g_expand_pill, lv_color_hex(dark ? 0x4D465E : 0xC4BCD4), 0);
+    if (g_notif_handle_pill)
+        lv_obj_set_style_bg_color(g_notif_handle_pill, lv_color_hex(dark ? 0x4D465E : 0xC4BCD4), 0);
     if (g_header_title) {
         lv_obj_set_style_text_color(g_header_title, lv_color_hex(LIGHT_INK), 0);
         const char * title = (g_mode == MODE_EDIT) ? TR("编辑控制中心") :
-                             (g_mode == MODE_NOTIF_ONLY) ? TR("通知") : TR("控制中心");
+                             (g_mode == MODE_NOTIF_ONLY || g_mode == MODE_NOTIF_EXPANDED) ? TR("通知") : TR("控制中心");
         lv_label_set_text(g_header_title, title);
     }
     if (g_edit_btn) {
@@ -2518,7 +2639,7 @@ void shelf_drawer_open_at_x(int touch_x)
 void shelf_drawer_open_notifications(void)
 {
     if (shelf_ui_cc_style() == SHELF_CC_STYLE_SPLIT) open_with_mode(MODE_NOTIF_ONLY);
-    else open_with_mode(MODE_HALF);
+    else open_with_mode(MODE_NOTIF_EXPANDED);
 }
 
 void shelf_drawer_close(void)

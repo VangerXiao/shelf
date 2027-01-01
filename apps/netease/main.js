@@ -24,6 +24,34 @@
     note: "缓存网易云歌单与歌曲封面缩略图，加快离线浏览与翻页速度。"
   });
 
+  /* Register desktop widgets (Official Stage C Mini-App Widget Demo) */
+  if (shelf.widget && shelf.widget.register) {
+    shelf.widget.register({
+      id: "daily",
+      name: "网易云每日推荐",
+      cols: 2,
+      rows: 2,
+      icon: "calendar_month",
+      bgColor: "#5A1B27",
+      accentColor: "#EC4141",
+      title: "每日推荐",
+      subtitle: "点击同步专属30首",
+      badge: "网易云"
+    });
+    shelf.widget.register({
+      id: "liked",
+      name: "我喜欢的音乐",
+      cols: 2,
+      rows: 2,
+      icon: "favorite_fill",
+      bgColor: "#3D1828",
+      accentColor: "#EC4141",
+      title: "我喜欢的音乐",
+      subtitle: "红心歌单",
+      badge: "红心"
+    });
+  }
+
   /* Brand Palette: NetEase Dark Charcoal + Crimson */
   var C = {
     bg: "#121218",
@@ -60,13 +88,41 @@
     { id: "991319590", name: "说唱榜", kind: "playlist" }
   ];
 
-  var HOT_KEYWORDS = ["周杰伦", "陈奕迅", "YOASOBI", "林俊杰", "告五人", "米津玄师"];
+  function loadSearchHistory() {
+    var raw = shelf.storage.get("search_history");
+    if (!raw) return [];
+    try {
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.slice(0, 12) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveSearchHistory(list) {
+    try {
+      shelf.storage.set("search_history", JSON.stringify(list.slice(0, 12)));
+    } catch (e) {}
+  }
+
+  function pushSearchHistory(q) {
+    var s = trimStr(q);
+    if (!s) return;
+    var next = [s];
+    for (var i = 0; i < state.searchHistory.length && next.length < 12; i++) {
+      if (state.searchHistory[i] !== s) next.push(state.searchHistory[i]);
+    }
+    state.searchHistory = next;
+    saveSearchHistory(next);
+  }
 
   var state = {
     tab: 0,
     cookie: shelf.storage.get("cookie") || "",
     nickname: shelf.storage.get("nickname") || "",
     uid: shelf.storage.get("uid") || "",
+    likedPlId: shelf.storage.get("liked_pl_id") || "",
+    likedPlName: shelf.storage.get("liked_pl_name") || "我喜欢的音乐",
     quality: shelf.storage.get("quality") || "exhigh",
     apiBase: shelf.storage.get("api_base") || "",
     chartId: CHARTS[0].id,
@@ -80,12 +136,14 @@
     discoverError: "",
     discoverReqSeq: 0,
     searchQuery: "",
+    searchHistory: loadSearchHistory(),
     searchTracks: [],
     searchLoading: false,
     searchError: "",
     myPlaylists: [],
     myPlaylistsLoading: false,
     myPlaylistsError: "",
+    openLikedAfterFetch: false,
     qrActive: false,
     qrKey: "",
     qrStatus: "",
@@ -656,6 +714,13 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
+        if (out.length > 0 && shelf.widget && shelf.widget.update) {
+          shelf.widget.update("daily", {
+            title: "每日推荐",
+            subtitle: out[0].title + " 等" + out.length + "首",
+            badge: "每日"
+          });
+        }
       }
       refreshDiscoverUi();
     });
@@ -676,6 +741,13 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
+        if (out.length > 0 && shelf.widget && shelf.widget.update) {
+          shelf.widget.update("daily", {
+            title: "每日推荐",
+            subtitle: out[0].title + " 等" + out.length + "首",
+            badge: "每日"
+          });
+        }
       }
       refreshDiscoverUi();
     });
@@ -704,6 +776,13 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
+        if (out.length > 0 && shelf.widget && shelf.widget.update) {
+          shelf.widget.update("daily", {
+            title: "每日推荐",
+            subtitle: out[0].title + " 等" + out.length + "首",
+            badge: "每日"
+          });
+        }
       }
       refreshDiscoverUi();
     });
@@ -724,6 +803,13 @@
           if (t) out.push(t);
         }
         state.discoverTracks = out;
+        if (out.length > 0 && shelf.widget && shelf.widget.update) {
+          shelf.widget.update("daily", {
+            title: "每日推荐",
+            subtitle: out[0].title + " 等" + out.length + "首",
+            badge: "每日"
+          });
+        }
       }
       refreshDiscoverUi();
     });
@@ -1156,6 +1242,7 @@
       ui.toast("请输入关键词", 1400);
       return;
     }
+    pushSearchHistory(q);
     state.searchQuery = q;
     state.searchLoading = true;
     state.searchError = "";
@@ -1224,7 +1311,7 @@
       }
     });
 
-    /* Hot Keywords Row */
+    /* Search History Row */
     var chips = ui.box(body, {
       w: "full",
       h: 48,
@@ -1234,24 +1321,47 @@
       gap: 10,
       scrollX: true
     });
-    for (var i = 0; i < HOT_KEYWORDS.length; i++) {
-      (function (kw) {
-        ui.button(chips, {
-          h: 38,
-          radius: 19,
-          bg: C.surface,
-          borderW: 1,
-          borderColor: C.border,
-          color: C.sub,
-          fontSize: 15,
-          padX: 16,
-          padY: 4,
-          text: kw,
-          onClick: function () {
-            doSearch(kw);
-          }
-        });
-      })(HOT_KEYWORDS[i]);
+    if (state.searchHistory.length > 0) {
+      for (var i = 0; i < state.searchHistory.length; i++) {
+        (function (kw) {
+          ui.button(chips, {
+            h: 36,
+            radius: 18,
+            bg: C.surface,
+            borderW: 1,
+            borderColor: C.border,
+            color: C.sub,
+            fontSize: 15,
+            padX: 16,
+            padY: 4,
+            text: kw,
+            onClick: function () {
+              doSearch(kw);
+            }
+          });
+        })(state.searchHistory[i]);
+      }
+      ui.button(chips, {
+        h: 36,
+        radius: 18,
+        bg: C.redSoft,
+        color: C.red,
+        fontSize: 14,
+        padX: 14,
+        padY: 4,
+        text: "清空",
+        onClick: function () {
+          state.searchHistory = [];
+          shelf.storage.remove("search_history");
+          renderSearch();
+        }
+      });
+    } else {
+      ui.label(chips, {
+        text: "暂无历史搜索",
+        fontSize: 14,
+        color: C.muted
+      });
     }
 
     var listBox = ui.box(body, {
@@ -1291,7 +1401,7 @@
       ui.label(listBox, {
         w: "full",
         padY: 50,
-        text: "输入关键词或点击上方热门歌手开始搜索",
+        text: "输入关键词或点击上方历史记录开始搜索",
         fontSize: 16,
         color: C.muted,
         align: "center"
@@ -1337,10 +1447,32 @@
             if (plData && plData.playlist) {
               state.myPlaylists = plData.playlist;
               state.myPlaylistsError = plData.playlist.length ? "" : "暂无歌单";
+              if (plData.playlist.length > 0 && plData.playlist[0].id) {
+                var liked = plData.playlist[0];
+                state.likedPlId = String(liked.id);
+                state.likedPlName = liked.name || "我喜欢的音乐";
+                shelf.storage.set("liked_pl_id", state.likedPlId);
+                shelf.storage.set("liked_pl_name", state.likedPlName);
+                if (shelf.widget && shelf.widget.update) {
+                  shelf.widget.update("liked", {
+                    title: "我喜欢的音乐",
+                    subtitle: (liked.trackCount || 0) + " 首红心歌曲",
+                    badge: "红心"
+                  });
+                }
+                if (state.openLikedAfterFetch) {
+                  state.openLikedAfterFetch = false;
+                  state.tab = 0;
+                  refreshNavHighlight();
+                  loadPlaylist(state.likedPlId, state.likedPlName);
+                  return;
+                }
+              }
             } else {
               state.myPlaylists = [];
               state.myPlaylistsError = plErr || ("歌单获取失败 (code=" + (plData ? plData.code : "?") + ")");
             }
+            state.openLikedAfterFetch = false;
             if (state.tab === 2) renderMine();
           }
         );
@@ -1794,7 +1926,38 @@
     else renderMine();
   }
 
+  function handleLaunchAction() {
+    if (!shelf.app || !shelf.app.getLaunchAction) return false;
+    var act = shelf.app.getLaunchAction();
+    if (!act) return false;
+    if (act === "daily") {
+      state.tab = 0;
+      refreshNavHighlight();
+      loadDailySongs();
+      return true;
+    }
+    if (act === "liked") {
+      if (!hasValidMusicU(state.cookie)) {
+        switchTab(2);
+        ui.toast("请先扫码登录查看我喜欢的音乐", 2000);
+        return true;
+      }
+      if (state.likedPlId) {
+        state.tab = 0;
+        refreshNavHighlight();
+        loadPlaylist(state.likedPlId, state.likedPlName || "我喜欢的音乐");
+      } else {
+        state.openLikedAfterFetch = true;
+        switchTab(2);
+        fetchAccountAndPlaylists();
+      }
+      return true;
+    }
+    return false;
+  }
+
   function syncMiniPlayer() {
+    handleLaunchAction();
     var st = shelf.media.getState();
     if (!st || !st.active) {
       ui.setStyle(miniBar, { hidden: true });
@@ -1817,9 +1980,12 @@
 
   /* Boot */
   refreshNavHighlight();
+  var handledBootAction = handleLaunchAction();
   syncMiniPlayer();
   if (state.cookie && !state.myPlaylists.length) {
     fetchAccountAndPlaylists();
   }
-  loadPlaylist(CHARTS[0].id, CHARTS[0].name);
+  if (!handledBootAction) {
+    loadPlaylist(CHARTS[0].id, CHARTS[0].name);
+  }
 })();

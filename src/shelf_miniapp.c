@@ -421,6 +421,7 @@ static void apply_common_style(JSContext * ctx, lv_obj_t * obj, JSValue opts, in
                                     (void *) (intptr_t) wid);
             g_widgets[wid].on_click = cb;
             lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_ext_click_area(obj, 6);
         } else {
             JS_FreeValue(ctx, cb);
         }
@@ -723,6 +724,7 @@ static JSValue js_ui_button(JSContext * ctx, JSValueConst this_val, int argc, JS
     lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(o, 6);
     lv_obj_set_style_bg_color(o, lv_color_hex(0xEC4141), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(o, 18, 0);

@@ -144,9 +144,10 @@ static lv_obj_t * g_app_home_hit;
 static lv_obj_t * g_home_hidden[64];
 static int g_home_hidden_n;
 static int g_last_press_y;
-static int g_home_hit_x0;
-static int g_home_hit_y0;
-static bool g_home_hit_fired;
+static int g_edge_x0;
+static int g_edge_y0;
+static int g_edge_mode; /* 0=none, 1=bottom home swipe, 2=top drawer pull */
+static bool g_edge_fired;
 static lv_obj_t * g_batt_group;
 static lv_obj_t * g_batt_fill;
 static lv_obj_t * g_batt_label;
@@ -924,41 +925,9 @@ static void app_view_gesture_cb(lv_event_t * e)
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     /* Prevent accidental exit to Desktop during fast upward list scrolling:
      * only accept LV_DIR_TOP return-home when the touch started in the bottom
-     * home-bar zone (y >= SHELF_H - 48). */
-    if (dir == LV_DIR_TOP && g_last_press_y < SHELF_H - 48) return;
+     * home-bar zone (y >= SHELF_H - 44). */
+    if (dir == LV_DIR_TOP && g_last_press_y < SHELF_H - 44) return;
     shelf_ui_app_gesture(dir);
-}
-
-static void home_hit_event_cb(lv_event_t * e)
-{
-    lv_event_code_t code = lv_event_get_code(e);
-    lv_indev_t * indev = lv_event_get_indev(e);
-    if (!indev) return;
-    if (code == LV_EVENT_PRESSED) {
-        lv_point_t p;
-        lv_indev_get_point(indev, &p);
-        g_home_hit_x0 = p.x;
-        g_home_hit_y0 = p.y;
-        g_home_hit_fired = false;
-    } else if (code == LV_EVENT_PRESSING) {
-        if (g_home_hit_fired) return;
-        lv_point_t p;
-        lv_indev_get_point(indev, &p);
-        int dy = p.y - g_home_hit_y0;
-        int dx = p.x - g_home_hit_x0;
-        if (dy <= -28 && -dy > abs(dx)) {
-            g_home_hit_fired = true;
-            shelf_ui_app_gesture(LV_DIR_TOP);
-        }
-    } else if (code == LV_EVENT_GESTURE) {
-        if (g_home_hit_fired) return;
-        if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-            g_home_hit_fired = true;
-            shelf_ui_app_gesture(LV_DIR_TOP);
-        }
-    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        g_home_hit_fired = false;
-    }
 }
 
 /* Short press: reboot into HiByOS. Long press: power off. Both hand the next
@@ -1015,14 +984,49 @@ static void input_activity_cb(lv_event_t * e)
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_DELETE) return;
     shelf_power_activity();
-    if (code == LV_EVENT_PRESSED) {
-        lv_indev_t * indev = lv_event_get_indev(e);
-        if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
-            lv_point_t pt;
-            lv_indev_get_point(indev, &pt);
+
+    lv_indev_t * indev = lv_event_get_indev(e);
+    if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+        lv_point_t pt;
+        lv_indev_get_point(indev, &pt);
+        if (code == LV_EVENT_PRESSED) {
             g_last_press_y = (int) pt.y;
+            g_edge_x0 = (int) pt.x;
+            g_edge_y0 = (int) pt.y;
+            g_edge_fired = false;
+            g_edge_mode = 0;
+            bool blocked = g_closing || g_busy || g_ms_overlay != NULL ||
+                           shelf_drawer_is_open() || shelf_lockscreen_is_locked();
+            if (!blocked) {
+                if (pt.y >= SHELF_H - 44 && g_open_app >= 0 && !g_exit_locked) {
+                    g_edge_mode = 1; /* Non-blocking bottom swipe-up to Home */
+                } else if (pt.y <= 40 && !g_home_edit_mode && !g_dragging &&
+                           !g_picker_root && !g_dock_picker_root) {
+                    g_edge_mode = 2; /* Non-blocking top pull-down for Drawer/Notif */
+                }
+            }
+        } else if (code == LV_EVENT_PRESSING) {
+            if (g_edge_mode != 0 && !g_edge_fired) {
+                int dy = (int) pt.y - g_edge_y0;
+                int dx = (int) pt.x - g_edge_x0;
+                if (g_edge_mode == 1 && dy <= -30 && -dy * 2 > abs(dx) * 3) {
+                    g_edge_fired = true;
+                    g_edge_mode = 0;
+                    lv_indev_reset(indev, NULL);
+                    shelf_ui_app_gesture(LV_DIR_TOP);
+                } else if (g_edge_mode == 2 && dy >= 26 && dy * 2 > abs(dx) * 3) {
+                    g_edge_fired = true;
+                    g_edge_mode = 0;
+                    lv_indev_reset(indev, NULL);
+                    shelf_drawer_open_at_x(g_edge_x0);
+                }
+            }
+        } else if (code == LV_EVENT_RELEASED) {
+            g_edge_mode = 0;
+            g_edge_fired = false;
         }
     }
+
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING ||
         code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST ||
         code == LV_EVENT_GESTURE || code == LV_EVENT_KEY) {
@@ -1506,44 +1510,13 @@ static void refresh_battery_ui(const shelf_battery_state_t * st)
     }
 }
 
-static void cc_pull_strip_cb(lv_event_t * e)
-{
-    lv_event_code_t code = lv_event_get_code(e);
-    lv_indev_t * indev = lv_event_get_indev(e);
-    if (!indev) return;
-    lv_point_t p;
-    lv_indev_get_point(indev, &p);
-    if (code == LV_EVENT_PRESSED) {
-        g_cc_pull_x0 = p.x;
-        g_cc_pull_y0 = p.y;
-        g_cc_pull_fired = false;
-    } else if (code == LV_EVENT_PRESSING) {
-        if (g_cc_pull_fired || shelf_drawer_is_open()) return;
-        if (g_cc_pull_y0 > 44) return;
-        int dy = p.y - g_cc_pull_y0;
-        int dx = p.x - g_cc_pull_x0;
-        if (dy >= 26 && dy * 2 > abs(dx) * 3) {
-            g_cc_pull_fired = true;
-            shelf_drawer_open_at_x(g_cc_pull_x0);
-        }
-    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        g_cc_pull_fired = false;
-    }
-}
-
 static void build_global_status(void)
 {
     build_battery_widget();
-
-    /* Global top-edge pull-down trigger for Control Center (strictly top 44px strip). */
-    g_cc_pull_strip = new_obj(lv_layer_top(), 0, 0, SHELF_W, 44);
-    lv_obj_add_flag(g_cc_pull_strip, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(g_cc_pull_strip, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_bg_opa(g_cc_pull_strip, LV_OPA_TRANSP, 0);
-    lv_obj_add_event_cb(g_cc_pull_strip, cc_pull_strip_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(g_cc_pull_strip, cc_pull_strip_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(g_cc_pull_strip, cc_pull_strip_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(g_cc_pull_strip, cc_pull_strip_cb, LV_EVENT_PRESS_LOST, NULL);
+    (void) g_cc_pull_x0;
+    (void) g_cc_pull_y0;
+    (void) g_cc_pull_fired;
+    g_cc_pull_strip = NULL;
 
     g_toast = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(g_toast);
@@ -1694,29 +1667,19 @@ static void show_app_view(int app_index)
         lv_obj_align(small, LV_ALIGN_CENTER, 0, 30);
     }
 
-    /* The home pill is a swipe-up gesture target only. Tapping the bottom
-     * must not dismiss the app; use direct PRESSED/PRESSING delta tracking
-     * (plus LV_EVENT_GESTURE fallback) across a generous 260x40 bottom strip
-     * so slow or short upward swipes reliably return to Desktop in Settings
-     * and every other app. */
-    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 320) / 2, 764, 320, 36);
+    /* Visual-only home pill indicator: completely non-clickable so it NEVER
+     * blocks taps on bottom navigation bars in Music, NetEase, or any app.
+     * Bottom-edge swipe-up to Desktop is handled non-invasively in
+     * input_activity_cb() on the global pointer indev. */
+    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 120) / 2, 784, 120, 5);
     g_app_home_hit = hit;
-    lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_PRESS_LOST, NULL);
-    lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_GESTURE, NULL);
-
-    lv_obj_t * bar = new_obj(hit, (320 - 120) / 2, 20, 120, 5);
-    lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(0x817B86), 0);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(bar, 1, 0);
-    lv_obj_set_style_border_color(bar, lv_color_hex(0x8E8E93), 0);
-    lv_obj_set_style_border_opa(bar, 80, 0);
-    lv_obj_set_style_radius(bar, 3, 0);
+    lv_obj_clear_flag(hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(hit, lv_color_hex(0x817B86), 0);
+    lv_obj_set_style_bg_opa(hit, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(hit, 1, 0);
+    lv_obj_set_style_border_color(hit, lv_color_hex(0x8E8E93), 0);
+    lv_obj_set_style_border_opa(hit, 80, 0);
+    lv_obj_set_style_radius(hit, 3, 0);
     (void) g_home_bar;
 }
 
