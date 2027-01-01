@@ -198,6 +198,8 @@ static lv_obj_t * g_display_two_stage_track;
 static lv_obj_t * g_display_two_stage_knob;
 static lv_obj_t * g_display_smooth_on_track;
 static lv_obj_t * g_display_smooth_on_knob;
+static lv_obj_t * g_display_tap_wake_track;
+static lv_obj_t * g_display_tap_wake_knob;
 static bool g_display_ui_updating;
 static lv_obj_t * g_rgain_rows[3];
 static lv_obj_t * g_rgain_marks[3];
@@ -428,6 +430,8 @@ static void display_ui_reset(void)
     g_display_two_stage_knob = NULL;
     g_display_smooth_on_track = NULL;
     g_display_smooth_on_knob = NULL;
+    g_display_tap_wake_track = NULL;
+    g_display_tap_wake_knob = NULL;
     g_display_ui_updating = false;
 }
 
@@ -634,6 +638,8 @@ static lv_obj_t * g_lyr_syslang_track;
 static lv_obj_t * g_lyr_syslang_knob;
 static lv_obj_t * g_lyr_subsmall_track;
 static lv_obj_t * g_lyr_subsmall_knob;
+static lv_obj_t * g_lyr_awake_track;
+static lv_obj_t * g_lyr_awake_knob;
 static lv_obj_t * g_lyr_prev_dim_pri;
 static lv_obj_t * g_lyr_prev_dim_sub;
 static lv_obj_t * g_lyr_prev_act_pri;
@@ -1347,6 +1353,8 @@ static void switch_page_async(void * user_data)
     g_lyr_syslang_knob = NULL;
     g_lyr_subsmall_track = NULL;
     g_lyr_subsmall_knob = NULL;
+    g_lyr_awake_track = NULL;
+    g_lyr_awake_knob = NULL;
     g_lyr_prev_dim_pri = NULL;
     g_lyr_prev_dim_sub = NULL;
     g_lyr_prev_act_pri = NULL;
@@ -1783,15 +1791,26 @@ static lv_obj_t * volume_slider_card(lv_obj_t * parent, const char * title,
     return card;
 }
 
-static lv_obj_t * volume_section_build(lv_obj_t * parent, const char * title)
+static lv_obj_t * section_heading_build(lv_obj_t * parent, const char * title,
+                                         int margin_top)
 {
     lv_obj_t * label = lv_label_create(parent);
     lv_label_set_text(label, TR(title));
     set_font(label, g_font_30 ? g_font_30 : g_font_24);
     lv_obj_set_style_text_color(label, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_size(label, 436, 36);
-    lv_obj_set_style_margin_top(label, 6, 0);
+    lv_obj_set_style_margin_top(label, margin_top, 0);
     return label;
+}
+
+static lv_obj_t * volume_section_build(lv_obj_t * parent, const char * title)
+{
+    return section_heading_build(parent, title, 6);
+}
+
+static lv_obj_t * page_section_build(lv_obj_t * parent, const char * title)
+{
+    return section_heading_build(parent, title, 24);
 }
 
 static void audio_output_refresh(void)
@@ -1982,7 +2001,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_MUSIC, "groups", "歌手", "已选", PAGE_ARTIST, "艺术家 拆分 分隔符"},
     {SETTINGS_COLOR_MUSIC, "palette", "个性化", "锁屏 / 播放界面 / 控制中心 / 图标包", PAGE_PERSONALIZE, "锁屏 播放界面 歌词 图标包 外观 个性化 控制中心"},
     {SETTINGS_COLOR_MUSIC, "palette", "控制中心样式", "合并式 / 分离式", PAGE_CC_STYLE, "控制中心 样式 合并 分离 下拉 通知"},
-    {SETTINGS_COLOR_MUSIC, "description", "歌词", "大小 / 翻译分行", PAGE_LYRICS, "歌词 翻译 分行 智能分行 字体 大小 主语言 副语言"},
+    {SETTINGS_COLOR_MUSIC, "description", "歌词", "大小 / 分行 / 亮屏", PAGE_LYRICS, "歌词 翻译 分行 智能分行 字体 大小 主语言 副语言 界面 始终亮屏 常亮 电源键"},
     {SETTINGS_COLOR_MUSIC, "queue_music", "正在播放界面", "WPS 布局", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
     {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
     {SETTINGS_COLOR_SYSTEM, "calendar_month", "日期与时间", "自动校时 / 时间 / 时区", PAGE_REGION, "日期 时间 地区 时区 ntp 自动校时 手动时间 中国台北 台北 香港 日本 美国 utc"},
@@ -2339,7 +2358,7 @@ static void build_root_page(void)
     y += 168 + 16;
 
     /* Block 4: 系统 */
-    lv_obj_t * b4 = build_main_block(g_root_groups, y, 8);
+    lv_obj_t * b4 = build_main_block(g_root_groups, y, 7);
     build_main_row(b4, 0, "按键设置", "", "keyboard",
                    SETTINGS_COLOR_DB, PAGE_KEYS, false);
     build_main_row(b4, 84, "USB 行为", "", "usb",
@@ -2360,17 +2379,17 @@ static void build_root_page(void)
                    SETTINGS_COLOR_DB, PAGE_IME, false);
     build_main_row(b4, 420, "数据持久化", "", "folder",
                    SETTINGS_COLOR_DB, PAGE_PERSIST, false);
-    build_main_row(b4, 504, "系统与更新", "", "system_update",
-                   SETTINGS_COLOR_DB, PAGE_SYSTEM_UPDATE_MENU, false);
-    build_main_row(b4, 588, "开发者选项", "", "settings",
+    build_main_row(b4, 504, "开发者选项", "", "settings",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
-    y += 672 + 16;
+    y += 588 + 16;
 
-    /* Block 5: 关于 */
-    lv_obj_t * b5 = build_main_block(g_root_groups, y, 1);
-    build_main_row(b5, 0, "关于", "", "description",
+    /* Block 5: 系统与更新 / 关于 */
+    lv_obj_t * b5 = build_main_block(g_root_groups, y, 2);
+    build_main_row(b5, 0, "系统与更新", "", "system_update",
+                   SETTINGS_COLOR_DB, PAGE_SYSTEM_UPDATE_MENU, false);
+    build_main_row(b5, 84, "关于", "", "description",
                    SETTINGS_COLOR_DB, PAGE_ABOUT, true);
-    y += 84 + 24;
+    y += 168 + 24;
     lv_obj_set_height(g_root_groups, y);
     lv_obj_update_layout(g_set_scroll);
 }
@@ -2507,14 +2526,14 @@ static void build_volume_page(void)
     lv_obj_t * sc = build_db_scroll_page("声音与播放");
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
-    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_pos(col, 22, 209);
     lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 12, 0);
     lv_obj_set_style_pad_bottom(col, 64, 0);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-    volume_section_build(col, "音量");
+    page_section_build(col, "音量");
     lv_obj_t * volume_card = volume_slider_card(col, "系统音量", &g_volume_slider,
                                                 &g_volume_value, volume_changed_cb);
     g_volume_slider_zone = lv_obj_create(volume_card);
@@ -2529,12 +2548,12 @@ static void build_volume_page(void)
     lv_obj_add_flag(g_volume_slider_zone, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_to_index(g_volume_slider, -1);
 
-    volume_section_build(col, "限制");
+    page_section_build(col, "限制");
     volume_slider_card(col, "最大音量限制", &g_volume_max_slider,
                        &g_volume_max_value, volume_max_changed_cb);
     lv_slider_set_range(g_volume_max_slider, 0, 100);
 
-    volume_section_build(col, "开机");
+    page_section_build(col, "开机");
     lv_obj_t * toggle = lv_obj_create(col);
     lv_obj_remove_style_all(toggle);
     lv_obj_set_size(toggle, 436, 74);
@@ -2558,12 +2577,12 @@ static void build_volume_page(void)
     volume_slider_content(g_volume_boot_panel, "开机音量", &g_volume_boot_slider,
                           &g_volume_boot_value, volume_boot_changed_cb);
 
-    volume_section_build(col, "按键");
+    page_section_build(col, "按键");
     volume_slider_card(col, "单次按键音量步进", &g_volume_step_slider,
                        &g_volume_step_value, volume_step_changed_cb);
     lv_slider_set_range(g_volume_step_slider, 1, 5);
 
-    volume_section_build(col, "增益与输出");
+    page_section_build(col, "增益与输出");
     build_volume_nav_card(col, "tune", "增益模式", PAGE_GAIN_MODE, &g_volume_gain_value);
     build_volume_nav_card(col, "speaker", "输出设备", PAGE_AUDIO, NULL);
     build_volume_nav_card(col, "balance", "回放增益", PAGE_PLAY, NULL);
@@ -2639,6 +2658,8 @@ static void display_ui_refresh(bool animate)
                   shelf_power_two_stage_get());
     m3_switch_set(g_display_smooth_on_track, g_display_smooth_on_knob,
                   shelf_power_smooth_on_get());
+    m3_switch_set(g_display_tap_wake_track, g_display_tap_wake_knob,
+                  shelf_ui_double_tap_wake());
     g_display_ui_updating = false;
 }
 
@@ -2690,6 +2711,16 @@ static void display_smooth_on_toggle_cb(lv_event_t * e)
     display_ui_refresh(true);
 }
 
+static void display_tap_wake_toggle_cb(lv_event_t * e)
+{
+    (void) e;
+    if (g_display_ui_updating) return;
+    bool on = !shelf_ui_double_tap_wake();
+    shelf_ui_set_double_tap_wake(on);
+    shelf_power_set_tap_wake(on);
+    display_ui_refresh(true);
+}
+
 static lv_obj_t * display_toggle_card(lv_obj_t * parent, const char * title,
                                       lv_obj_t ** track, lv_obj_t ** knob,
                                       lv_event_cb_t cb)
@@ -2726,14 +2757,14 @@ static void build_display_page(void)
     lv_obj_t * sc = build_db_scroll_page("显示和亮度");
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
-    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_pos(col, 22, 209);
     lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 12, 0);
     lv_obj_set_style_pad_bottom(col, 64, 0);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-    volume_section_build(col, "外观");
+    page_section_build(col, "外观");
     display_toggle_card(col, "深色模式", &g_display_dark_track, &g_display_dark_knob,
                         display_dark_toggle_cb);
     m3_switch_set(g_display_dark_track, g_display_dark_knob, shelf_ui_dark_mode());
@@ -2745,12 +2776,12 @@ static void build_display_page(void)
     lv_obj_set_width(dark_note, 424);
     lv_obj_set_style_pad_left(dark_note, 6, 0);
 
-    volume_section_build(col, "亮度");
+    page_section_build(col, "亮度");
     volume_slider_card(col, "屏幕亮度", &g_display_brightness_slider,
                        &g_display_brightness_value, display_brightness_changed_cb);
     lv_slider_set_range(g_display_brightness_slider, 5, 100);
 
-    volume_section_build(col, "熄屏");
+    page_section_build(col, "熄屏");
     display_toggle_card(col, "屏幕常亮", &g_display_keep_track, &g_display_keep_knob,
                         display_keep_toggle_cb);
     g_display_timeout_panel = lv_obj_create(col);
@@ -2763,7 +2794,7 @@ static void build_display_page(void)
                           &g_display_timeout_value, display_timeout_changed_cb);
     lv_slider_set_range(g_display_timeout_slider, 5, 120);
 
-    volume_section_build(col, "平滑屏幕显示");
+    page_section_build(col, "平滑屏幕显示");
     display_toggle_card(col, "平滑熄屏", &g_display_smooth_off_track,
                         &g_display_smooth_off_knob, display_smooth_off_toggle_cb);
     g_display_two_stage_panel = lv_obj_create(col);
@@ -2785,6 +2816,17 @@ static void build_display_page(void)
                      &g_display_two_stage_knob);
     display_toggle_card(col, "平滑亮屏", &g_display_smooth_on_track,
                         &g_display_smooth_on_knob, display_smooth_on_toggle_cb);
+
+    page_section_build(col, "其他");
+    display_toggle_card(col, "双击亮屏", &g_display_tap_wake_track,
+                        &g_display_tap_wake_knob, display_tap_wake_toggle_cb);
+    lv_obj_t * awake_note = lv_label_create(col);
+    lv_label_set_text(awake_note, TR("熄屏后双击屏幕唤醒；关闭后需使用电源键唤醒。"));
+    set_font(awake_note, g_font_14);
+    lv_label_set_long_mode(awake_note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(awake_note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_width(awake_note, 424);
+    lv_obj_set_style_pad_left(awake_note, 6, 0);
 
     display_ui_refresh(false);
 }
@@ -3606,7 +3648,7 @@ static lv_obj_t * lic_column(lv_obj_t * sc)
 {
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
-    lv_obj_set_pos(col, 22, 160);
+    lv_obj_set_pos(col, 22, 220);
     lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 12, 0);
@@ -5527,11 +5569,11 @@ static void build_eq_menu_page(void)
 
     lv_obj_t * s1 = lv_label_create(sc);
     lv_label_set_text(s1, TR("均衡与音色"));
-    set_font(s1, g_font_14);
-    lv_obj_set_style_text_color(s1, lv_color_hex(LIGHT_MUTED), 0);
+    set_font(s1, g_font_30 ? g_font_30 : g_font_24);
+    lv_obj_set_style_text_color(s1, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(s1, 28, 212);
 
-    lv_obj_t * b1 = build_main_block(sc, 240, 3);
+    lv_obj_t * b1 = build_main_block(sc, 260, 3);
     build_eq_mode_row(b1, 0, "均衡器", "graphic_eq", PAGE_EQ, eq_on, false);
     build_eq_mode_row(b1, 84, "参数均衡 (PEQ)", "tune", PAGE_PEQ, peq_on, false);
     build_eq_mode_row(b1, 168, "MSEB", "waves", PAGE_MSEB, mseb_on, true);
@@ -5540,15 +5582,15 @@ static void build_eq_menu_page(void)
     lv_label_set_text(tone_note, TR("均衡器、参数均衡与 MSEB 同一时间仅生效一项。"));
     set_font(tone_note, g_font_12);
     lv_obj_set_style_text_color(tone_note, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(tone_note, 28, 502);
+    lv_obj_set_pos(tone_note, 28, 522);
 
     lv_obj_t * s2 = lv_label_create(sc);
     lv_label_set_text(s2, TR("声场与听感增强"));
-    set_font(s2, g_font_14);
-    lv_obj_set_style_text_color(s2, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(s2, 28, 540);
+    set_font(s2, g_font_30 ? g_font_30 : g_font_24);
+    lv_obj_set_style_text_color(s2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(s2, 28, 576);
 
-    lv_obj_t * b2 = build_main_block(sc, 568, 6);
+    lv_obj_t * b2 = build_main_block(sc, 624, 6);
     static const char * const titles[6] = {
         "交叉馈送", "立体声宽度", "哈斯环绕", "感知型低音增强",
         "声学抗疲劳", "淡入淡出",
@@ -5565,7 +5607,7 @@ static void build_eq_menu_page(void)
         build_main_row(b2, i * 84, titles[i], "", fx_icons[i],
                        SETTINGS_COLOR_DB, pages[i], i == 5);
 
-    lv_obj_t * pad = ui_obj(sc, 0, 568 + 6 * 84, 1, 56);
+    lv_obj_t * pad = ui_obj(sc, 0, 624 + 6 * 84, 1, 56);
     lv_obj_clear_flag(pad, LV_OBJ_FLAG_CLICKABLE);
 }
 
@@ -5856,6 +5898,10 @@ static void build_database_page(void)
     lv_obj_set_pos(h, 28, sep_y);
     db_card_build(g_db_scroll, sep_y + 46, "启用歌手拆分", DB_SW_ARTIST_SPLIT);
     g_db_sep_box = db_sep_build(g_db_scroll, sep_y + 133);
+    /* Extra bottom padding so the home indicator never covers the separator card. */
+    lv_obj_t * bottom_pad = ui_obj(g_db_scroll, 0,
+                                   sep_y + 133 + DB_SEP_HEIGHT, 1, 64);
+    lv_obj_clear_flag(bottom_pad, LV_OBJ_FLAG_CLICKABLE);
 }
 
 static void transition_style_refresh(void)
@@ -7828,7 +7874,7 @@ static void build_region_page(void)
     lv_obj_set_width(g_time_hero_date, 436);
 
     /* Network Auto Time Sync (NTP) */
-    volume_section_build(col, "网络自动校时");
+    page_section_build(col, "网络自动校时");
 
     lv_obj_t * auto_row = lv_obj_create(col);
     lv_obj_remove_style_all(auto_row);
@@ -7856,9 +7902,9 @@ static void build_region_page(void)
 
     lv_obj_t * st_lbl = lv_label_create(g_ntp_sync_panel);
     lv_label_set_text(st_lbl, TR("立即网络校时"));
-    set_font(st_lbl, g_font_18 ? g_font_18 : g_font_14);
+    set_font(st_lbl, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(st_lbl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(st_lbl, 22, 29);
+    lv_obj_set_pos(st_lbl, 22, 25);
 
     g_ntp_btn_pill = ui_obj(g_ntp_sync_panel, 344, 24, 72, 34);
     lv_obj_clear_flag(g_ntp_btn_pill, LV_OBJ_FLAG_CLICKABLE);
@@ -7888,7 +7934,7 @@ static void build_region_page(void)
     lv_obj_set_style_text_color(ntp_note, lv_color_hex(LIGHT_MUTED), 0);
 
     /* Manual Date/Time & Timezone Sub-pages */
-    volume_section_build(col, "时间与时区");
+    page_section_build(col, "时间与时区");
 
     lv_obj_t * man_row = lv_obj_create(col);
     lv_obj_remove_style_all(man_row);
@@ -8199,6 +8245,7 @@ static void lyrics_settings_refresh(bool animate)
     bool smart_on = shelf_ui_lyrics_smart_split();
     bool sys_first = shelf_ui_lyrics_sys_lang_first();
     bool sub_small = shelf_ui_lyrics_sub_smaller();
+    bool keep_awake = shelf_ui_lyrics_keep_awake();
 
     if (g_lyr_size_val_lbl) lv_label_set_text(g_lyr_size_val_lbl, TR(sz_names[sz]));
     if (g_lyr_size_slider && lv_slider_get_value(g_lyr_size_slider) != sz)
@@ -8208,6 +8255,7 @@ static void lyrics_settings_refresh(bool animate)
     m3_switch_set(g_lyr_smart_track, g_lyr_smart_knob, smart_on);
     m3_switch_set(g_lyr_syslang_track, g_lyr_syslang_knob, sys_first);
     m3_switch_set(g_lyr_subsmall_track, g_lyr_subsmall_knob, sub_small);
+    m3_switch_set(g_lyr_awake_track, g_lyr_awake_knob, keep_awake);
 
     if (g_lyr_sub_box)
         m3_expand_animate(g_lyr_sub_box, split_on, 376, animate);
@@ -8340,6 +8388,13 @@ static void lyr_subsmall_toggle_cb(lv_event_t * e)
     lyrics_settings_refresh(true);
 }
 
+static void lyr_awake_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_ui_set_lyrics_keep_awake(!shelf_ui_lyrics_keep_awake());
+    lyrics_settings_refresh(true);
+}
+
 static void build_lyrics_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("歌词");
@@ -8442,7 +8497,34 @@ static void build_lyrics_page(void)
     lv_obj_clear_flag(g_lyr_size_slider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_lyr_size_slider, lyr_size_slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    /* Card 2: Translation Line Split Master Toggle */
+    /* Card 2: Keep screen awake while the lyrics interface is displayed */
+    lv_obj_t * aw_card = lv_obj_create(col);
+    lv_obj_remove_style_all(aw_card);
+    lv_obj_set_size(aw_card, 436, 74);
+    light_surface(aw_card, 0xFAF9FC, 24);
+    lv_obj_add_flag(aw_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(aw_card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(aw_card, lyr_awake_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * aw_lbl = lv_label_create(aw_card);
+    lv_label_set_text(aw_lbl, TR("歌词界面始终亮屏"));
+    set_font(aw_lbl, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(aw_lbl, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_width(aw_lbl, 326);
+    lv_obj_set_style_text_color(aw_lbl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(aw_lbl, 22, 21);
+    m3_switch_create(aw_card, 362, 21, &g_lyr_awake_track, &g_lyr_awake_knob);
+
+    lv_obj_t * aw_note = lv_label_create(col);
+    lv_label_set_text(aw_note, TR("在歌词界面中保持屏幕常亮；手动按压电源键仍可正常熄屏。"));
+    set_font(aw_note, g_font_14);
+    lv_label_set_long_mode(aw_note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(aw_note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_opa(aw_note, 195, 0);
+    lv_obj_set_width(aw_note, 424);
+    lv_obj_set_style_pad_left(aw_note, 6, 0);
+    lv_obj_set_style_pad_bottom(aw_note, 4, 0);
+
+    /* Card 3: Translation Line Split Master Toggle */
     lv_obj_t * sp_card = lv_obj_create(col);
     lv_obj_remove_style_all(sp_card);
     lv_obj_set_size(sp_card, 436, 74);

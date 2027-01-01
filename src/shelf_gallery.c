@@ -4,6 +4,7 @@
 #include "shelf_lockscreen.h"
 #include "shelf.h"
 #include "shelf_icon.h"
+#include "shelf_i18n.h"
 
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -516,7 +517,7 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     lv_obj_add_event_cb(card, info_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
     lv_obj_t * title = lv_label_create(card);
-    lv_label_set_text(title, "图片信息");
+    lv_label_set_text(title, TR("图片信息"));
     set_font(title, g_font_30);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
     lv_obj_set_pos(title, 24, 20);
@@ -525,24 +526,26 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     base = base ? base + 1 : (path ? path : "");
     char size[32] = "";
     format_size(info ? info->file_size : 0, size, sizeof(size));
-    char dims[64] = "解析失败";
+    char dims[64] = "";
     if (info && info->width > 0 && info->height > 0)
         snprintf(dims, sizeof(dims), "%d × %d", info->width, info->height);
+    else
+        snprintf(dims, sizeof(dims), "%s", TR("解析失败"));
     (void) ok;
 
     static const char * const keys[] = { "文件名", "格式", "尺寸", "大小", "文件" };
     char values[5][512];
     snprintf(values[0], sizeof(values[0]), "%s", base);
     snprintf(values[1], sizeof(values[1]), "%s%s",
-             info ? shelf_image_format_name(info->format) : "未知",
-             (info && info->progressive) ? "（渐进式）" : "");
+             TR(info ? shelf_image_format_name(info->format) : "未知"),
+             (info && info->progressive) ? TR("（渐进式）") : "");
     snprintf(values[2], sizeof(values[2]), "%s", dims);
     snprintf(values[3], sizeof(values[3]), "%s", size);
     snprintf(values[4], sizeof(values[4]), "%s", path ? path : "");
     for (int i = 0; i < 5; i++) {
         int y = 76 + i * 42;
         lv_obj_t * k = lv_label_create(card);
-        lv_label_set_text(k, keys[i]);
+        lv_label_set_text(k, TR(keys[i]));
         set_font(k, g_font_12);
         lv_obj_set_style_text_color(k, lv_color_hex(0x8FA0BE), 0);
         lv_obj_set_pos(k, 24, y);
@@ -564,7 +567,7 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     lv_obj_set_style_radius(btn, 14, 0);
     lv_obj_add_event_cb(btn, info_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * bl = lv_label_create(btn);
-    lv_label_set_text(bl, "关闭");
+    lv_label_set_text(bl, TR("完成"));
     set_font(bl, g_font_14);
     lv_obj_set_style_text_color(bl, lv_color_white(), 0);
     lv_obj_center(bl);
@@ -612,10 +615,10 @@ static void view_set_wallpaper(int kind)
     bool ok = shelf_wallpaper_set(kind, path);
     if (kind == SHELF_WALLPAPER_HOME) {
         if (ok) shelf_ui_refresh_wallpaper();
-        shelf_ui_toast(ok ? "已设为桌面壁纸" : "设置桌面壁纸失败", 1800);
+        shelf_ui_toast(ok ? TR("已设为桌面壁纸") : TR("设置桌面壁纸失败"), 1800);
     } else {
         if (ok) shelf_lockscreen_refresh_wallpaper();
-        shelf_ui_toast(ok ? "已设为锁屏壁纸" : "设置锁屏壁纸失败", 1800);
+        shelf_ui_toast(ok ? TR("已设为锁屏壁纸") : TR("设置锁屏壁纸失败"), 1800);
     }
 }
 
@@ -643,10 +646,14 @@ static lv_obj_t * view_menu_row(lv_obj_t * parent, int y, int width,
     lv_obj_set_style_bg_opa(row, 26, LV_STATE_PRESSED);
     lv_obj_set_style_bg_color(row, lv_color_white(), LV_STATE_PRESSED);
     lv_obj_t * label = lv_label_create(row);
-    lv_label_set_text(label, text);
-    set_font(label, g_font_18 ? g_font_18 : g_font_14);
+    lv_label_set_text(label, TR(text));
+    bool long_text = strlen(text) > 18;
+    set_font(label, long_text ? (g_font_14 ? g_font_14 : g_font_18)
+                              : (g_font_18 ? g_font_18 : g_font_14));
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(label, 20, 18);
+    lv_obj_set_size(label, width - 40, long_text ? 28 : 26);
     return row;
 }
 
@@ -664,8 +671,8 @@ static void open_view_menu(bool submenu)
     lv_obj_set_style_bg_opa(g_view_menu, 130, 0);
     lv_obj_add_event_cb(g_view_menu, view_menu_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    int x = submenu ? 210 : 250;
-    int w = submenu ? 240 : 200;
+    int x = submenu ? 198 : 218;
+    int w = submenu ? 252 : 232;
     int h = submenu ? 252 : 144;
     lv_obj_t * card = v_obj(g_view_menu, x, 102, w, h);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
@@ -680,7 +687,7 @@ static void open_view_menu(bool submenu)
         view_menu_row(card, 70, w, "查看图片信息", view_menu_info_cb);
     } else {
         lv_obj_t * title = lv_label_create(card);
-        lv_label_set_text(title, "设置为");
+        lv_label_set_text(title, TR("设置为"));
         set_font(title, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(0xAEB9CC), 0);
         lv_obj_set_pos(title, 20, 14);
@@ -792,9 +799,10 @@ static void view_load_index(int index)
         if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
         if (g_view_msg) {
             char msg[192];
-            snprintf(msg, sizeof(msg), "无法显示此图片%s%s",
-                     (probed && info.note[0]) ? "\n" : "",
-                     (probed && info.note[0]) ? info.note : "");
+            if (probed && info.note[0])
+                snprintf(msg, sizeof(msg), "%s\n%s", TR("无法显示此图片"), info.note);
+            else
+                snprintf(msg, sizeof(msg), "%s", TR("无法显示此图片"));
             lv_label_set_text(g_view_msg, msg);
             lv_obj_remove_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(g_view_msg);
@@ -1058,7 +1066,7 @@ static void view_drag_swap_to_alt(void)
         if (alt_failed) {
             if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
             if (g_view_msg) {
-                lv_label_set_text(g_view_msg, "无法显示此图片");
+                lv_label_set_text(g_view_msg, TR("无法显示此图片"));
                 lv_obj_remove_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_move_foreground(g_view_msg);
             }
@@ -1295,7 +1303,7 @@ static void view_poll_timer_cb(lv_timer_t * t)
             if (!g_view_ok) {
                 if (g_view_ph) lv_obj_add_flag(g_view_ph, LV_OBJ_FLAG_HIDDEN);
                 if (g_view_msg) {
-                    lv_label_set_text(g_view_msg, "无法显示此图片");
+                    lv_label_set_text(g_view_msg, TR("无法显示此图片"));
                     lv_obj_remove_flag(g_view_msg, LV_OBJ_FLAG_HIDDEN);
                     lv_obj_move_foreground(g_view_msg);
                 }

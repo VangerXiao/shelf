@@ -32,6 +32,8 @@ static bool g_have_backlight;
 static int g_brightness = 62;
 static bool g_screen_on = true;
 static bool g_keep_on;
+static bool g_auto_sleep_inhibit;
+static bool g_tap_wake = true;
 static int g_timeout_sec = DEFAULT_TIMEOUT_SEC;
 static bool g_smooth_off;
 static bool g_two_stage;
@@ -73,7 +75,11 @@ static void write_fb_blank(bool blank)
 {
     FILE * f = fopen(FB_BLANK_PATH, "w");
     if (!f) return;
-    fprintf(f, "%d\n", blank ? 4 : 0);
+    /* On the R1, fb0 blank level 4 also powers down the touch panel.  Level 1
+     * blanks the display while keeping touch alive for double-tap wake. */
+    int level = 0;
+    if (blank) level = g_tap_wake ? 1 : 4;
+    fprintf(f, "%d\n", level);
     fclose(f);
 }
 
@@ -233,6 +239,7 @@ void shelf_power_init(void)
     g_predim = false;
     g_fade_active = false;
     g_auto_off_requested = false;
+    g_auto_sleep_inhibit = false;
     g_wake_pending = false;
     g_wake_frame_seen = false;
     g_last_activity = now_ms();
@@ -256,7 +263,7 @@ void shelf_power_poll(void)
     }
     fade_tick(now);
 
-    if (g_screen_on && !g_keep_on && !g_predim && !g_fade_active &&
+    if (g_screen_on && !g_keep_on && !g_auto_sleep_inhibit && !g_predim && !g_fade_active &&
         !g_auto_off_requested && g_timeout_sec > 0 &&
         now - g_last_activity >= (uint64_t) g_timeout_sec * 1000ull) {
         if (g_smooth_off && g_two_stage) {
@@ -336,6 +343,39 @@ void shelf_power_keep_on_set(bool on)
         cancel_predim();
     }
     mark_dirty();
+}
+
+void shelf_power_set_auto_sleep_inhibit(bool inhibit)
+{
+    if (g_auto_sleep_inhibit == inhibit) return;
+    g_auto_sleep_inhibit = inhibit;
+    if (inhibit) {
+        g_auto_off_requested = false;
+        cancel_predim();
+    } else {
+        g_last_activity = now_ms();
+    }
+    shelf_log("power: auto sleep inhibit %s", inhibit ? "on" : "off");
+}
+
+bool shelf_power_auto_sleep_inhibit_get(void)
+{
+    return g_auto_sleep_inhibit;
+}
+
+void shelf_power_set_tap_wake(bool on)
+{
+    if (g_tap_wake == on) return;
+    g_tap_wake = on;
+    if (!g_screen_on && !g_fade_active && !g_wake_pending) {
+        write_fb_blank(true);
+    }
+    shelf_log("power: tap wake %s", on ? "on" : "off");
+}
+
+bool shelf_power_tap_wake_get(void)
+{
+    return g_tap_wake;
 }
 
 int shelf_power_timeout_get(void)

@@ -38,6 +38,8 @@ static bool g_lyrics_split_trans = true;
 static bool g_lyrics_smart_split = true;
 static bool g_lyrics_sys_lang_first = true;
 static bool g_lyrics_sub_smaller = true;
+static bool g_lyrics_keep_awake = true;
+static bool g_double_tap_wake = true;
 static unsigned g_lyrics_rev = 1;
 static bool g_bt_lyrics_cache_enabled = true;
 static int g_bt_lyrics_cache_max = 200;
@@ -115,6 +117,8 @@ static void save_config(void)
     fprintf(f, "lyrics_smart_split=%d\n", g_lyrics_smart_split ? 1 : 0);
     fprintf(f, "lyrics_sys_lang_first=%d\n", g_lyrics_sys_lang_first ? 1 : 0);
     fprintf(f, "lyrics_sub_smaller=%d\n", g_lyrics_sub_smaller ? 1 : 0);
+    fprintf(f, "lyrics_keep_awake=%d\n", g_lyrics_keep_awake ? 1 : 0);
+    fprintf(f, "double_tap_wake=%d\n", g_double_tap_wake ? 1 : 0);
     fprintf(f, "bt_lyrics_cache_enabled=%d\n", g_bt_lyrics_cache_enabled ? 1 : 0);
     fprintf(f, "bt_lyrics_cache_max=%d\n", g_bt_lyrics_cache_max);
     fprintf(f, "wifi_remember_state=%d\n", g_wifi_remember_state ? 1 : 0);
@@ -262,6 +266,10 @@ void shelf_ui_config_load(void)
             g_lyrics_sys_lang_first = atoi(line + 22) != 0;
         } else if (strncmp(line, "lyrics_sub_smaller=", 19) == 0) {
             g_lyrics_sub_smaller = atoi(line + 19) != 0;
+        } else if (strncmp(line, "lyrics_keep_awake=", 18) == 0) {
+            g_lyrics_keep_awake = atoi(line + 18) != 0;
+        } else if (strncmp(line, "double_tap_wake=", 16) == 0) {
+            g_double_tap_wake = atoi(line + 16) != 0;
         } else if (strncmp(line, "bt_lyrics_cache_enabled=", 24) == 0) {
             g_bt_lyrics_cache_enabled = atoi(line + 24) != 0;
         } else if (strncmp(line, "bt_lyrics_cache_max=", 20) == 0) {
@@ -621,6 +629,34 @@ void shelf_ui_set_lyrics_sub_smaller(bool on)
     if (g_lyrics_sub_smaller == on) return;
     g_lyrics_sub_smaller = on;
     g_lyrics_rev++;
+    save_config();
+}
+
+bool shelf_ui_lyrics_keep_awake(void)
+{
+    shelf_ui_config_load();
+    return g_lyrics_keep_awake;
+}
+
+void shelf_ui_set_lyrics_keep_awake(bool on)
+{
+    shelf_ui_config_load();
+    if (g_lyrics_keep_awake == on) return;
+    g_lyrics_keep_awake = on;
+    save_config();
+}
+
+bool shelf_ui_double_tap_wake(void)
+{
+    shelf_ui_config_load();
+    return g_double_tap_wake;
+}
+
+void shelf_ui_set_double_tap_wake(bool on)
+{
+    shelf_ui_config_load();
+    if (g_double_tap_wake == on) return;
+    g_double_tap_wake = on;
     save_config();
 }
 

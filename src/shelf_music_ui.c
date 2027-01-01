@@ -17,6 +17,7 @@
 #include "shelf_wps_xml.h"
 #include "shelf_image.h"
 #include "shelf_ui_config.h"
+#include "shelf_power.h"
 #include "shelf_persist.h"
 #include "shelf_bt.h"
 #include "shelf_airplay.h"
@@ -1287,6 +1288,19 @@ static int g_queue_last_qpos = -1;
 static int g_queue_last_state = -1;
 static int g_queue_last_selected = -1;
 
+static void music_sync_lyrics_keep_awake(void)
+{
+    bool lyrics_ui = false;
+    if (g_wps_open && g_wps_lyrics_mode && (g_wps_overlay_mode || !g_music_ui_paused)) {
+        lyrics_ui = true;
+    } else if (!g_wps_open && !g_music_ui_paused && g_lyrics_open &&
+               g_lyrics_panel &&
+               !lv_obj_has_flag(g_lyrics_panel, LV_OBJ_FLAG_HIDDEN)) {
+        lyrics_ui = true;
+    }
+    shelf_power_set_auto_sleep_inhibit(lyrics_ui && shelf_ui_lyrics_keep_awake());
+}
+
 /* Play Queue virtualized 12-slot row pool (full-list scroll, zero-destroy drag & swipe) */
 #define QUEUE_ROW_W 460
 #define QUEUE_ROW_H 76
@@ -2197,6 +2211,7 @@ static void lyrics_toggle_cb(lv_event_t * e)
         lv_obj_add_flag(g_lyrics_panel, LV_OBJ_FLAG_HIDDEN);
         if (g_lyrics_btn_label) lv_label_set_text(g_lyrics_btn_label, TR("歌词"));
     }
+    music_sync_lyrics_keep_awake();
     shelf_music_ui_update();
 }
 
@@ -10379,6 +10394,7 @@ static void wps_set_lyrics_mode(bool lyrics, bool animate)
     if (lyrics && g_wps_xml_mode && g_wps_xml && !shelf_wps_xml_lyrics_enabled(g_wps_xml))
         return;
     g_wps_lyrics_mode = lyrics;
+    music_sync_lyrics_keep_awake();
     if (g_wps_xml_mode && g_wps_xml) {
         shelf_wps_xml_set_lyrics(g_wps_xml, lyrics, animate);
         return;
@@ -11380,6 +11396,7 @@ static void open_wps(void)
     shelf_ui_raise_home_bar();
     if (g_queue_sheet) lv_obj_move_foreground(g_queue_sheet);
     wps_set_lyrics_mode(false, false);
+    music_sync_lyrics_keep_awake();
     shelf_audio_state_t st;
     bool have = shelf_audio_read_state(&st);
     bool ext_active = (np_ext_get(NULL) != NP_EXT_NONE);
@@ -11419,6 +11436,7 @@ static void close_wps(void)
     if (!g_wps_root) return;
     g_wps_open = false;
     if (g_wps_lyrics_mode) wps_set_lyrics_mode(false, false);
+    music_sync_lyrics_keep_awake();
     lv_anim_delete(g_wps_root, wps_root_anim_exec);
     g_wps_animating = true;
     if (g_wps_cover) lv_obj_set_style_shadow_opa(g_wps_cover, 0, 0);
@@ -13389,11 +13407,13 @@ void shelf_music_ui_reset(void)
     for (int i = 0; i < LIST_POOL; i++) g_row_track[i] = -1;
     /* Flush dirty BT lyrics to disk, but preserve RAM cache across Home switches! */
     if (g_bt_lyrics_dirty) bt_lyrics_cache_save();
+    music_sync_lyrics_keep_awake();
 }
 
 void shelf_music_ui_update(void)
 {
     if (!g_home_page && !g_list) return;
+    music_sync_lyrics_keep_awake();
     if (g_wps_animating) return;
 
     try_load_list();
@@ -13619,6 +13639,7 @@ void shelf_wps_overlay_destroy(void)
     ext_cover_clear();
     g_wps_overlay_mode = false;
     g_wps_overlay_host = NULL;
+    music_sync_lyrics_keep_awake();
     shelf_log("wps overlay: destroyed");
 }
 
@@ -13674,6 +13695,7 @@ void shelf_wps_overlay_open(lv_obj_t * host_parent)
 void shelf_wps_overlay_tick(void)
 {
     if (!g_wps_overlay_mode || !g_wps_open) return;
+    music_sync_lyrics_keep_awake();
     home_art_poll_hero();
     np_ext_refresh_states();
     media_lyrics_sync();
@@ -13700,6 +13722,7 @@ bool shelf_wps_overlay_is_open(void)
 static void app_music_on_pause(void)
 {
     g_music_ui_paused = true;
+    music_sync_lyrics_keep_awake();
     shelf_ime_hide();
     home_transition_cancel();
     if (g_eq_anim_timer) lv_timer_pause(g_eq_anim_timer);
@@ -13709,6 +13732,7 @@ static void app_music_on_resume(void)
 {
     shelf_wps_overlay_destroy();
     g_music_ui_paused = false;
+    music_sync_lyrics_keep_awake();
     if (g_eq_anim_timer) lv_timer_resume(g_eq_anim_timer);
     eq_anim_refresh_all();
     shelf_music_ui_update();

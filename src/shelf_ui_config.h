@@ -105,6 +105,10 @@ bool shelf_ui_lyrics_sys_lang_first(void);       /* 优先将当前系统语言�
 void shelf_ui_set_lyrics_sys_lang_first(bool on);
 bool shelf_ui_lyrics_sub_smaller(void);          /* 使副语言文字大小小于主语言文字 (default true) */
 void shelf_ui_set_lyrics_sub_smaller(bool on);
+bool shelf_ui_lyrics_keep_awake(void);           /* 歌词界面始终亮屏 (default true) */
+void shelf_ui_set_lyrics_keep_awake(bool on);
+bool shelf_ui_double_tap_wake(void);             /* 双击亮屏 (default true) */
+void shelf_ui_set_double_tap_wake(bool on);
 unsigned shelf_ui_lyrics_config_rev(void);
 
 /* Data persistence: Bluetooth DAC lyrics cache settings. */

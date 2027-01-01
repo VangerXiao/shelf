@@ -16,6 +16,7 @@
 #include "shelf_image.h"
 #include "shelf_persist.h"
 #include "shelf_light.h"
+#include "shelf_tab_transition.h"
 #include "shelf_ui_config.h"
 #include "shelf_notify.h"
 #include "cjson/cJSON.h"
@@ -169,6 +170,8 @@ static lv_obj_t * g_prog_lbl;
 static int g_cur_tab = STORE_TAB_APPS;
 static int g_filter_idx; /* 0=全部 1=已安装 2=Mini-App 3=原生应用 */
 static lv_obj_t * g_root;
+static lv_obj_t * g_page;
+static shelf_tab_transition_t g_tab_trans;
 static lv_obj_t * g_title_lbl;
 static lv_obj_t * g_refresh_wrap;
 static lv_obj_t * g_filter_row;
@@ -1503,9 +1506,12 @@ static void nav_tab_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int tab = (int) (intptr_t) lv_event_get_user_data(e);
     if (tab < 0 || tab > 2 || tab == g_cur_tab) return;
+    int old = g_cur_tab;
     g_cur_tab = tab;
     if (g_list) lv_obj_scroll_to_y(g_list, 0, LV_ANIM_OFF);
+    shelf_tab_transition_prepare(&g_tab_trans, g_page);
     render_store_ui();
+    shelf_tab_transition_enter(&g_tab_trans, g_page, tab > old ? 1 : -1);
 }
 
 static void refresh_btn_cb(lv_event_t * e)
@@ -2801,10 +2807,12 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_clear_flag(g_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
     light_page(g_root);
 
-    g_title_lbl = light_title(g_root, "应用市场", 77);
-    g_refresh_wrap = make_obj(g_root, 414, 84, 48, 48);
+    g_page = make_obj(g_root, 0, 0, SHELF_W, SHELF_H);
+    memset(&g_tab_trans, 0, sizeof(g_tab_trans));
+    g_title_lbl = light_title(g_page, "应用市场", 77);
+    g_refresh_wrap = make_obj(g_page, 414, 84, 48, 48);
 
-    g_filter_row = make_obj(g_root, 0, 150, SHELF_W, 44);
+    g_filter_row = make_obj(g_page, 0, 150, SHELF_W, 44);
     static const char * const k_filters[4] = {"全部", "已安装", "Mini-App", "原生应用"};
     static const int k_fw[4] = {78, 92, 112, 112};
     int fx = 22;
@@ -2825,7 +2833,7 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
 
     /* IMPORTANT: g_list MUST keep LV_OBJ_FLAG_CLICKABLE so LVGL dispatches
      * vertical drag gestures to scroll it cleanly! */
-    g_list = lv_obj_create(g_root);
+    g_list = lv_obj_create(g_page);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 0, 204);
     lv_obj_set_size(g_list, SHELF_W, SHELF_H - 204);
@@ -2953,8 +2961,10 @@ static void store_destroy(void)
 {
     g_open = false;
     atomic_fetch_add(&g_gen, 1u);
+    shelf_tab_transition_cancel(&g_tab_trans, g_page);
     free_img_slots();
     g_root = NULL;
+    g_page = NULL;
     g_title_lbl = NULL;
     g_refresh_wrap = NULL;
     g_filter_row = NULL;

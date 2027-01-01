@@ -4,6 +4,7 @@
 #include "shelf_ime.h"
 #include "shelf_pymo.h"
 #include "shelf_icon.h"
+#include "shelf_tab_transition.h"
 
 #include <dirent.h>
 #include <limits.h>
@@ -37,6 +38,7 @@ static lv_obj_t * g_empty;
 static lv_obj_t * g_bar;
 static lv_obj_t * g_bar_pills[2];
 static lv_obj_t * g_play_btn;
+static shelf_tab_transition_t g_page_trans;
 static int g_view = PYMO_VIEW_GAMES;
 static pymo_item_t g_items[PYMO_MAX_ITEMS];
 static int g_count;
@@ -443,8 +445,11 @@ static void pymo_bar_clicked_cb(lv_event_t * e)
     lv_event_stop_bubbling(e);
     int view = (int) (intptr_t) lv_event_get_user_data(e);
     if (view < 0 || view > 1 || view == g_view) return;
+    int old_view = g_view;
     g_view = view;
+    shelf_tab_transition_prepare(&g_page_trans, g_content);
     pymo_render();
+    shelf_tab_transition_enter(&g_page_trans, g_content, view > old_view ? 1 : -1);
 }
 
 static void pymo_bar_build(lv_obj_t * parent)
@@ -500,6 +505,7 @@ static void pymo_play_build(lv_obj_t * parent)
 static void pymo_rescan_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    shelf_tab_transition_cancel(&g_page_trans, g_content);
     g_view = PYMO_VIEW_GAMES;
     pymo_scan_start();
     pymo_render();
@@ -508,6 +514,7 @@ static void pymo_rescan_cb(lv_event_t * e)
 static void pymo_clear_last_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
+    shelf_tab_transition_cancel(&g_page_trans, g_content);
     pymo_forget();
     pymo_update_play_btn();
     pymo_render();
@@ -600,6 +607,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     g_bar = NULL;
     g_play_btn = NULL;
     g_view = PYMO_VIEW_GAMES;
+    memset(&g_page_trans, 0, sizeof(g_page_trans));
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
     if (g_cached_valid) {
         memcpy(g_items, g_cached_items, sizeof(g_items));
@@ -625,6 +633,7 @@ static void app_tick(void)
 
 static void app_destroy(void)
 {
+    shelf_tab_transition_cancel(&g_page_trans, g_content);
     if (g_scan_timer) {
         lv_timer_delete(g_scan_timer);
         g_scan_timer = NULL;

@@ -171,7 +171,7 @@ UI_COMMON_SRCS := src/shelf_log.c src/shelf_apps.c src/shelf_app_registry.c \
 	src/app_calculator.c src/app_notes.c src/app_settings.c \
 	src/app_files.c src/app_clock.c src/app_video.c src/app_gallery.c \
 	src/shelf_pymo.c src/app_pymo.c src/shelf_ons.c src/app_ons.c src/app_netsurf.c src/app_web.c src/app_store.c \
-	src/app_notif_demo.c src/shelf_license_data.c
+	src/app_notif_demo.c src/shelf_license_data.c src/shelf_tab_transition.c
 HOST_UI_SRCS := $(UI_COMMON_SRCS) src/main_preview.c
 TARGET_UI_SRCS := $(UI_COMMON_SRCS) src/main_target.c
 

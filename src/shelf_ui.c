@@ -155,6 +155,10 @@ static bool g_toast_fading_out;
 static uint32_t g_toast_start;
 static uint32_t g_toast_ms = 2000;
 static lv_obj_t * g_screen_off_catcher;
+static bool g_tap_wake_armed;
+static uint32_t g_tap_wake_ms;
+static int g_tap_wake_x;
+static int g_tap_wake_y;
 static bool g_pending_sleep_blackout;
 static lv_display_t * g_disp;
 static bool g_refr_paused;
@@ -948,9 +952,41 @@ static void input_activity_cb(lv_event_t * e)
 
 static void screen_catcher_cb(lv_event_t * e)
 {
-    (void) e;
-    shelf_power_activity();
-    ui_screen_set(true);
+    lv_indev_t * indev = lv_event_get_indev(e);
+    lv_point_t p = { 0, 0 };
+    if (indev) lv_indev_get_point(indev, &p);
+
+    bool fading = shelf_power_is_fading_off();
+    if (!shelf_ui_double_tap_wake()) {
+        /* Without double-tap wake the touch panel is powered down with the
+         * display; still allow a tap to cancel the short fade-out. */
+        if (fading) {
+            g_tap_wake_armed = false;
+            shelf_power_activity();
+            ui_screen_set(true);
+        }
+        return;
+    }
+    if (fading) {
+        g_tap_wake_armed = false;
+        shelf_power_activity();
+        ui_screen_set(true);
+        return;
+    }
+
+    uint32_t now = lv_tick_get();
+    if (g_tap_wake_armed && (uint32_t) (now - g_tap_wake_ms) <= 400u &&
+        abs((int) p.x - g_tap_wake_x) <= 60 &&
+        abs((int) p.y - g_tap_wake_y) <= 60) {
+        g_tap_wake_armed = false;
+        shelf_power_activity();
+        ui_screen_set(true);
+        return;
+    }
+    g_tap_wake_armed = true;
+    g_tap_wake_ms = now;
+    g_tap_wake_x = (int) p.x;
+    g_tap_wake_y = (int) p.y;
 }
 
 static void ui_refresh_pause(bool pause)
@@ -970,6 +1006,7 @@ static void ui_refresh_pause(bool pause)
 static void ui_finish_sleep_blackout(void)
 {
     g_pending_sleep_blackout = false;
+    g_tap_wake_armed = false;
     if (g_screen_off_catcher) {
         lv_obj_set_style_bg_opa(g_screen_off_catcher, LV_OPA_COVER, 0);
         lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
@@ -984,6 +1021,7 @@ static void ui_finish_sleep_blackout(void)
 static void ui_screen_set(bool on)
 {
     bool was_on = shelf_power_screen_is_on();
+    g_tap_wake_armed = false;
     shelf_power_screen_set(on);
     if (!on) {
         if (shelf_power_is_fading_off()) {
@@ -1244,7 +1282,8 @@ static bool ui_take_screenshot(void)
     lv_draw_buf_destroy(snap);
 
     const char * dir = "/opt/shelf";
-    if (access("/card/Pictures", W_OK) == 0) dir = "/card/Pictures";
+    mkdir("/card/Screenshots", 0777);
+    if (access("/card/Screenshots", W_OK) == 0) dir = "/card/Screenshots";
     else if (access("/card", W_OK) == 0) dir = "/card";
     time_t now = time(NULL);
     struct tm tmv;
@@ -3832,6 +3871,7 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_apps_scan();
     shelf_persist_load_saved();
     shelf_power_init();
+    shelf_power_set_tap_wake(shelf_ui_double_tap_wake());
     for (lv_indev_t * indev = lv_indev_get_next(NULL); indev;
          indev = lv_indev_get_next(indev))
         lv_indev_add_event_cb(indev, input_activity_cb, LV_EVENT_ALL, NULL);

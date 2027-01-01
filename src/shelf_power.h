@@ -15,6 +15,17 @@ void shelf_power_brightness_set(int percent);
 
 bool shelf_power_keep_on_get(void);
 void shelf_power_keep_on_set(bool on);
+
+/* Runtime auto-sleep inhibit (e.g. lyrics view). Unlike keep_on this is a
+ * temporary holder: it suppresses automatic screen-off/predim only, while a
+ * manual power-key screen off still works normally. */
+void shelf_power_set_auto_sleep_inhibit(bool inhibit);
+bool shelf_power_auto_sleep_inhibit_get(void);
+
+/* Double-tap wake support: keep the touch panel powered while the display is
+ * dark (framebuffer blank level 1 instead of 4) so Shelf can detect taps. */
+void shelf_power_set_tap_wake(bool on);
+bool shelf_power_tap_wake_get(void);
 int shelf_power_timeout_get(void);
 void shelf_power_timeout_set(int seconds);
 
