@@ -1,4 +1,5 @@
 #include "shelf_audio.h"
+#include "shelf_sdb.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -70,6 +71,10 @@ bool shelf_audio_read_state(shelf_audio_state_t * out)
         } else if (strcmp(key, "track") == 0) out->track = atoi(val);
         else if (strcmp(key, "total") == 0) out->total = atoi(val);
         else if (strcmp(key, "scanning") == 0) out->scanning = atoi(val) != 0;
+        else if (strcmp(key, "major_scan") == 0) out->major_scan = atoi(val) != 0;
+        else if (strcmp(key, "scan_done") == 0) out->scan_done = atoi(val);
+        else if (strcmp(key, "scan_total") == 0) out->scan_total = atoi(val);
+        else if (strcmp(key, "db_rev") == 0) out->db_rev = (uint32_t) strtoul(val, NULL, 10);
         else if (strcmp(key, "position_ms") == 0) out->position_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "duration_ms") == 0) out->duration_ms = strtoull(val, NULL, 10);
         else if (strcmp(key, "title") == 0) copy_line(out->title, sizeof(out->title), val);
@@ -124,12 +129,23 @@ static bool parse_list_line(char * line, shelf_audio_track_t * t)
     if (nf > 8) t->disc = atoi(field[8]);
     if (nf > 9) t->sample_rate = (uint32_t) strtoul(field[9], NULL, 10);
     if (nf > 10) t->year = atoi(field[10]);
+    t->cover_key = shelf_sdb_compute_cover_key(
+        t->album_artist[0] ? t->album_artist : t->artist, t->album, t->path);
     return true;
 }
 
 bool shelf_audio_read_track(int index, shelf_audio_track_t * out)
 {
     if (!out || index < 0) return false;
+    char sdb_path[SHELF_PATH_LEN];
+    shelf_sdb_default_path(sdb_path, sizeof(sdb_path));
+    shelf_sdb_t db;
+    if (shelf_sdb_open(&db, sdb_path)) {
+        bool ok = shelf_sdb_get_audio_track(&db, index, out);
+        shelf_sdb_close(&db);
+        if (ok) return true;
+    }
+
     FILE * f = fopen(SHELFD_LIST, "r");
     if (!f) return false;
 
@@ -154,6 +170,28 @@ int shelf_audio_read_list(shelf_audio_track_t ** tracks, int * count)
 {
     if (tracks) *tracks = NULL;
     if (count) *count = 0;
+
+    char sdb_path[SHELF_PATH_LEN];
+    shelf_sdb_default_path(sdb_path, sizeof(sdb_path));
+    shelf_sdb_t db;
+    if (shelf_sdb_open(&db, sdb_path)) {
+        int n = shelf_sdb_track_count(&db);
+        if (n > 0) {
+            shelf_audio_track_t * list = (shelf_audio_track_t *) calloc((size_t) n, sizeof(*list));
+            if (list) {
+                int out_n = 0;
+                for (int i = 0; i < n; i++) {
+                    if (shelf_sdb_get_audio_track(&db, i, &list[out_n])) out_n++;
+                }
+                shelf_sdb_close(&db);
+                if (tracks) *tracks = list;
+                else free(list);
+                if (count) *count = out_n;
+                return out_n;
+            }
+        }
+        shelf_sdb_close(&db);
+    }
 
     FILE * f = fopen(SHELFD_LIST, "r");
     if (!f) return 0;

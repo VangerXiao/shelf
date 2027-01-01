@@ -16,6 +16,7 @@ typedef struct {
     void (*next)(void * user);
     void (*seek)(void * user, uint64_t ms);
     void (*order)(void * user);
+    void (*favorite)(void * user);
     void (*more)(void * user);
     void (*dismiss)(void * user);
     void * user;
@@ -26,6 +27,14 @@ typedef struct {
     const char * artist;
     const char * album;
     const char * format;
+    const char * mode;
+    const char * quality_label;
+    uint32_t quality_color;
+    uint32_t quality_light_fg;
+    uint32_t quality_light_bg;
+    uint32_t quality_light_bd;
+    bool quality_filled;
+    bool favorite;
     bool have_track;
     bool playing;
     uint64_t position_ms;
@@ -57,6 +66,8 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
 void shelf_wps_xml_destroy(shelf_wps_xml_t * xml);
 lv_obj_t * shelf_wps_xml_root(shelf_wps_xml_t * xml);
 void shelf_wps_xml_update(shelf_wps_xml_t * xml, const shelf_wps_xml_state_t * state);
+void shelf_wps_xml_set_mode(shelf_wps_xml_t * xml, const char * mode);
+void shelf_wps_xml_set_favorite(shelf_wps_xml_t * xml, bool favorite);
 void shelf_wps_xml_set_lyrics(shelf_wps_xml_t * xml, bool open, bool animate);
 bool shelf_wps_xml_lyrics_enabled(shelf_wps_xml_t * xml);
 

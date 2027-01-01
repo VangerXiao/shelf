@@ -1,5 +1,6 @@
 #include "shelf_notify_ui.h"
 #include "shelf_notify.h"
+#include "shelf_services.h"
 #include "shelf_drawer.h"
 #include "shelf_icon.h"
 #include "shelf_i18n.h"
@@ -438,7 +439,8 @@ static bool scan_notifications(void)
     bool first = g_first_scan;
     g_first_scan = false;
 
-    if (candidate >= 0 && !first && next[candidate].priority >= 1)
+    if (candidate >= 0 && !first && next[candidate].priority >= 1 &&
+        shelf_app_perm_banner(next[candidate].app_id))
         show_banner(candidate);
     update_badge();
     return changed;

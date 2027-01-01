@@ -3,6 +3,7 @@
 #include "shelf_audio.h"
 #include "shelf_bt.h"
 #include "shelf_cover.h"
+#include "shelf_cover_pak.h"
 #include "shelf_dlna.h"
 #include "shelf_airplay.h"
 #include "shelf_icon.h"
@@ -11,6 +12,7 @@
 #include "shelf_lyrics.h"
 #include "shelf_media.h"
 #include "shelf_music_ui.h"
+#include "shelf_services.h"
 #include "shelf_ui_config.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -46,12 +48,16 @@ typedef struct {
     lv_obj_t * play_icon;
     lv_obj_t * cover_img;
     lv_obj_t * cover_ph;
+    lv_obj_t * prog_fill;
+    lv_obj_t * badge_lbl;
     lv_obj_t * imgs[W_MAX_PIX];
     lv_image_dsc_t dscs[W_MAX_PIX];
     uint16_t * pixels[W_MAX_PIX];
     int pix_count;
     char action_arg1[192];
     char action_arg2[192];
+    char ext_key[68];
+    uint32_t ext_rev;
     int action_track;
     char cover_key[512];
     int type;
@@ -103,6 +109,7 @@ static void (*g_on_enter_edit)(void) = NULL;
 static int g_last_min = -1;
 static int g_last_mday = -1;
 static uint32_t g_last_media_tick = 0;
+static uint32_t g_last_ext_rev = 0;
 static bool g_boot_refresh_done = false;
 static bool g_built_with_tracks = false;
 static uint32_t g_boot_start_tick = 0;
@@ -311,6 +318,22 @@ const char * shelf_widgets_size_label(int type)
     return w_sizes[type];
 }
 
+static void widget_entry_span(const shelf_widget_entry_t * e, int * out_cols, int * out_rows)
+{
+    if (!e) {
+        if (out_cols) *out_cols = 2;
+        if (out_rows) *out_rows = 2;
+        return;
+    }
+    if (e->type == SHELF_WIDGET_EXT) {
+        const shelf_ext_widget_t * ew = shelf_ext_widget_find(e->ext_key);
+        if (out_cols) *out_cols = ew ? ew->cols : 2;
+        if (out_rows) *out_rows = ew ? ew->rows : 2;
+        return;
+    }
+    shelf_widgets_span(e->type, out_cols, out_rows);
+}
+
 void shelf_widgets_load(void)
 {
     if (g_loaded) return;
@@ -320,19 +343,29 @@ void shelf_widgets_load(void)
     shelf_path(path, sizeof(path), "/home_widgets.cfg");
     FILE * f = fopen(path, "r");
     if (!f) return;
-    char line[128];
+    char line[192];
     while (fgets(line, sizeof(line), f) && g_widget_count < SHELF_MAX_WIDGETS) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         int type = 0, page = 0, col = 0, row = 0;
-        if (sscanf(line, "%d,%d,%d,%d", &type, &page, &col, &row) == 4) {
-            if (type < 0 || type >= SHELF_WIDGET_TYPE_COUNT) continue;
+        char ekey[68] = "";
+        int got = sscanf(line, "%d,%d,%d,%d,%67s", &type, &page, &col, &row, ekey);
+        if (got >= 4) {
+            if (type == SHELF_WIDGET_EXT) {
+                if (got < 5 || !ekey[0] || !shelf_ext_widget_find(ekey)) continue;
+            } else if (type < 0 || type >= SHELF_WIDGET_TYPE_COUNT) {
+                continue;
+            }
             if (page < 0 || page >= SHELF_MAX_PAGES) continue;
             if (col < 0 || col >= SHELF_GRID_COLS) continue;
             if (row < 0 || row >= SHELF_GRID_ROWS) continue;
+            memset(&g_widgets[g_widget_count], 0, sizeof(g_widgets[g_widget_count]));
             g_widgets[g_widget_count].type = type;
             g_widgets[g_widget_count].page = page;
             g_widgets[g_widget_count].col = col;
             g_widgets[g_widget_count].row = row;
+            if (type == SHELF_WIDGET_EXT)
+                snprintf(g_widgets[g_widget_count].ext_key,
+                         sizeof(g_widgets[g_widget_count].ext_key), "%s", ekey);
             g_widget_count++;
         }
     }
@@ -346,11 +379,18 @@ void shelf_widgets_save(void)
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE * f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# shelf home widgets: type,page,col,row\n");
+    fprintf(f, "# shelf home widgets: type,page,col,row[,ext_key]\n");
     for (int i = 0; i < g_widget_count; i++) {
-        fprintf(f, "%d,%d,%d,%d\n",
-                g_widgets[i].type, g_widgets[i].page,
-                g_widgets[i].col, g_widgets[i].row);
+        if (g_widgets[i].type == SHELF_WIDGET_EXT) {
+            fprintf(f, "%d,%d,%d,%d,%s\n",
+                    g_widgets[i].type, g_widgets[i].page,
+                    g_widgets[i].col, g_widgets[i].row,
+                    g_widgets[i].ext_key);
+        } else {
+            fprintf(f, "%d,%d,%d,%d\n",
+                    g_widgets[i].type, g_widgets[i].page,
+                    g_widgets[i].col, g_widgets[i].row);
+        }
     }
     fflush(f);
     int fd = fileno(f);
@@ -419,8 +459,8 @@ bool shelf_widgets_cell_occupied(int page, int col, int row, int ignore_widget)
     shelf_widgets_load();
     for (int i = 0; i < g_widget_count; i++) {
         if (i == ignore_widget || g_widgets[i].page != page) continue;
-        int ec = w_cols[g_widgets[i].type];
-        int er = w_rows[g_widgets[i].type];
+        int ec = 2, er = 2;
+        widget_entry_span(&g_widgets[i], &ec, &er);
         if (rect_overlaps(col, row, 1, 1, g_widgets[i].col, g_widgets[i].row, ec, er))
             return true;
     }
@@ -435,8 +475,8 @@ bool shelf_widgets_rect_free(int page, int col, int row, int cw, int ch, int ign
         return false;
     for (int i = 0; i < g_widget_count; i++) {
         if (i == ignore_widget || g_widgets[i].page != page) continue;
-        int ec = w_cols[g_widgets[i].type];
-        int er = w_rows[g_widgets[i].type];
+        int ec = 2, er = 2;
+        widget_entry_span(&g_widgets[i], &ec, &er);
         if (rect_overlaps(col, row, cw, ch, g_widgets[i].col, g_widgets[i].row, ec, er))
             return false;
     }
@@ -458,6 +498,7 @@ int shelf_widgets_add(int type, int min_widget_page)
             for (int c = 0; c <= SHELF_GRID_COLS - cw; c++) {
                 if (shelf_widgets_rect_free(p, c, r, cw, ch, -1)) {
                     int idx = g_widget_count++;
+                    memset(&g_widgets[idx], 0, sizeof(g_widgets[idx]));
                     g_widgets[idx].type = type;
                     g_widgets[idx].page = p;
                     g_widgets[idx].col = c;
@@ -471,12 +512,58 @@ int shelf_widgets_add(int type, int min_widget_page)
     return -1;
 }
 
+int shelf_widgets_add_ext(const char * ext_key, int min_widget_page)
+{
+    shelf_widgets_load();
+    if (!ext_key || !ext_key[0] || g_widget_count >= SHELF_MAX_WIDGETS) return -1;
+    const shelf_ext_widget_t * ew = shelf_ext_widget_find(ext_key);
+    if (!ew) return -1;
+    int cw = ew->cols, ch = ew->rows;
+    if (min_widget_page < 0) min_widget_page = 0;
+
+    for (int p = min_widget_page; p < SHELF_MAX_PAGES; p++) {
+        for (int r = 0; r <= SHELF_GRID_ROWS - ch; r++) {
+            for (int c = 0; c <= SHELF_GRID_COLS - cw; c++) {
+                if (shelf_widgets_rect_free(p, c, r, cw, ch, -1)) {
+                    int idx = g_widget_count++;
+                    memset(&g_widgets[idx], 0, sizeof(g_widgets[idx]));
+                    g_widgets[idx].type = SHELF_WIDGET_EXT;
+                    g_widgets[idx].page = p;
+                    g_widgets[idx].col = c;
+                    g_widgets[idx].row = r;
+                    snprintf(g_widgets[idx].ext_key, sizeof(g_widgets[idx].ext_key), "%s", ext_key);
+                    shelf_widgets_save();
+                    return idx;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+void shelf_widgets_remove_ext_key(const char * ext_key)
+{
+    shelf_widgets_load();
+    if (!ext_key || !ext_key[0]) return;
+    bool changed = false;
+    for (int i = g_widget_count - 1; i >= 0; i--) {
+        if (g_widgets[i].type == SHELF_WIDGET_EXT &&
+            strcmp(g_widgets[i].ext_key, ext_key) == 0) {
+            for (int j = i; j + 1 < g_widget_count; j++)
+                g_widgets[j] = g_widgets[j + 1];
+            g_widget_count--;
+            changed = true;
+        }
+    }
+    if (changed) shelf_widgets_save();
+}
+
 bool shelf_widgets_move(int idx, int page, int col, int row)
 {
     shelf_widgets_load();
     if (idx < 0 || idx >= g_widget_count) return false;
-    int type = g_widgets[idx].type;
-    int cw = w_cols[type], ch = w_rows[type];
+    int cw = 2, ch = 2;
+    widget_entry_span(&g_widgets[idx], &cw, &ch);
     if (page < 0 || page >= SHELF_MAX_PAGES) return false;
     if (col < 0) col = 0;
     if (col > SHELF_GRID_COLS - cw) col = SHELF_GRID_COLS - cw;
@@ -544,48 +631,10 @@ static uint16_t * decode_track_cover_exact(const char * apath, int dw, int dh)
     if (!apath || !apath[0] || dw <= 0 || dh <= 0) return NULL;
     int side = dw > dh ? dw : dh;
     if (side > 240) side = 240; /* fast decode cap, then aspect-fill once */
-    uint8_t * raw = NULL;
-    size_t raw_sz = 0;
-    bool is_jpg = false;
     uint16_t * px = NULL;
-    int pw = side, ph = side;
-    if (shelf_cover_load_source(apath, &raw, &raw_sz, &is_jpg) && raw && raw_sz > 0) {
-        if (is_jpg) {
-            px = (uint16_t *) malloc((size_t) side * (size_t) side * sizeof(uint16_t));
-            if (px && !shelf_cover_decode_jpeg_mem(raw, raw_sz, side, px)) {
-                free(px);
-                px = NULL;
-            }
-        }
-        /* Handle embedded PNG, BMP, or progressive JPEG via streaming libpng/libjpeg
-         * through tmpfs (tiny RAM footprint even for 4K embedded FLAC PNG covers!). */
-        if (!px) {
-            const char * tmp = "/tmp/shelf_wcov.tmp";
-            FILE * tf = fopen(tmp, "wb");
-            if (tf) {
-                bool wok = (fwrite(raw, 1, raw_sz, tf) == raw_sz);
-                fclose(tf);
-                if (wok) {
-                    if (!shelf_image_decode_fit(tmp, side, side, &px, &pw, &ph)) {
-                        free(px);
-                        px = NULL;
-                    }
-                }
-                unlink(tmp);
-            }
-        }
-    }
-    free(raw);
-    if (!px) {
-        char sidecar[512];
-        if (shelf_cover_find_file(apath, sidecar, sizeof(sidecar))) {
-            if (!shelf_image_decode_fit(sidecar, side, side, &px, &pw, &ph)) {
-                free(px);
-                px = NULL;
-            }
-        }
-    }
-    if (!px) return NULL;
+    int pw = 0, ph = 0;
+    if (!shelf_cover_pak_get_by_path(apath, side, &px, &pw, &ph) || !px)
+        return NULL;
     if (pw == dw && ph == dh) return px;
     uint16_t * exact = crop_scale_rgb565(px, pw, ph, dw, dh);
     free(px);
@@ -1304,8 +1353,8 @@ static void w_drag_cb(lv_event_t * e)
     lv_point_t p;
     lv_indev_get_point(indev, &p);
 
-    int cw = w_cols[g_widgets[idx].type];
-    int ch = w_rows[g_widgets[idx].type];
+    int cw = 2, ch = 2;
+    widget_entry_span(&g_widgets[idx], &cw, &ch);
 
     if (code == LV_EVENT_LONG_PRESSED) {
         if (g_drag_idx >= 0) return;
@@ -1753,6 +1802,97 @@ void shelf_widgets_build_preview(lv_obj_t * parent, int type)
     }
 }
 
+static void w_open_ext_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_edit_mode || g_drag_idx >= 0) return;
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= SHELF_MAX_WIDGETS || !g_ui[idx].ext_key[0]) return;
+    const shelf_ext_widget_t * ew = shelf_ext_widget_find(g_ui[idx].ext_key);
+    if (!ew) return;
+    shelf_services_set_launch_action(ew->app_id, ew->widget_id);
+    if (g_on_open_app) g_on_open_app(ew->app_id, g_ui[idx].root);
+}
+
+static void update_ext_widget(widget_ui_t * u)
+{
+    if (!u || !u->root || u->type != SHELF_WIDGET_EXT) return;
+    const shelf_ext_widget_t * ew = shelf_ext_widget_find(u->ext_key);
+    if (!ew || ew->rev == u->ext_rev) return;
+    u->ext_rev = ew->rev;
+    lv_obj_set_style_bg_color(u->root, lv_color_hex(ew->bg_color), 0);
+    if (u->lbl_title) lv_label_set_text(u->lbl_title, ew->title[0] ? ew->title : ew->name);
+    if (u->lbl_sub) lv_label_set_text(u->lbl_sub, ew->subtitle);
+    if (u->badge_lbl) {
+        lv_label_set_text(u->badge_lbl, ew->badge);
+        lv_obj_t * bp = lv_obj_get_parent(u->badge_lbl);
+        if (bp) {
+            if (ew->badge[0]) lv_obj_remove_flag(bp, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(bp, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (u->prog_fill) {
+        lv_obj_t * pt = lv_obj_get_parent(u->prog_fill);
+        if (ew->progress >= 0) {
+            if (pt) lv_obj_remove_flag(pt, LV_OBJ_FLAG_HIDDEN);
+            int tw = pt ? (int) lv_obj_get_width(pt) : (u->box_w - 36);
+            int fw = (tw * ew->progress) / 100;
+            if (fw < 0) fw = 0;
+            if (fw > tw) fw = tw;
+            lv_obj_set_width(u->prog_fill, fw);
+            lv_obj_set_style_bg_color(u->prog_fill, lv_color_hex(ew->accent_color), 0);
+        } else if (pt) {
+            lv_obj_add_flag(pt, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+void shelf_widgets_build_ext_preview(lv_obj_t * parent, const char * ext_key)
+{
+    if (!parent || !ext_key) return;
+    const shelf_ext_widget_t * ew = shelf_ext_widget_find(ext_key);
+    if (!ew) return;
+    int pw = (ew->cols == 4) ? 164 : 84;
+    int ph = (ew->rows == 1) ? 46 : 84;
+    int px = (172 - pw) / 2;
+    int py = (92 - ph) / 2;
+    lv_obj_t * card = w_obj(parent, px, py, pw, ph);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(card, lv_color_hex(ew->bg_color), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, ph <= 50 ? 14 : 16, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(card, 64, 0);
+
+    lv_obj_t * ic = shelf_icon_create(card, ew->icon[0] ? ew->icon : "inventory_2", 10, ph <= 50 ? 14 : 10, 18);
+    lv_obj_set_style_image_recolor(ic, lv_color_white(), 0);
+    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+
+    lv_obj_t * tl = lv_label_create(card);
+    lv_label_set_text(tl, ew->title[0] ? ew->title : ew->name);
+    if (g_font_12) lv_obj_set_style_text_font(tl, g_font_12, 0);
+    lv_obj_set_style_text_color(tl, lv_color_white(), 0);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+    if (ph <= 50) {
+        lv_obj_set_pos(tl, 34, 15);
+        lv_obj_set_width(tl, pw - 42);
+    } else {
+        lv_obj_set_pos(tl, 10, 36);
+        lv_obj_set_width(tl, pw - 20);
+        if (ew->subtitle[0]) {
+            lv_obj_t * sl = lv_label_create(card);
+            lv_label_set_text(sl, ew->subtitle);
+            if (g_font_12) lv_obj_set_style_text_font(sl, g_font_12, 0);
+            lv_obj_set_style_text_color(sl, lv_color_hex(0xE8DEF8), 0);
+            lv_obj_set_style_text_opa(sl, 190, 0);
+            lv_label_set_long_mode(sl, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_pos(sl, 10, 56);
+            lv_obj_set_width(sl, pw - 20);
+        }
+    }
+}
+
 void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
                          bool edit_mode,
                          void (*on_delete)(int widget_idx),
@@ -1775,7 +1915,8 @@ void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
     for (int i = 0; i < g_widget_count; i++) {
         const shelf_widget_entry_t * e = &g_widgets[i];
         if (e->page < 0 || e->page >= page_count || !tile_pages[e->page]) continue;
-        int cw = w_cols[e->type], ch = w_rows[e->type];
+        int cw = 2, ch = 2;
+        widget_entry_span(e, &cw, &ch);
         int x = W_GRID_X + e->col * W_CELL_W;
         int y = W_GRID_Y + e->row * W_ROW_PITCH;
         int w = cw * W_CELL_W - 8;
@@ -2270,6 +2411,86 @@ void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
 
             update_lyrics_widget(u, &np);
 
+        } else if (e->type == SHELF_WIDGET_EXT) {
+            const shelf_ext_widget_t * ew = shelf_ext_widget_find(e->ext_key);
+            snprintf(u->ext_key, sizeof(u->ext_key), "%s", e->ext_key);
+            u->ext_rev = ew ? ew->rev : 0;
+            light_surface(root, ew ? ew->bg_color : 0x2B2540, h <= 120 ? 26 : 28);
+            lv_obj_set_style_border_width(root, 1, 0);
+            lv_obj_set_style_border_color(root, lv_color_white(), 0);
+            lv_obj_set_style_border_opa(root, 58, 0);
+            lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(root, w_open_ext_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+
+            lv_obj_t * ic_bg = w_obj(root, 16, h <= 120 ? (h - 44) / 2 : 16, 44, 44);
+            lv_obj_clear_flag(ic_bg, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(ic_bg, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(ic_bg, 38, 0);
+            lv_obj_set_style_radius(ic_bg, 22, 0);
+            lv_obj_t * ic = shelf_icon_create(ic_bg, (ew && ew->icon[0]) ? ew->icon : "inventory_2", 10, 10, 24);
+            lv_obj_set_style_image_recolor(ic, lv_color_white(), 0);
+            lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+
+            lv_obj_t * bp = w_obj(root, w - 104, 18, 86, 24);
+            lv_obj_clear_flag(bp, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(bp, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(bp, 42, 0);
+            lv_obj_set_style_radius(bp, 12, 0);
+            lv_obj_t * bl = lv_label_create(bp);
+            lv_label_set_text(bl, ew ? ew->badge : "");
+            if (g_font_12) lv_obj_set_style_text_font(bl, g_font_12, 0);
+            lv_obj_set_style_text_color(bl, lv_color_white(), 0);
+            lv_label_set_long_mode(bl, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_width(bl, 76);
+            lv_obj_set_style_text_align(bl, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_center(bl);
+            if (!ew || !ew->badge[0]) lv_obj_add_flag(bp, LV_OBJ_FLAG_HIDDEN);
+            u->badge_lbl = bl;
+
+            lv_obj_t * tl = lv_label_create(root);
+            lv_label_set_text(tl, ew ? (ew->title[0] ? ew->title : ew->name) : "");
+            if (g_font_24 && h > 120) lv_obj_set_style_text_font(tl, g_font_24, 0);
+            else if (g_font_18) lv_obj_set_style_text_font(tl, g_font_18, 0);
+            lv_obj_set_style_text_color(tl, lv_color_white(), 0);
+            lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+            if (h <= 120) {
+                lv_obj_set_pos(tl, 72, 22);
+                lv_obj_set_size(tl, w - 92, 28);
+            } else {
+                lv_obj_set_pos(tl, 18, 76);
+                lv_obj_set_size(tl, w - 36, 32);
+            }
+            u->lbl_title = tl;
+
+            lv_obj_t * sl = lv_label_create(root);
+            lv_label_set_text(sl, ew ? ew->subtitle : "");
+            if (g_font_14) lv_obj_set_style_text_font(sl, g_font_14, 0);
+            lv_obj_set_style_text_color(sl, lv_color_hex(0xE8DEF8), 0);
+            lv_obj_set_style_text_opa(sl, 215, 0);
+            lv_label_set_long_mode(sl, h <= 120 ? LV_LABEL_LONG_MODE_DOTS : LV_LABEL_LONG_MODE_WRAP);
+            if (h <= 120) {
+                lv_obj_set_pos(sl, 72, 54);
+                lv_obj_set_size(sl, w - 92, 24);
+            } else {
+                lv_obj_set_pos(sl, 18, 114);
+                lv_obj_set_size(sl, w - 36, 66);
+            }
+            u->lbl_sub = sl;
+
+            int ptrack_w = w - 36;
+            lv_obj_t * pt = w_obj(root, 18, h - 22, ptrack_w, 6);
+            lv_obj_clear_flag(pt, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(pt, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(pt, 54, 0);
+            lv_obj_set_style_radius(pt, 3, 0);
+            lv_obj_t * pf = w_obj(pt, 0, 0, ew && ew->progress >= 0 ? (ptrack_w * ew->progress) / 100 : 0, 6);
+            lv_obj_clear_flag(pf, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(pf, lv_color_hex(ew ? ew->accent_color : 0xE8DEF8), 0);
+            lv_obj_set_style_bg_opa(pf, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(pf, 3, 0);
+            if (!ew || ew->progress < 0) lv_obj_add_flag(pt, LV_OBJ_FLAG_HIDDEN);
+            u->prog_fill = pf;
+
         } else if (e->type == SHELF_WIDGET_GALLERY_PHOTO) {
             light_surface(root, 0x1E1B26, 28);
             lv_obj_set_style_clip_corner(root, true, 0);
@@ -2369,6 +2590,15 @@ void shelf_widgets_tick(bool skip_media_poll)
         for (int i = 0; i < SHELF_MAX_WIDGETS; i++) {
             if (g_ui[i].lbl_time || g_ui[i].lbl_hour || g_ui[i].lbl_date)
                 update_clock_widget(&g_ui[i], &tm);
+        }
+    }
+
+    uint32_t erev = shelf_ext_widget_global_rev();
+    if (erev != g_last_ext_rev) {
+        g_last_ext_rev = erev;
+        for (int i = 0; i < SHELF_MAX_WIDGETS; i++) {
+            if (g_ui[i].root && g_ui[i].type == SHELF_WIDGET_EXT)
+                update_ext_widget(&g_ui[i]);
         }
     }
 

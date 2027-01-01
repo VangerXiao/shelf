@@ -32,11 +32,15 @@ enum {
 /* Legacy alias kept for source compatibility. */
 #define SHELF_WIDGET_FAV_ALBUM SHELF_WIDGET_FAV_ARTIST_4X2
 
+/* Third-party declarative widget type (keyed by ext_key = "<app_id>:<widget_id>"). */
+#define SHELF_WIDGET_EXT 100
+
 typedef struct {
     int type;
     int page;
     int col;
     int row;
+    char ext_key[68];
 } shelf_widget_entry_t;
 
 void shelf_widgets_load(void);
@@ -57,12 +61,15 @@ bool shelf_widgets_rect_free(int page, int col, int row, int cw, int ch, int ign
 
 /* Returns index added (or -1 if full). Automatically chooses free slot/page. */
 int shelf_widgets_add(int type, int min_widget_page);
+int shelf_widgets_add_ext(const char * ext_key, int min_widget_page);
+void shelf_widgets_remove_ext_key(const char * ext_key);
 bool shelf_widgets_move(int idx, int page, int col, int row);
 void shelf_widgets_remove(int idx);
 
 /* Build a lightweight pure-LVGL miniature preview inside `parent` (172x92)
  * for the Widget Picker sheet — zero disk I/O and minimal RAM. */
 void shelf_widgets_build_preview(lv_obj_t * parent, int type);
+void shelf_widgets_build_ext_preview(lv_obj_t * parent, const char * ext_key);
 
 /* Build all placed widget objects onto tile_pages[0..page_count-1]. */
 void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,

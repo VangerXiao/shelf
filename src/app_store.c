@@ -15,8 +15,10 @@
 #include "shelf_icon.h"
 #include "shelf_image.h"
 #include "shelf_persist.h"
+#include "shelf_services.h"
 #include "shelf_light.h"
 #include "shelf_tab_transition.h"
+#include "src/core/lv_refr.h"
 #include "shelf_ui_config.h"
 #include "shelf_notify.h"
 #include "cjson/cJSON.h"
@@ -1685,20 +1687,7 @@ static void confirm_uninstall_cb(lv_event_t * e)
         if (was_active) shelf_ui_refresh_icons();
         shelf_ui_toast(TR("图标包已卸载"), 1600);
     } else {
-        if (is_core_protected_app(id)) return;
-        char rel[96], dir[560];
-        snprintf(rel, sizeof(rel), "/apps/%s", id);
-        shelf_path(dir, sizeof(dir), rel);
-        rm_rf(dir);
-        /* Also clean up legacy root native binaries for removable native apps */
-        if (strcmp(id, "netsurf") == 0 || strcmp(id, "pymo") == 0 || strcmp(id, "ons") == 0) {
-            char bin_rel[64], bin_path[560];
-            snprintf(bin_rel, sizeof(bin_rel), "/shelf-%s", id);
-            shelf_path(bin_path, sizeof(bin_path), bin_rel);
-            unlink(bin_path);
-        }
-        sync();
-        shelf_ui_reload_apps();
+        if (!shelf_app_uninstall(id)) return;
         shelf_ui_toast(TR("应用已卸载"), 1600);
     }
     render_store_ui();
@@ -2836,12 +2825,13 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     g_list = lv_obj_create(g_page);
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 0, 204);
-    lv_obj_set_size(g_list, SHELF_W, SHELF_H - 204);
+    lv_obj_set_size(g_list, SHELF_W, 660 - 204);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(g_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_blit(g_list, true);
 
     /* Floating M3 3-Bar Bottom Navigation Pill matching Gallery/Video/Music */
     g_nav_bar = make_obj(g_root, 64, 676, 352, 80);

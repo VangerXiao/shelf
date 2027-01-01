@@ -73,6 +73,13 @@ typedef struct {
     int generation;
     int quit;
     int scanning;
+    int major_scan;
+    int scan_done;
+    int scan_total;
+    uint32_t db_rev;
+    bool scan_busy;
+    bool rescan_queued;
+    bool rescan_force_deep;
     int mode;
     int rgain;
     float rgain_preamp;
@@ -308,7 +315,9 @@ static void played_marker_write(void)
 
 static void write_state(daemon_t * d)
 {
-    int state, track, total, scanning, mode, rgain, queue, qpos, played;
+    int state, track, total, scanning, major_scan, scan_done, scan_total;
+    uint32_t db_rev;
+    int mode, rgain, queue, qpos, played;
     float rgain_preamp, rgain_untagged;
     bool rgain_clip;
     bool mark_played = false;
@@ -324,6 +333,10 @@ static void write_state(daemon_t * d)
     track = d->track;
     total = d->total;
     scanning = d->scanning;
+    major_scan = d->major_scan;
+    scan_done = d->scan_done;
+    scan_total = d->scan_total;
+    db_rev = d->db_rev;
     pos = d->position_ms;
     duration = d->duration_ms;
     mode = d->mode;
@@ -367,6 +380,10 @@ static void write_state(daemon_t * d)
     fprintf(f, "track=%d\n", track);
     fprintf(f, "total=%d\n", total);
     fprintf(f, "scanning=%d\n", scanning);
+    fprintf(f, "major_scan=%d\n", major_scan);
+    fprintf(f, "scan_done=%d\n", scan_done);
+    fprintf(f, "scan_total=%d\n", scan_total);
+    fprintf(f, "db_rev=%u\n", db_rev);
     fprintf(f, "position_ms=%llu\n", (unsigned long long) pos);
     fprintf(f, "duration_ms=%llu\n", (unsigned long long) duration);
     fprintf(f, "title=%s\n", title);
@@ -2644,6 +2661,13 @@ static void handle_command(daemon_t * d, char * line)
         d->rgain_clip = atoi(line + 15) != 0;
         d->rgain_rev++;
         save = true;
+    } else if (strcmp(line, "rescan") == 0 || strcmp(line, "rescan_full") == 0) {
+        bool deep = true;
+        d->rescan_queued = true;
+        if (deep) d->rescan_force_deep = true;
+        if (strcmp(line, "rescan_full") == 0) d->major_scan = 1;
+        d->scanning = 1;
+        d->error[0] = '\0';
     } else if (strcmp(line, "quit") == 0) {
         d->quit = 1;
         d->generation++;
@@ -2658,6 +2682,217 @@ static void handle_command(daemon_t * d, char * line)
     if (save_list) write_list(d);
     if (save) save_config(d);
     write_state(d);
+}
+
+static void restore_session_locked(daemon_t * d)
+{
+    if (!d->tracks || d->total <= 0) return;
+    if (d->state != SHELF_AUDIO_STOPPED || d->played_this_boot) return;
+    int restore_idx = -1, fallback_idx = -1;
+    if (d->saved_path[0]) {
+        for (int i = 0; i < d->total; i++) {
+            if (strcmp(d->tracks[i].path, d->saved_path) != 0) continue;
+            if (fallback_idx < 0) fallback_idx = i;
+            if (d->tracks[i].start_ms == d->saved_start_ms) {
+                restore_idx = i;
+                break;
+            }
+        }
+        if (restore_idx < 0) restore_idx = fallback_idx;
+    }
+    if (restore_idx >= 0) {
+        const shelf_track_t * tr = &d->tracks[restore_idx];
+        d->track = restore_idx;
+        d->duration_ms = tr->tags.duration_ms;
+        snprintf(d->title, sizeof(d->title), "%s", tr->tags.title);
+        uint64_t pos = d->saved_pos_ms;
+        if (d->duration_ms && pos > d->duration_ms) pos = d->duration_ms;
+        if (pos > 0) {
+            d->state = SHELF_AUDIO_PAUSED;
+            d->position_ms = pos;
+            d->resume_pending = 1;
+            d->resume_ms = pos;
+        } else {
+            d->state = SHELF_AUDIO_STOPPED;
+            d->position_ms = 0;
+        }
+        shelf_log("session: restore track %d (%s) at %llu ms%s", restore_idx,
+                  tr->tags.title, (unsigned long long) pos,
+                  pos > 0 ? " (paused)" : "");
+    }
+}
+
+static void scan_progress_cb(int done, int total, bool major, void * user)
+{
+    daemon_t * d = (daemon_t *) user;
+    if (!d) return;
+    pthread_mutex_lock(&d->lock);
+    d->scanning = 1;
+    if (major) d->major_scan = 1;
+    d->scan_done = done;
+    d->scan_total = total;
+    pthread_mutex_unlock(&d->lock);
+    write_state(d);
+}
+
+static void * scan_thread_fn(void * arg)
+{
+    daemon_t * d = (daemon_t *) arg;
+    (void) nice(5);
+
+    for (;;) {
+        pthread_mutex_lock(&d->lock);
+        if (d->quit) {
+            d->scan_busy = false;
+            d->scanning = 0;
+            d->major_scan = 0;
+            pthread_mutex_unlock(&d->lock);
+            return NULL;
+        }
+        bool force_deep = d->rescan_force_deep;
+        uint32_t prev_rev = d->db_rev;
+        d->rescan_queued = false;
+        d->rescan_force_deep = false;
+        d->scanning = 1;
+        pthread_mutex_unlock(&d->lock);
+
+        shelf_library_t next_lib;
+        memset(&next_lib, 0, sizeof(next_lib));
+        bool changed = false;
+        bool major = false;
+        uint32_t new_rev = prev_rev;
+        if (!shelf_library_scan_ex(&next_lib, force_deep, prev_rev,
+                                   scan_progress_cb, d, &changed, &major, &new_rev)) {
+            shelf_log("library scan incomplete (out of memory)");
+        }
+
+        bool need_list = false;
+        pthread_mutex_lock(&d->lock);
+        bool initial_empty = (d->tracks == NULL || d->total == 0);
+        if (changed || initial_empty) {
+            /* Preserve currently playing track by path if active. */
+            char cur_path[SHELF_PATH_LEN] = "";
+            uint64_t cur_start = 0;
+            bool had_cur = (d->tracks && d->track >= 0 && d->track < d->total);
+            if (had_cur) {
+                snprintf(cur_path, sizeof(cur_path), "%s", d->tracks[d->track].path);
+                cur_start = d->tracks[d->track].start_ms;
+            }
+            /* Grow capacity by +64 headroom for ad-hoc play_path entries. */
+            int ncap = next_lib.count + 64;
+            shelf_track_t * grown = (shelf_track_t *) realloc(
+                next_lib.tracks, (size_t) ncap * sizeof(*grown));
+            if (grown) {
+                next_lib.tracks = grown;
+                memset(grown + next_lib.count, 0, 64 * sizeof(*grown));
+            } else {
+                ncap = next_lib.count;
+            }
+
+            /* Remap active queue indices by path so playback queue survives rescan! */
+            if (d->queue && d->queue_count > 0 && d->tracks && d->total > 0 && next_lib.tracks) {
+                int * new_q = (int *) malloc((size_t) d->queue_count * sizeof(int));
+                if (new_q) {
+                    int nq = 0, new_qpos = 0;
+                    for (int qi = 0; qi < d->queue_count; qi++) {
+                        int old_idx = d->queue[qi];
+                        if (old_idx < 0 || old_idx >= d->total) continue;
+                        const char * qp = d->tracks[old_idx].path;
+                        uint64_t qs = d->tracks[old_idx].start_ms;
+                        for (int j = 0; j < next_lib.count; j++) {
+                            if (strcmp(next_lib.tracks[j].path, qp) == 0 &&
+                                next_lib.tracks[j].start_ms == qs) {
+                                if (qi == d->qpos) new_qpos = nq;
+                                new_q[nq++] = j;
+                                break;
+                            }
+                        }
+                    }
+                    free(d->queue);
+                    d->queue = nq > 0 ? new_q : NULL;
+                    if (nq == 0) free(new_q);
+                    d->queue_count = nq;
+                    d->qpos = new_qpos;
+                }
+            }
+
+            free(d->tracks);
+            d->tracks = next_lib.tracks;
+            d->total = next_lib.count;
+            d->capacity = ncap;
+            d->db_rev = new_rev ? new_rev : (d->db_rev + 1u);
+
+            if (had_cur && cur_path[0]) {
+                int found = -1;
+                for (int j = 0; j < d->total; j++) {
+                    if (strcmp(d->tracks[j].path, cur_path) == 0 &&
+                        d->tracks[j].start_ms == cur_start) {
+                        found = j;
+                        break;
+                    }
+                }
+                if (found >= 0) {
+                    d->track = found;
+                } else {
+                    d->track = 0;
+                    if (d->state != SHELF_AUDIO_STOPPED && !d->stream_mode) {
+                        d->state = SHELF_AUDIO_STOPPED;
+                        d->generation++;
+                    }
+                }
+            } else {
+                d->track = 0;
+                restore_session_locked(d);
+            }
+
+            if (d->mode == MODE_SHUFFLE) {
+                shuffle_build(d);
+                if (d->queue_count > 0) qshuffle_build(d, -1);
+            }
+            if (d->state != SHELF_AUDIO_STOPPED)
+                pthread_cond_broadcast(&d->cond);
+            need_list = true;
+        } else {
+            shelf_library_free(&next_lib);
+            if (new_rev > d->db_rev) d->db_rev = new_rev;
+        }
+
+        bool more = d->rescan_queued && !d->quit;
+        if (!more) {
+            d->scanning = 0;
+            d->major_scan = 0;
+            d->scan_done = d->scan_total;
+            d->scan_busy = false;
+        }
+        pthread_mutex_unlock(&d->lock);
+
+        if (need_list) write_list(d);
+        write_state(d);
+        if (!more) return NULL;
+    }
+}
+
+static void launch_scan_locked(daemon_t * d, bool force_deep)
+{
+    if (d->scan_busy) {
+        d->rescan_queued = true;
+        if (force_deep) d->rescan_force_deep = true;
+        return;
+    }
+    d->scan_busy = true;
+    d->rescan_force_deep = force_deep;
+    d->scanning = 1;
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    if (pthread_create(&th, &attr, scan_thread_fn, d) != 0) {
+        d->scan_busy = false;
+        d->scanning = 0;
+        d->major_scan = 0;
+    }
+    pthread_attr_destroy(&attr);
 }
 
 int main(void)
@@ -2694,9 +2929,6 @@ int main(void)
         return 1;
     }
 
-    d.scanning = 1;
-    write_state(&d);
-
     pthread_t worker;
     if (pthread_create(&worker, NULL, play_thread, &d) != 0) {
         shelf_log("pthread_create failed");
@@ -2704,67 +2936,48 @@ int main(void)
         return 1;
     }
 
-    shelf_library_t library;
-    memset(&library, 0, sizeof(library));
-    if (!shelf_library_scan(&library))
-        shelf_log("library scan incomplete (out of memory)");
-
-    pthread_mutex_lock(&d.lock);
-    d.tracks = library.tracks;
-    d.total = library.count;
-    d.capacity = library.count;
-    {
-        int ncap = library.count + 64;
-        shelf_track_t * grown = (shelf_track_t *) realloc(library.tracks,
-                                                          (size_t) ncap * sizeof(*grown));
+    /* Fast boot: mount existing music.sdb in milliseconds so Music & Widgets
+     * are immediately usable, then run directory-pruned incremental scan in
+     * background. On first boot (no music.sdb), launch major scan in parallel
+     * with OOBE. */
+    shelf_library_t fast_lib;
+    memset(&fast_lib, 0, sizeof(fast_lib));
+    uint32_t fast_rev = 0;
+    if (shelf_library_load_fast(&fast_lib, &fast_rev)) {
+        pthread_mutex_lock(&d.lock);
+        int ncap = fast_lib.count + 64;
+        shelf_track_t * grown = (shelf_track_t *) realloc(
+            fast_lib.tracks, (size_t) ncap * sizeof(*grown));
         if (grown) {
-            library.tracks = grown;
-            d.tracks = grown;
-            d.capacity = ncap;
-            memset(grown + library.count, 0, 64 * sizeof(*grown));
-        }
-    }
-    d.track = 0;
-    d.scanning = 0;
-    d.state = SHELF_AUDIO_STOPPED;
-    int restore_idx = -1, fallback_idx = -1;
-    if (d.saved_path[0] && library.count > 0) {
-        for (int i = 0; i < library.count; i++) {
-            if (strcmp(library.tracks[i].path, d.saved_path) != 0) continue;
-            if (fallback_idx < 0) fallback_idx = i;
-            if (library.tracks[i].start_ms == d.saved_start_ms) {
-                restore_idx = i;
-                break;
-            }
-        }
-        if (restore_idx < 0) restore_idx = fallback_idx;
-    }
-    if (restore_idx >= 0) {
-        const shelf_track_t * tr = &library.tracks[restore_idx];
-        d.track = restore_idx;
-        d.duration_ms = tr->tags.duration_ms;
-        snprintf(d.title, sizeof(d.title), "%s", tr->tags.title);
-        uint64_t pos = d.saved_pos_ms;
-        if (d.duration_ms && pos > d.duration_ms) pos = d.duration_ms;
-        if (pos > 0) {
-            d.state = SHELF_AUDIO_PAUSED;
-            d.position_ms = pos;
-            d.resume_pending = 1;
-            d.resume_ms = pos;
+            fast_lib.tracks = grown;
+            memset(grown + fast_lib.count, 0, 64 * sizeof(*grown));
         } else {
-            d.state = SHELF_AUDIO_STOPPED;
-            d.position_ms = 0;
+            ncap = fast_lib.count;
         }
-        shelf_log("session: restore track %d (%s) at %llu ms%s", restore_idx,
-                  tr->tags.title, (unsigned long long) pos,
-                  pos > 0 ? " (paused)" : "");
+        d.tracks = fast_lib.tracks;
+        d.total = fast_lib.count;
+        d.capacity = ncap;
+        d.db_rev = fast_rev ? fast_rev : 1u;
+        d.track = 0;
+        restore_session_locked(&d);
+        if (d.mode == MODE_SHUFFLE) shuffle_build(&d);
+        if (d.state != SHELF_AUDIO_STOPPED)
+            pthread_cond_broadcast(&d.cond);
+        d.major_scan = 0;
+        launch_scan_locked(&d, false);
+        pthread_mutex_unlock(&d.lock);
+        write_list(&d);
+        write_state(&d);
+    } else {
+        pthread_mutex_lock(&d.lock);
+        d.scanning = 1;
+        d.major_scan = 1;
+        d.scan_done = 0;
+        d.scan_total = 0;
+        launch_scan_locked(&d, false);
+        pthread_mutex_unlock(&d.lock);
+        write_state(&d);
     }
-    if (d.mode == MODE_SHUFFLE) shuffle_build(&d);
-    if (d.state != SHELF_AUDIO_STOPPED)
-        pthread_cond_broadcast(&d.cond);
-    pthread_mutex_unlock(&d.lock);
-    write_list(&d);
-    write_state(&d);
 
     char pending[2048];
     size_t pending_len = 0;
@@ -2792,6 +3005,8 @@ int main(void)
 
         pthread_mutex_lock(&d.lock);
         int quit = d.quit;
+        if (!quit && d.rescan_queued && !d.scan_busy)
+            launch_scan_locked(&d, d.rescan_force_deep);
         pthread_mutex_unlock(&d.lock);
         if (quit) break;
 
@@ -2817,12 +3032,19 @@ int main(void)
     pthread_cond_broadcast(&d.cond);
     pthread_mutex_unlock(&d.lock);
     pthread_join(worker, NULL);
+    for (int w = 0; w < 50; w++) {
+        pthread_mutex_lock(&d.lock);
+        bool busy = d.scan_busy;
+        pthread_mutex_unlock(&d.lock);
+        if (!busy) break;
+        usleep(20000);
+    }
     close(fifo);
     unlink(SHELFD_FIFO);
     free(d.shuffle_order);
     free(d.qshuffle_order);
     free(d.queue);
-    shelf_library_free(&library);
+    free(d.tracks);
     shelf_log("shelf-musicd exited");
     return 0;
 }

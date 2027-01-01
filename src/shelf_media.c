@@ -36,7 +36,7 @@ static shelf_media_state_t g_st;
 static shelf_media_track_t g_queue[MEDIA_MAX_QUEUE];
 static int g_queue_count;
 static int g_queue_index;
-static char g_cookie[1024];
+static char g_cookie[2048];
 static char g_api_base[256];
 static char g_quality[32] = "exhigh";
 static unsigned int g_gen;
@@ -149,7 +149,7 @@ static bool resolve_netease_song_url(const char * song_id, const char * cookie,
                  song_id, br);
     }
 
-    char ck_hdr[1100] = "";
+    char ck_hdr[2176] = "";
     const char * hdrs[5];
     int nh = 0;
     hdrs[nh++] = "Referer: https://music.163.com/";
@@ -196,7 +196,7 @@ typedef struct {
     unsigned int gen;
     char cover_url[1024];
     char lyric_url[1024];
-    char cookie[1024];
+    char cookie[2048];
 } media_assets_job_t;
 
 static void * media_assets_thread(void * arg)
@@ -244,7 +244,7 @@ static void * media_assets_thread(void * arg)
 
     /* 2. Lyrics: supports plain .lrc OR NetEase JSON { lrc.lyric, tlyric.lyric } */
     if (j->lyric_url[0] && !g_cancel) {
-        char ck_hdr[1150] = "";
+        char ck_hdr[2176] = "";
         const char * hdrs[4];
         int nh = 0;
         hdrs[nh++] = "Referer: https://music.163.com/";
@@ -320,7 +320,7 @@ static void * media_assets_thread(void * arg)
 typedef struct {
     unsigned int gen;
     shelf_media_track_t track;
-    char cookie[1024];
+    char cookie[2048];
     char api_base[256];
     char quality[32];
 } media_play_job_t;

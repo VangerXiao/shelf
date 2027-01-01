@@ -5,6 +5,7 @@
 #include "shelf_video.h"
 #include "shelf_image.h"
 #include "shelf_icon.h"
+#include "shelf_persist.h"
 #include "shelf_ui_config.h"
 #include "shelf.h"
 
@@ -42,6 +43,18 @@
 #define VIDEO_BAR_W 240
 #define VIDEO_BAR_H 80
 
+#define VIDEO_V565_MAGIC 0x35363556u /* "V565" */
+
+typedef struct {
+    uint32_t magic;
+    uint16_t w;
+    uint16_t h;
+    uint16_t src_w;
+    uint16_t src_h;
+    uint32_t duration_ms;
+    uint32_t reserved[2];
+} video_v565_hdr_t;
+
 typedef struct {
     char name[VIDEO_NAME_MAX];
     char path[VIDEO_PATH_MAX];
@@ -49,6 +62,9 @@ typedef struct {
     ino_t ino;
     uint64_t size;
     int64_t mtime;
+    uint16_t src_w;
+    uint16_t src_h;
+    uint32_t duration_ms;
     char thumb_name[64];
     char thumb_path[VIDEO_PATH_MAX];
     bool thumb_ready;
@@ -61,12 +77,18 @@ typedef struct {
     lv_image_dsc_t dsc;
     lv_obj_t * img;
     lv_obj_t * ph;
+    lv_obj_t * dur_badge;
+    lv_obj_t * dur_label;
+    lv_obj_t * sub_label;
 } video_item_t;
 
 typedef struct {
     char path[VIDEO_PATH_MAX];
     char thumb[64];
     int64_t mtime;
+    uint16_t src_w;
+    uint16_t src_h;
+    uint32_t duration_ms;
 } video_thumb_rec_t;
 
 static video_item_t g_items[VIDEO_MAX_ITEMS];
@@ -204,16 +226,36 @@ static void video_scan(void)
     shelf_log("video: scanned %d unique videos", g_count);
 }
 
+static void format_duration(uint32_t ms, char * out, size_t cap)
+{
+    uint32_t sec = (ms + 500u) / 1000u;
+    uint32_t h = sec / 3600u;
+    uint32_t m = (sec % 3600u) / 60u;
+    uint32_t s = sec % 60u;
+    if (h > 0)
+        snprintf(out, cap, "%u:%02u:%02u", h, m, s);
+    else
+        snprintf(out, cap, "%02u:%02u", m, s);
+}
+
+static void format_video_sub(const video_item_t * it, char * out, size_t cap)
+{
+    char sz[32];
+    format_size(it->size, sz, sizeof(sz));
+    if (it->src_w > 0 && it->src_h > 0)
+        snprintf(out, cap, "%s   %ux%u", sz, (unsigned) it->src_w, (unsigned) it->src_h);
+    else
+        snprintf(out, cap, "%s", sz);
+}
+
 static void ensure_thumb_dirs(void)
 {
     char p[700];
-    shelf_path(p, sizeof(p), "/.Firmware");
-    mkdir(p, 0777);
-    shelf_path(p, sizeof(p), "/.Firmware/shelf");
-    mkdir(p, 0777);
-    shelf_path(g_thumb_dir, sizeof(g_thumb_dir), "/.Firmware/shelf/video_thumbs");
-    mkdir(g_thumb_dir, 0777);
-    shelf_path(g_thumb_db, sizeof(g_thumb_db), "/.Firmware/shelf/video_thumbs.db");
+    shelf_path(p, sizeof(p), "/cache");
+    mkdir(p, 0755);
+    shelf_path(g_thumb_dir, sizeof(g_thumb_dir), "/cache/video_thumbs");
+    mkdir(g_thumb_dir, 0755);
+    shelf_path(g_thumb_db, sizeof(g_thumb_db), "/cache/video_thumbs.db");
 }
 
 static uint32_t hash_path(const char * s)
@@ -230,7 +272,7 @@ static void make_thumb_name(const char * path, int64_t mtime, char * out, size_t
 {
     uint32_t h = hash_path(path);
     uint32_t mt = (uint32_t) (mtime & 0xffffffff);
-    snprintf(out, cap, "%08x_%08x.bmp", h, mt);
+    snprintf(out, cap, "%08x_%08x.v565", h, mt);
 }
 
 static void thumb_db_free(void)
@@ -257,7 +299,22 @@ static void thumb_db_load(void)
         char * tab = strchr(thumb, '\t');
         if (!tab) continue;
         *tab = '\0';
-        char * path = tab + 1;
+        char * rest = tab + 1;
+        /* v2 format: mtime \t thumb \t src_w \t src_h \t duration_ms \t path
+         * v1 format: mtime \t thumb \t path */
+        unsigned sw = 0, sh = 0, dur = 0;
+        char * path = rest;
+        if (rest[0] != '/') {
+            char * t1 = strchr(rest, '\t');
+            char * t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+            char * t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
+            if (t1 && t2 && t3) {
+                sw = (unsigned) strtoul(rest, NULL, 10);
+                sh = (unsigned) strtoul(t1 + 1, NULL, 10);
+                dur = (unsigned) strtoul(t2 + 1, NULL, 10);
+                path = t3 + 1;
+            }
+        }
         video_thumb_rec_t * grown = (video_thumb_rec_t *) realloc(
             g_db, (size_t) (g_db_count + 1) * sizeof(*grown));
         if (!grown) break;
@@ -265,6 +322,9 @@ static void thumb_db_load(void)
         video_thumb_rec_t * r = &g_db[g_db_count++];
         memset(r, 0, sizeof(*r));
         r->mtime = (int64_t) mtime;
+        r->src_w = (uint16_t) sw;
+        r->src_h = (uint16_t) sh;
+        r->duration_ms = (uint32_t) dur;
         snprintf(r->thumb, sizeof(r->thumb), "%s", thumb);
         snprintf(r->path, sizeof(r->path), "%s", path);
     }
@@ -280,10 +340,12 @@ static void thumb_db_write(void)
         shelf_log("video: cannot write %s: %s", g_thumb_db, strerror(errno));
         return;
     }
-    fprintf(f, "# shelf video previews\n");
+    fprintf(f, "# shelf video previews v2\n");
     for (int i = 0; i < g_db_count; i++)
-        fprintf(f, "%lld\t%s\t%s\n", (long long) g_db[i].mtime,
-                g_db[i].thumb, g_db[i].path);
+        fprintf(f, "%lld\t%s\t%u\t%u\t%u\t%s\n", (long long) g_db[i].mtime,
+                g_db[i].thumb, (unsigned) g_db[i].src_w,
+                (unsigned) g_db[i].src_h, (unsigned) g_db[i].duration_ms,
+                g_db[i].path);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -311,6 +373,23 @@ static bool thumb_file_exists(const char * name)
     return access(full, F_OK) == 0;
 }
 
+static void thumb_db_update_meta(const video_item_t * it)
+{
+    if (!it || !g_db) return;
+    for (int i = 0; i < g_db_count; i++) {
+        if (strcmp(g_db[i].path, it->path) == 0) {
+            if (g_db[i].src_w == it->src_w && g_db[i].src_h == it->src_h &&
+                g_db[i].duration_ms == it->duration_ms)
+                return;
+            g_db[i].src_w = it->src_w;
+            g_db[i].src_h = it->src_h;
+            g_db[i].duration_ms = it->duration_ms;
+            thumb_db_write();
+            return;
+        }
+    }
+}
+
 static void thumb_prepare(void)
 {
     video_thumb_rec_t * next = g_count > 0 ?
@@ -320,10 +399,14 @@ static void thumb_prepare(void)
         video_item_t * it = &g_items[i];
         const video_thumb_rec_t * old = thumb_db_find(it->path);
         char name[64] = "";
-        if (old && old->mtime == it->mtime)
+        if (old && old->mtime == it->mtime) {
             snprintf(name, sizeof(name), "%s", old->thumb);
-        else
+            it->src_w = old->src_w;
+            it->src_h = old->src_h;
+            it->duration_ms = old->duration_ms;
+        } else {
             make_thumb_name(it->path, it->mtime, name, sizeof(name));
+        }
         it->thumb_started = false;
         it->thumb_failed = false;
         it->thumb_ok = false;
@@ -339,6 +422,9 @@ static void thumb_prepare(void)
             snprintf(r->path, sizeof(r->path), "%s", it->path);
             snprintf(r->thumb, sizeof(r->thumb), "%s", name);
             r->mtime = it->mtime;
+            r->src_w = it->src_w;
+            r->src_h = it->src_h;
+            r->duration_ms = it->duration_ms;
         }
     }
     free(g_db);
@@ -359,6 +445,9 @@ static void video_free_thumbs(void)
         }
         it->img = NULL;
         it->ph = NULL;
+        it->dur_badge = NULL;
+        it->dur_label = NULL;
+        it->sub_label = NULL;
         it->thumb_ok = false;
         it->tw = 0;
         it->th = 0;
@@ -375,6 +464,30 @@ static void video_unbind_ui(void)
             it->img = NULL;
         }
         it->ph = NULL;
+        it->dur_badge = NULL;
+        it->dur_label = NULL;
+        it->sub_label = NULL;
+    }
+}
+
+static void video_refresh_meta_ui(video_item_t * it)
+{
+    if (!it) return;
+    if (it->dur_badge && it->dur_label) {
+        if (it->duration_ms > 0) {
+            char dur[24];
+            format_duration(it->duration_ms, dur, sizeof(dur));
+            lv_label_set_text(it->dur_label, dur);
+            lv_obj_remove_flag(it->dur_badge, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(it->dur_badge);
+        } else {
+            lv_obj_add_flag(it->dur_badge, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (it->sub_label) {
+        char sub[64];
+        format_video_sub(it, sub, sizeof(sub));
+        lv_label_set_text(it->sub_label, sub);
     }
 }
 
@@ -390,11 +503,66 @@ static void video_bind_item(video_item_t * it, lv_obj_t * parent)
     lv_obj_clear_flag(it->ph, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(it->ph, 150, 0);
     lv_obj_center(it->ph);
+
+    it->dur_badge = lv_obj_create(parent);
+    lv_obj_remove_style_all(it->dur_badge);
+    lv_obj_clear_flag(it->dur_badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(it->dur_badge, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(it->dur_badge, 175, 0);
+    lv_obj_set_style_radius(it->dur_badge, 8, 0);
+    lv_obj_set_style_pad_hor(it->dur_badge, 8, 0);
+    lv_obj_set_style_pad_ver(it->dur_badge, 3, 0);
+    lv_obj_set_size(it->dur_badge, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_align(it->dur_badge, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
+    it->dur_label = lv_label_create(it->dur_badge);
+    lv_obj_clear_flag(it->dur_label, LV_OBJ_FLAG_CLICKABLE);
+    set_font(it->dur_label, g_font_12);
+    lv_obj_set_style_text_color(it->dur_label, lv_color_white(), 0);
+    lv_label_set_text(it->dur_label, "");
+    lv_obj_add_flag(it->dur_badge, LV_OBJ_FLAG_HIDDEN);
+
     if (it->thumb_ok && it->pixels) {
         lv_image_set_src(it->img, &it->dsc);
         lv_obj_remove_flag(it->img, LV_OBJ_FLAG_HIDDEN);
         if (it->ph) lv_obj_add_flag(it->ph, LV_OBJ_FLAG_HIDDEN);
     }
+    video_refresh_meta_ui(it);
+}
+
+static bool video_read_v565(const char * path, uint16_t ** out_px,
+                            int * out_w, int * out_h,
+                            uint16_t * out_sw, uint16_t * out_sh,
+                            uint32_t * out_dur)
+{
+    FILE * f = fopen(path, "rb");
+    if (!f) return false;
+    video_v565_hdr_t hdr;
+    if (fread(&hdr, sizeof(hdr), 1, f) != 1 ||
+        hdr.magic != VIDEO_V565_MAGIC ||
+        hdr.w == 0 || hdr.h == 0 ||
+        hdr.w > 640 || hdr.h > 480) {
+        fclose(f);
+        return false;
+    }
+    size_t count = (size_t) hdr.w * (size_t) hdr.h;
+    uint16_t * px = (uint16_t *) malloc(count * sizeof(uint16_t));
+    if (!px) {
+        fclose(f);
+        return false;
+    }
+    bool ok = fread(px, sizeof(uint16_t), count, f) == count;
+    fclose(f);
+    if (!ok) {
+        free(px);
+        return false;
+    }
+    *out_px = px;
+    *out_w = (int) hdr.w;
+    *out_h = (int) hdr.h;
+    if (out_sw) *out_sw = hdr.src_w;
+    if (out_sh) *out_sh = hdr.src_h;
+    if (out_dur) *out_dur = hdr.duration_ms;
+    return true;
 }
 
 static bool video_load_thumb(video_item_t * it)
@@ -403,8 +571,15 @@ static bool video_load_thumb(video_item_t * it)
     if (!it->thumb_ready || !it->thumb_path[0]) return false;
     uint16_t * px = NULL;
     int w = 0, h = 0;
-    if (!shelf_image_decode_fit(it->thumb_path, VIDEO_THUMB_W,
-                                VIDEO_THUMB_H, &px, &w, &h) || !px) {
+    uint16_t sw = 0, sh = 0;
+    uint32_t dur = 0;
+    bool ok = video_read_v565(it->thumb_path, &px, &w, &h, &sw, &sh, &dur);
+    if (!ok) {
+        /* Fallback for legacy .bmp thumbnails if any remain. */
+        ok = shelf_image_decode_fit(it->thumb_path, VIDEO_THUMB_W,
+                                    VIDEO_THUMB_H, &px, &w, &h) && px != NULL;
+    }
+    if (!ok || !px) {
         it->thumb_failed = true;
         if (it->ph) {
             shelf_icon_set(it->ph, "broken_image");
@@ -413,6 +588,13 @@ static bool video_load_thumb(video_item_t * it)
         }
         return false;
     }
+    if (sw > 0 && sh > 0) {
+        it->src_w = sw;
+        it->src_h = sh;
+    }
+    if (dur > 0) it->duration_ms = dur;
+    thumb_db_update_meta(it);
+
     it->pixels = px;
     it->tw = w;
     it->th = h;
@@ -430,6 +612,7 @@ static bool video_load_thumb(video_item_t * it)
     lv_obj_set_size(it->img, VIDEO_PREVIEW_W, VIDEO_PREVIEW_H);
     lv_obj_remove_flag(it->img, LV_OBJ_FLAG_HIDDEN);
     if (it->ph) lv_obj_add_flag(it->ph, LV_OBJ_FLAG_HIDDEN);
+    video_refresh_meta_ui(it);
     return true;
 }
 
@@ -539,22 +722,33 @@ static void video_thumb_poll(void)
     }
 }
 
+static void delete_thumb_dir_path(const char * dir_path)
+{
+    DIR * d = opendir(dir_path);
+    if (!d) return;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char path[VIDEO_PATH_MAX];
+        if (snprintf(path, sizeof(path), "%s/%s", dir_path, ent->d_name) >=
+            (int) sizeof(path))
+            continue;
+        unlink(path);
+    }
+    closedir(d);
+}
+
 static void delete_thumb_files(void)
 {
-    DIR * d = opendir(g_thumb_dir);
-    if (d) {
-        struct dirent * ent;
-        while ((ent = readdir(d)) != NULL) {
-            if (ent->d_name[0] == '.') continue;
-            char path[VIDEO_PATH_MAX];
-            if (snprintf(path, sizeof(path), "%s/%s", g_thumb_dir, ent->d_name) >=
-                (int) sizeof(path))
-                continue;
-            unlink(path);
-        }
-        closedir(d);
-    }
+    ensure_thumb_dirs();
+    delete_thumb_dir_path(g_thumb_dir);
     unlink(g_thumb_db);
+    /* Also clean up legacy pre-v565 BMP directory if present. */
+    char old_dir[700], old_db[700];
+    shelf_path(old_dir, sizeof(old_dir), "/.Firmware/shelf/video_thumbs");
+    shelf_path(old_db, sizeof(old_db), "/.Firmware/shelf/video_thumbs.db");
+    delete_thumb_dir_path(old_dir);
+    unlink(old_db);
 }
 
 static void video_regenerate(void)
@@ -652,6 +846,7 @@ static void build_video_view(void)
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_blit(g_list, true);
 
     lv_obj_t * title = light_title(g_list, "视频", 77);
     lv_obj_set_x(title, 6);
@@ -691,13 +886,14 @@ static void build_video_view(void)
         lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_pos(name, 4, VIDEO_PREVIEW_H + 4);
         lv_obj_set_size(name, VIDEO_CARD_W - 8, 24);
-        char size[32];
-        format_size(it->size, size, sizeof(size));
+        char sub_txt[64];
+        format_video_sub(it, sub_txt, sizeof(sub_txt));
         lv_obj_t * sub = lv_label_create(card);
-        lv_label_set_text(sub, size);
+        lv_label_set_text(sub, sub_txt);
         set_font(sub, g_font_12);
         lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
         lv_obj_set_pos(sub, 4, VIDEO_PREVIEW_H + 30);
+        it->sub_label = sub;
     }
     if (g_count == 0) {
         g_empty = lv_label_create(g_list);
@@ -968,6 +1164,82 @@ static void app_destroy(void)
     memset(g_bar_pills, 0, sizeof(g_bar_pills));
     g_count = 0;
 }
+
+/* ---------------- Settings -> 应用与服务 cache integration ---------------- */
+
+static bool video_persist_always_on(void)
+{
+    return true;
+}
+
+static void video_persist_get_stats(int * out_count, uint64_t * out_bytes)
+{
+    int cnt = 0;
+    uint64_t bytes = 0;
+    char dir[700], db[700];
+    shelf_path(dir, sizeof(dir), "/cache/video_thumbs");
+    shelf_path(db, sizeof(db), "/cache/video_thumbs.db");
+    struct stat st;
+    if (stat(db, &st) == 0 && S_ISREG(st.st_mode))
+        bytes += (uint64_t) st.st_size;
+    DIR * d = opendir(dir);
+    if (d) {
+        struct dirent * ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char full[VIDEO_PATH_MAX];
+            if (snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name) >= (int) sizeof(full))
+                continue;
+            if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+                cnt++;
+                bytes += (uint64_t) st.st_size;
+            }
+        }
+        closedir(d);
+    }
+    if (out_count) *out_count = cnt;
+    if (out_bytes) *out_bytes = bytes;
+}
+
+static void video_persist_clear(void)
+{
+    bool was_open = g_parent != NULL;
+    if (was_open) {
+        video_regenerate();
+        video_render();
+    } else {
+        delete_thumb_files();
+    }
+}
+
+static const shelf_persist_item_t g_video_persist_items[] = {
+    {
+        .id = "video_thumb_cache",
+        .title = "视频预览帧缓存",
+        .toggle_title = "启用预览缓存",
+        .limit_title = NULL,
+        .limit_unit = "个",
+        .note = "仅在打开视频时按需提取 320×180 RGB565 预览帧并缓存时长与分辨率，零解码秒显且不占用开机时间。",
+        .limit_min = 0,
+        .limit_max = 0,
+        .limit_step = 0,
+        .get_enabled = video_persist_always_on,
+        .set_enabled = NULL,
+        .get_limit = NULL,
+        .set_limit = NULL,
+        .get_stats = video_persist_get_stats,
+        .clear_cache = video_persist_clear,
+    },
+};
+
+static const shelf_persist_app_t g_video_persist_app = {
+    .app_id = "video",
+    .app_name = "视频",
+    .icon_fallback = "video_library",
+    .items = g_video_persist_items,
+    .item_count = (int) (sizeof(g_video_persist_items) / sizeof(g_video_persist_items[0])),
+};
+SHELF_PERSIST_REGISTER(g_video_persist_app);
 
 static const shelf_app_ops_t g_video_ops = {
     .id = "video",

@@ -829,12 +829,12 @@ static size_t curl_cookie_hdr_cb(char * buf, size_t size, size_t nitems, void * 
         size_t kvlen = (size_t) (semi - p);
         if (kvlen > 0) {
             size_t cur = strlen(cc->out);
-            if (cur > 0 && cur + 2 < cc->cap) {
-                cc->out[cur++] = ';';
-                cc->out[cur++] = ' ';
-                cc->out[cur] = '\0';
-            }
-            if (cur + kvlen < cc->cap) {
+            size_t sep = cur > 0 ? 2u : 0u;
+            if (cur + sep + kvlen < cc->cap) {
+                if (sep) {
+                    cc->out[cur++] = ';';
+                    cc->out[cur++] = ' ';
+                }
                 memcpy(cc->out + cur, p, kvlen);
                 cc->out[cur + kvlen] = '\0';
             }

@@ -1,4 +1,5 @@
 #include "shelf_mass_storage.h"
+#include "shelf_audio.h"
 #include "shelf.h"
 #include "shelf_net.h"
 #include "shelf_otg.h"
@@ -298,6 +299,7 @@ static bool storage_disable_internal(void)
     bool remounted = storage_remount();
     shelf_otg_set_usb_claim(false, NULL);
     shelf_log("storage: disabled stopped=%d remounted=%d", stopped ? 1 : 0, remounted ? 1 : 0);
+    if (remounted) shelf_audio_command("rescan");
     return remounted;
 }
 

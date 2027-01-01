@@ -155,13 +155,20 @@ typedef struct {
     char title_cache[256];
     char artist_cache[160];
     char album_cache[160];
-    char format_cache[16];
+    char format_cache[32];
+    char mode_cache[24];
     char pos_cache[16];
     char dur_cache[16];
     char song_cache[24];
     char cover_key[900];
     int progress_cache;
     int play_state;
+    int fav_state;
+    uint64_t last_dur_ms;
+    uint32_t quality_color_cache;
+    bool quality_filled_cache;
+    bool quality_dark_cache;
+    bool quality_styled;
     bool progress_valid;
     bool quality_valid;
     bool quality_hidden;
@@ -567,11 +574,12 @@ static void register_builtin_images(lv_xml_component_scope_t * scope)
         {"btn_prev", "skip_previous_fill"}, {"btn_prev_s", "skip_previous_fill"},
         {"btn_next", "skip_next_fill"}, {"btn_next_s", "skip_next_fill"},
         {"ic_more", "more_vert"}, {"ic_more_s", "more_vert"},
-        {"collect_out", "thumb_up"}, {"collect_out_s", "thumb_up"},
-        {"collect_in", "thumb_up_fill"},
-        {"quality_waveform", "waves"}, {"order", "shuffle"},
-        {"order_s", "shuffle"}, {"loop", "shuffle"}, {"loop_s", "shuffle"},
-        {"single", "shuffle"}, {"single_s", "shuffle"},
+        {"collect_out", "favorite"}, {"collect_out_s", "favorite"},
+        {"collect_in", "favorite_fill"},
+        {"quality_waveform", "waves"},
+        {"order", "list"}, {"order_s", "list"},
+        {"loop", "repeat"}, {"loop_s", "repeat"},
+        {"single", "repeat_one"}, {"single_s", "repeat_one"},
         {"random", "shuffle"}, {"random_s", "shuffle"},
         {"btn_back", "arrow_back"},
         {"speed", "graphic_eq"}, {"speed_s", "graphic_eq"},
@@ -656,6 +664,13 @@ static void xml_order_cb(lv_event_t * e)
     if (x && !x->root_deleted && x->ops.order) x->ops.order(x->ops.user);
 }
 
+static void xml_favorite_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_wps_xml_t * x = (shelf_wps_xml_t *) lv_event_get_user_data(e);
+    if (x && !x->root_deleted && x->ops.favorite) x->ops.favorite(x->ops.user);
+}
+
 static void xml_more_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
@@ -678,7 +693,8 @@ static void xml_dismiss_cb(lv_event_t * e)
 static void xml_seek_cb(lv_event_t * e)
 {
     shelf_wps_xml_t * x = (shelf_wps_xml_t *) lv_event_get_user_data(e);
-    if (!x || x->root_deleted || !x->ops.seek) return;
+    if (!x || x->root_deleted) return;
+    lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t * slider = (lv_obj_t *) lv_event_get_target(e);
     int v = 0;
     if (lv_obj_check_type(slider, &lv_arc_class))
@@ -687,10 +703,23 @@ static void xml_seek_cb(lv_event_t * e)
         v = (int) lv_slider_get_value(slider);
     if (v < 0) v = 0;
     if (v > 100) v = 100;
-    uint64_t dur = 0;
-    shelf_audio_state_t st;
-    if (shelf_audio_read_state(&st)) dur = st.duration_ms;
-    if (dur > 0) x->ops.seek(x->ops.user, dur * (uint64_t) v / 100u);
+    uint64_t dur = x->roles.last_dur_ms;
+    if (dur == 0) {
+        shelf_audio_state_t st;
+        if (shelf_audio_read_state(&st)) dur = st.duration_ms;
+    }
+    if (dur == 0) return;
+    uint64_t target_ms = dur * (uint64_t) v / 100u;
+    if (code == LV_EVENT_VALUE_CHANGED) {
+        if (x->roles.pos) {
+            char tbuf[16];
+            shelf_audio_format_time(target_ms, tbuf, sizeof(tbuf));
+            lv_label_set_text(x->roles.pos, tbuf);
+            snprintf(x->roles.pos_cache, sizeof(x->roles.pos_cache), "%s", tbuf);
+        }
+        return;
+    }
+    if (x->ops.seek) x->ops.seek(x->ops.user, target_ms);
 }
 
 static void xml_compact_anim_exec(void * var, int32_t v);
@@ -1366,7 +1395,7 @@ static void xml_style_layout(shelf_wps_xml_t * x)
     for (size_t i = 0; i < sizeof(muted) / sizeof(muted[0]); i++)
         if (muted[i]) lv_obj_add_style(muted[i], &s_text_muted, 0);
 
-    lv_obj_t * glyphs[] = { r->order, r->prev, r->next, r->more, r->play, r->dismiss_icon };
+    lv_obj_t * glyphs[] = { r->order, r->prev, r->next, r->more, r->play, r->dismiss_icon, r->favorite_icon };
     for (size_t i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); i++)
         if (glyphs[i]) lv_obj_add_style(glyphs[i], &s_icon_tint, 0);
 
@@ -1482,6 +1511,7 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     xml_roles_t * r = &x->roles;
     xml_lyrics_reset(r);
     r->play_state = -1;
+    r->fav_state = -1;
 
     x->root = lv_obj_create(parent);
     lv_obj_remove_style_all(x->root);
@@ -1577,17 +1607,41 @@ shelf_wps_xml_t * shelf_wps_xml_create(lv_obj_t * parent, const char * path,
     bind_click(r->prev, xml_prev_cb, x);
     bind_click(r->next, xml_next_cb, x);
     bind_click(r->order, xml_order_cb, x);
+    if (r->order) lv_obj_set_ext_click_area(r->order, 10);
+    if (r->favorite) {
+        bind_click(r->favorite, xml_favorite_cb, x);
+        lv_obj_clear_flag(r->favorite, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_ext_click_area(r->favorite, 8);
+        if (r->favorite_icon) lv_obj_clear_flag(r->favorite_icon, LV_OBJ_FLAG_CLICKABLE);
+        if (r->card && lv_obj_get_parent(r->favorite) == r->card)
+            lv_obj_move_foreground(r->favorite);
+    } else if (r->favorite_icon) {
+        bind_click(r->favorite_icon, xml_favorite_cb, x);
+        lv_obj_clear_flag(r->favorite_icon, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_ext_click_area(r->favorite_icon, 8);
+    }
     bind_click(r->more, xml_more_cb, x);
     bind_click(r->dismiss, xml_dismiss_cb, x);
     if (r->dismiss) lv_obj_move_foreground(r->dismiss);
 
     if (r->progress) {
-        if (lv_obj_check_type(r->progress, &lv_arc_class))
-            lv_obj_clear_flag(r->progress, LV_OBJ_FLAG_CLICKABLE);
+        if (lv_obj_check_type(r->progress, &lv_arc_class)) {
+            /* Enable native LVGL 9 annular ring hit-testing so dragging the
+             * circular progress rim seeks cleanly while taps inside the cover
+             * pass straight through to cover_card (fullscreen lyrics). */
+            lv_obj_add_flag(r->progress, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_ADV_HITTEST);
+            lv_obj_set_ext_click_area(r->progress, 18);
+        }
         if (lv_obj_has_flag(r->progress, LV_OBJ_FLAG_CLICKABLE)) {
             lv_obj_clear_flag(r->progress, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            lv_obj_add_event_cb(r->progress, xml_seek_cb, LV_EVENT_VALUE_CHANGED, x);
             lv_obj_add_event_cb(r->progress, xml_seek_cb, LV_EVENT_RELEASED, x);
         }
+    }
+
+    if (r->song_count) {
+        lv_label_set_long_mode(r->song_count, LV_LABEL_LONG_MODE_CLIP);
+        lv_obj_set_width(r->song_count, LV_SIZE_CONTENT);
     }
 
     lv_obj_t * one_line[] = { r->title, r->artist, r->album };
@@ -2418,6 +2472,121 @@ static void xml_set_backdrop(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * 
         lv_obj_set_style_bg_opa(r->overlay, LV_OPA_COVER, 0);
 }
 
+static const char * xml_mode_icon_name(const char * mode)
+{
+    if (!mode || !mode[0]) return "repeat";
+    if (strcmp(mode, "shuffle") == 0) return "shuffle";
+    if (strcmp(mode, "repeat_one") == 0) return "repeat_one";
+    if (strcmp(mode, "sequential") == 0) return "list";
+    return "repeat";
+}
+
+void shelf_wps_xml_set_mode(shelf_wps_xml_t * x, const char * mode)
+{
+    if (!x || x->root_deleted) return;
+    xml_roles_t * r = &x->roles;
+    if (!r->order || !lv_obj_check_type(r->order, &lv_image_class)) return;
+    const char * m = (mode && mode[0]) ? mode : "repeat_all";
+    if (strcmp(r->mode_cache, m) == 0) return;
+    snprintf(r->mode_cache, sizeof(r->mode_cache), "%s", m);
+    char src[640];
+    icon_src(xml_mode_icon_name(m), src, sizeof(src));
+    lv_image_set_src(r->order, src);
+}
+
+void shelf_wps_xml_set_favorite(shelf_wps_xml_t * x, bool favorite)
+{
+    if (!x || x->root_deleted) return;
+    xml_roles_t * r = &x->roles;
+    lv_obj_t * target = r->favorite_icon;
+    if (!target && r->favorite && lv_obj_check_type(r->favorite, &lv_image_class))
+        target = r->favorite;
+    if (!target) return;
+    int fs = favorite ? 1 : 0;
+    if (r->fav_state == fs) return;
+    r->fav_state = fs;
+    char src[640];
+    icon_src(favorite ? "favorite_fill" : "favorite", src, sizeof(src));
+    lv_image_set_src(target, src);
+    if (favorite) {
+        lv_obj_set_style_image_recolor(target, lv_color_hex(0xFF4D6D), 0);
+        lv_obj_set_style_image_recolor_opa(target, LV_OPA_COVER, 0);
+    } else {
+        /* If favorite_circle has a dark translucent backing, always keep white
+         * heart even on light flat layouts; otherwise let s_icon_tint rule. */
+        bool dark_bg = s_styles_dark_backdrop ||
+                       (r->favorite && lv_obj_get_style_bg_opa(r->favorite, 0) > 40);
+        if (dark_bg) {
+            lv_obj_set_style_image_recolor(target, lv_color_white(), 0);
+            lv_obj_set_style_image_recolor_opa(target, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_remove_local_style_prop(target, LV_STYLE_IMAGE_RECOLOR, 0);
+            lv_obj_remove_local_style_prop(target, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
+        }
+    }
+}
+
+static void xml_apply_quality_badge(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
+{
+    xml_roles_t * r = &x->roles;
+    const char * txt = (st->have_track && st->quality_label && st->quality_label[0])
+                       ? st->quality_label
+                       : (st->have_track && st->format ? st->format : "");
+    bool has_badge = (st->have_track && txt[0] != '\0');
+    bool dark = s_styles_dark_backdrop;
+    uint32_t dark_fg = st->quality_color ? st->quality_color : 0xD0CCD8;
+    uint32_t fg = dark ? (st->quality_filled ? 0xFFFFFF : dark_fg)
+                       : (st->quality_filled ? 0xFFFFFF : (st->quality_light_fg ? st->quality_light_fg : 0x787482));
+    uint32_t bd = dark ? dark_fg
+                       : (st->quality_filled ? dark_fg : (st->quality_light_bd ? st->quality_light_bd : 0xC5C0D0));
+    uint32_t bg = dark ? dark_fg
+                       : (st->quality_filled ? dark_fg : (st->quality_light_bg ? st->quality_light_bg : 0xECEAF0));
+    lv_opa_t bg_opa = st->quality_filled ? 215 : (dark ? 32 : LV_OPA_COVER);
+
+    if (r->quality) {
+        if (!r->quality_styled) {
+            lv_obj_t * qic = role(r->quality, "quality_icon");
+            if (qic) lv_obj_add_flag(qic, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_opa(r->quality, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(r->quality, 0, 0);
+            lv_obj_set_style_pad_all(r->quality, 0, 0);
+            lv_obj_set_style_clip_corner(r->quality, false, 0);
+        }
+        bool hide = (r->lyrics_open && r->lyrics_owned) || !has_badge;
+        if (!r->quality_valid || r->quality_hidden != hide) {
+            r->quality_valid = true;
+            r->quality_hidden = hide;
+            lv_obj_set_flag(r->quality, LV_OBJ_FLAG_HIDDEN, hide);
+        }
+    }
+    if (r->format) {
+        xml_label_cached(r->format, r->format_cache, sizeof(r->format_cache), has_badge ? txt : "");
+        if (!r->quality_styled || r->quality_color_cache != dark_fg ||
+            r->quality_filled_cache != st->quality_filled ||
+            r->quality_dark_cache != dark) {
+            r->quality_styled = true;
+            r->quality_color_cache = dark_fg;
+            r->quality_filled_cache = st->quality_filled;
+            r->quality_dark_cache = dark;
+            lv_obj_set_width(r->format, LV_SIZE_CONTENT);
+            lv_obj_set_height(r->format, LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_hor(r->format, 9, 0);
+            lv_obj_set_style_pad_ver(r->format, 2, 0);
+            lv_obj_set_style_radius(r->format, 6, 0);
+            lv_obj_set_style_border_width(r->format, 1, 0);
+            lv_obj_set_style_border_opa(r->format, 230, 0);
+            lv_obj_set_style_border_color(r->format, lv_color_hex(bd), 0);
+            lv_obj_set_style_bg_color(r->format, lv_color_hex(bg), 0);
+            lv_obj_set_style_bg_opa(r->format, bg_opa, 0);
+            lv_obj_set_style_text_color(r->format, lv_color_hex(fg), 0);
+            if (r->quality && lv_obj_get_style_layout(r->quality, 0) == LV_LAYOUT_NONE) {
+                lv_obj_align(r->format, LV_ALIGN_CENTER, 0, 0);
+            }
+        }
+        lv_obj_set_flag(r->format, LV_OBJ_FLAG_HIDDEN, !has_badge);
+    }
+}
+
 void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
 {
     if (!x || x->root_deleted || !st) return;
@@ -2430,17 +2599,7 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
                      st->have_track && st->artist && st->artist[0] ? st->artist : "Shelf 音乐");
     xml_label_cached(r->album, r->album_cache, sizeof(r->album_cache),
                      st->have_track && st->album ? st->album : "");
-    xml_label_cached(r->format, r->format_cache, sizeof(r->format_cache),
-                     st->have_track && st->format ? st->format : "");
-    if (r->quality) {
-        bool hide = (r->lyrics_open && r->lyrics_owned) ||
-                    !(st->have_track && st->format && st->format[0]);
-        if (!r->quality_valid || r->quality_hidden != hide) {
-            r->quality_valid = true;
-            r->quality_hidden = hide;
-            lv_obj_set_flag(r->quality, LV_OBJ_FLAG_HIDDEN, hide);
-        }
-    }
+    xml_apply_quality_badge(x, st);
     if (r->song_count) {
         char b[32];
         if (st->have_track && st->total > 0)
@@ -2459,6 +2618,7 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
         lv_obj_set_style_opa(r->lyrics_dim, r->lyrics_open ? 170 : 0, 0);
     }
     xml_lyrics_refresh(r, st);
+    r->last_dur_ms = st->have_track ? st->duration_ms : 0;
     if (r->progress && !lv_obj_has_state(r->progress, LV_STATE_PRESSED)) {
         int v = 0;
         if (st->have_track && st->duration_ms > 0) {
@@ -2493,6 +2653,8 @@ void shelf_wps_xml_update(shelf_wps_xml_t * x, const shelf_wps_xml_state_t * st)
             lv_image_set_src(r->play, src);
         }
     }
+    shelf_wps_xml_set_mode(x, st->mode);
+    shelf_wps_xml_set_favorite(x, st->have_track && st->favorite);
 }
 
 static void xml_set_controls_visible(xml_roles_t * r, bool visible)

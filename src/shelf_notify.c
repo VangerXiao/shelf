@@ -1,5 +1,6 @@
 #include "shelf_notify.h"
 
+#include "shelf_services.h"
 #include "shelf_storage.h"
 #include "cjson/cJSON.h"
 
@@ -125,6 +126,7 @@ bool shelf_notify_post(const char * app_id, const char * key,
                        const char * title, const char * body, int priority)
 {
     if (!valid_app_id(app_id)) return false;
+    if (!shelf_app_perm_banner(app_id)) return false;
     if (key && key[0] && !valid_key(key)) return false;
     if (priority < 0) priority = 0;
     if (priority > 2) priority = 2;

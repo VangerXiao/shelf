@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "updated": "2026-12-31",
+  "updated": "2027-01-01",
   "apps": [
     {
       "id": "netease",
@@ -15,7 +15,7 @@
         "de": "NetEase Music",
         "ru": "NetEase Music"
       },
-      "version": "1.0",
+      "version": "1.1",
       "type": "miniapp",
       "author": "Shelf Official Demo",
       "category": "音乐流媒体",
@@ -30,18 +30,18 @@
         "ru": "Стриминг"
       },
       "color": "#E60026",
-      "summary": "直连网易云榜单与云搜索，支持扫码登录、我的歌单、同步双语歌词与系统 WPS 后台播放。",
+      "summary": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、热门歌单与榜单，支持扫码登录、同步双语歌词与系统 WPS 后台播放。",
       "summary_i18n": {
-        "zh-CN": "直连网易云榜单与云搜索，支持扫码登录、我的歌单、同步双语歌词与系统 WPS 后台播放。",
-        "zh-TW": "直連網易雲榜單與雲端搜尋，支援掃碼登入、我的歌單、同步雙語歌詞與系統 WPS 背景播放。",
-        "en": "NetEase Cloud Music client with QR login, playlists, synced bilingual lyrics, and system WPS playback.",
-        "ja": "NetEase Music クライアント。QR ログイン・プレイリスト・同期歌詞・システム WPS 再生に対応。",
-        "ko": "QR 로그인, 플레이리스트, 실시간 동기화 가사 및 시스템 WPS 재생을 지원하는 NetEase 클라이언트.",
-        "fr": "Client NetEase Music avec connexion QR, playlists, paroles synchronisées et lecture WPS.",
-        "de": "NetEase-Music-Client mit QR-Login, Playlists, synchronen Liedtexten und WPS-Wiedergabe.",
-        "ru": "Клиент NetEase Music с QR-входом, плейлистами, синхронными текстами и WPS-воспроизведением."
+        "zh-CN": "直连网易云每日推荐、私人雷达、私人 FM、音乐云盘、热门歌单与榜单，支持扫码登录、同步双语歌词与系统 WPS 后台播放。",
+        "zh-TW": "直連網易雲每日推薦、私人雷達、私人 FM、音樂雲碟、熱門歌單與榜單，支援掃碼登入、同步雙語歌詞與系統 WPS 背景播放。",
+        "en": "NetEase Cloud Music with Daily Mix, Personal Radar, FM, Cloud Drive, Hot Playlists, QR login, synced lyrics, and WPS playback.",
+        "ja": "NetEase Music クライアント。デイリー推薦・レーダー・FM・クラウド・人気プレイリスト・QR ログイン・WPS 再生に対応。",
+        "ko": "데일리 추천·레이더·FM·클라우드·인기 플레이리스트·QR 로그인·WPS 재생을 지원하는 NetEase 클라이언트.",
+        "fr": "Client NetEase Music avec Daily Mix, Radar, FM, Cloud Drive, playlists populaires, connexion QR et lecture WPS.",
+        "de": "NetEase-Music-Client mit Tagesmix, Radar, FM, Cloud Drive, beliebten Playlists, QR-Login und WPS-Wiedergabe.",
+        "ru": "Клиент NetEase Music с ежедневными рекомендациями, радарами, FM, облаком, QR-входом и WPS-воспроизведением."
       },
-      "size_kb": 50,
+      "size_kb": 61,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
       "files": [
         {
@@ -52,7 +52,7 @@
         {
           "path": "main.js",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/main.js",
-          "size": 40508
+          "size": 52481
         },
         {
           "path": "icon.png",

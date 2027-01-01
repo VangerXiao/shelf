@@ -9,7 +9,10 @@
 #include "shelf_keys.h"
 #include "shelf_media.h"
 #include "shelf_music_ui.h"
+#include "shelf_notify.h"
 #include "shelf_persist.h"
+#include "shelf_services.h"
+#include "shelf_storage.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include "quickjs.h"
@@ -1003,7 +1006,7 @@ static JSValue js_ui_toast(JSContext * ctx, JSValueConst this_val, int argc, JSV
     int32_t ms = 1800;
     if (argc >= 2 && JS_IsNumber(argv[1])) JS_ToInt32(ctx, &ms, argv[1]);
     if (s) {
-        shelf_ui_toast(s, (uint32_t) (ms > 0 ? ms : 1800));
+        shelf_ui_toast_from(g_cur_app.id, s, (uint32_t) (ms > 0 ? ms : 1800));
         JS_FreeCString(ctx, s);
     }
     return JS_UNDEFINED;
@@ -1027,7 +1030,7 @@ typedef struct {
     int status;
     char * resp_body;
     size_t resp_len;
-    char cookies[1024];
+    char cookies[8192];
 } http_job_t;
 
 static pthread_mutex_t g_http_lim_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1306,7 +1309,7 @@ static JSValue js_media_play_queue(JSContext * ctx, JSValueConst this_val, int a
     char badge[32];
     snprintf(badge, sizeof(badge), "%s", g_cur_app.name);
     uint32_t badge_col = g_cur_app.color ? g_cur_app.color : 0xEC4141;
-    char cookie[1024] = "", api_base[256] = "", quality[32] = "exhigh";
+    char cookie[2048] = "", api_base[256] = "", quality[32] = "exhigh";
     if (argc >= 3 && JS_IsObject(argv[2])) {
         js_prop_str(ctx, argv[2], "badge", badge, sizeof(badge));
         js_prop_color(ctx, argv[2], "badgeColor", &badge_col);
@@ -1410,6 +1413,225 @@ static JSValue js_media_get_state(JSContext * ctx, JSValueConst this_val, int ar
     return o;
 }
 
+/* ---------------- JS Bindings: shelf.notify / shelf.widget / shelf.cc ---------------- */
+
+#define MINIAPP_MAX_CC_CBS 8
+typedef struct {
+    bool used;
+    char tile_id[33];
+    JSValue cb;
+} ma_cc_cb_t;
+
+static ma_cc_cb_t g_cc_cbs[MINIAPP_MAX_CC_CBS];
+
+static bool miniapp_cc_live_handler(const char * app_id, const char * tile_id, bool new_active)
+{
+    if (!g_running || !g_ctx || !app_id || !tile_id) return false;
+    if (strcmp(app_id, g_cur_app.id) != 0) return false;
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used && strcmp(g_cc_cbs[i].tile_id, tile_id) == 0 &&
+            JS_IsFunction(g_ctx, g_cc_cbs[i].cb)) {
+            JSValue fn = JS_DupValue(g_ctx, g_cc_cbs[i].cb);
+            JSValue arg = JS_NewBool(g_ctx, new_active);
+            JSValue r = JS_Call(g_ctx, fn, JS_UNDEFINED, 1, &arg);
+            JS_FreeValue(g_ctx, arg);
+            JS_FreeValue(g_ctx, fn);
+            if (JS_IsException(r)) js_log_exception(g_ctx);
+            JS_FreeValue(g_ctx, r);
+            return true;
+        }
+    }
+    return false;
+}
+
+static JSValue js_notify_post(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
+    char key[61] = "", title[128] = "", body[512] = "";
+    int priority = 1;
+    js_prop_str(ctx, argv[0], "key", key, sizeof(key));
+    js_prop_str(ctx, argv[0], "title", title, sizeof(title));
+    js_prop_str(ctx, argv[0], "body", body, sizeof(body));
+    js_prop_int(ctx, argv[0], "priority", &priority);
+    if (!title[0] && !body[0]) return JS_NewBool(ctx, false);
+    bool ok = shelf_notify_post(g_cur_app.id, key[0] ? key : NULL,
+                                title[0] ? title : g_cur_app.name, body, priority);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_notify_cancel(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1) return JS_NewBool(ctx, false);
+    const char * key = JS_ToCString(ctx, argv[0]);
+    if (!key) return JS_NewBool(ctx, false);
+    bool ok = shelf_notify_cancel(g_cur_app.id, key);
+    JS_FreeCString(ctx, key);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_notify_cancel_all(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val; (void) argc; (void) argv;
+    return JS_NewBool(ctx, shelf_notify_cancel_all(g_cur_app.id));
+}
+
+static JSValue js_widget_register(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
+    char id[33] = "main", name[64] = "", title[96] = "", subtitle[128] = "", badge[32] = "", icon[32] = "inventory_2";
+    int cols = 4, rows = 2, progress = -1;
+    uint32_t bg_col = g_cur_app.color ? g_cur_app.color : 0x3A2E5C;
+    uint32_t ac_col = 0xE8DEF8;
+    js_prop_str(ctx, argv[0], "id", id, sizeof(id));
+    js_prop_str(ctx, argv[0], "name", name, sizeof(name));
+    js_prop_str(ctx, argv[0], "title", title, sizeof(title));
+    js_prop_str(ctx, argv[0], "subtitle", subtitle, sizeof(subtitle));
+    js_prop_str(ctx, argv[0], "badge", badge, sizeof(badge));
+    js_prop_str(ctx, argv[0], "icon", icon, sizeof(icon));
+    js_prop_int(ctx, argv[0], "cols", &cols);
+    js_prop_int(ctx, argv[0], "rows", &rows);
+    js_prop_int(ctx, argv[0], "progress", &progress);
+    js_prop_color(ctx, argv[0], "bgColor", &bg_col);
+    js_prop_color(ctx, argv[0], "accentColor", &ac_col);
+    if (!name[0]) snprintf(name, sizeof(name), "%s", g_cur_app.name);
+    if (!title[0]) snprintf(title, sizeof(title), "%s", name);
+    bool ok = shelf_ext_widget_register(g_cur_app.id, id, name, cols, rows,
+                                        title, subtitle, badge, icon,
+                                        bg_col, ac_col, progress);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_widget_update(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 2 || !JS_IsObject(argv[1])) return JS_NewBool(ctx, false);
+    const char * id = JS_ToCString(ctx, argv[0]);
+    if (!id) return JS_NewBool(ctx, false);
+    char title[96] = "", subtitle[128] = "", badge[32] = "";
+    bool has_t = js_prop_str(ctx, argv[1], "title", title, sizeof(title));
+    bool has_s = js_prop_str(ctx, argv[1], "subtitle", subtitle, sizeof(subtitle));
+    bool has_b = js_prop_str(ctx, argv[1], "badge", badge, sizeof(badge));
+    int prog = -2;
+    js_prop_int(ctx, argv[1], "progress", &prog);
+    uint32_t bg = 0, ac = 0;
+    bool has_bg = js_prop_color(ctx, argv[1], "bgColor", &bg);
+    bool has_ac = js_prop_color(ctx, argv[1], "accentColor", &ac);
+    bool ok = shelf_ext_widget_update(g_cur_app.id, id,
+                                      has_t ? title : NULL,
+                                      has_s ? subtitle : NULL,
+                                      has_b ? badge : NULL,
+                                      prog, has_bg, bg, has_ac, ac);
+    JS_FreeCString(ctx, id);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_widget_remove(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1) return JS_NewBool(ctx, false);
+    const char * id = JS_ToCString(ctx, argv[0]);
+    if (!id) return JS_NewBool(ctx, false);
+    bool ok = shelf_ext_widget_remove(g_cur_app.id, id);
+    JS_FreeCString(ctx, id);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_cc_register_tile(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_NewBool(ctx, false);
+    char id[33] = "toggle", title[48] = "", state_text[48] = "", icon[32] = "inventory_2", action[64] = "";
+    bool active = false, open_on_tap = false;
+    uint32_t accent = g_cur_app.color ? g_cur_app.color : 0x6750A4;
+    js_prop_str(ctx, argv[0], "id", id, sizeof(id));
+    js_prop_str(ctx, argv[0], "title", title, sizeof(title));
+    js_prop_str(ctx, argv[0], "stateText", state_text, sizeof(state_text));
+    js_prop_str(ctx, argv[0], "icon", icon, sizeof(icon));
+    js_prop_str(ctx, argv[0], "action", action, sizeof(action));
+    js_prop_color(ctx, argv[0], "accentColor", &accent);
+    JSValue va = JS_GetPropertyStr(ctx, argv[0], "active");
+    if (JS_IsBool(va)) active = JS_ToBool(ctx, va) > 0;
+    JS_FreeValue(ctx, va);
+    JSValue vo = JS_GetPropertyStr(ctx, argv[0], "openOnTap");
+    if (JS_IsBool(vo)) open_on_tap = JS_ToBool(ctx, vo) > 0;
+    JS_FreeValue(ctx, vo);
+    if (!title[0]) snprintf(title, sizeof(title), "%s", g_cur_app.name);
+
+    JSValue cb = JS_GetPropertyStr(ctx, argv[0], "onToggle");
+    if (JS_IsFunction(ctx, cb)) {
+        int slot = -1;
+        for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+            if (g_cc_cbs[i].used && strcmp(g_cc_cbs[i].tile_id, id) == 0) { slot = i; break; }
+            if (!g_cc_cbs[i].used && slot < 0) slot = i;
+        }
+        if (slot >= 0) {
+            if (g_cc_cbs[slot].used && !JS_IsUndefined(g_cc_cbs[slot].cb))
+                JS_FreeValue(ctx, g_cc_cbs[slot].cb);
+            g_cc_cbs[slot].used = true;
+            snprintf(g_cc_cbs[slot].tile_id, sizeof(g_cc_cbs[slot].tile_id), "%s", id);
+            g_cc_cbs[slot].cb = JS_DupValue(ctx, cb);
+            shelf_ext_tile_set_live_handler(miniapp_cc_live_handler);
+        }
+    }
+    JS_FreeValue(ctx, cb);
+
+    bool ok = shelf_ext_tile_register(g_cur_app.id, id, title, state_text,
+                                      icon, active, accent, open_on_tap, action);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_cc_set_tile_state(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 2 || !JS_IsObject(argv[1])) return JS_NewBool(ctx, false);
+    const char * id = JS_ToCString(ctx, argv[0]);
+    if (!id) return JS_NewBool(ctx, false);
+    char title[48] = "", state_text[48] = "", icon[32] = "";
+    bool has_t = js_prop_str(ctx, argv[1], "title", title, sizeof(title));
+    bool has_s = js_prop_str(ctx, argv[1], "stateText", state_text, sizeof(state_text));
+    bool has_i = js_prop_str(ctx, argv[1], "icon", icon, sizeof(icon));
+    bool has_a = false, active = false;
+    JSValue va = JS_GetPropertyStr(ctx, argv[1], "active");
+    if (JS_IsBool(va)) { has_a = true; active = JS_ToBool(ctx, va) > 0; }
+    JS_FreeValue(ctx, va);
+    bool ok = shelf_ext_tile_set_state(g_cur_app.id, id, has_a, active,
+                                       has_t ? title : NULL,
+                                       has_s ? state_text : NULL,
+                                       has_i ? icon : NULL);
+    JS_FreeCString(ctx, id);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_cc_remove_tile(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1) return JS_NewBool(ctx, false);
+    const char * id = JS_ToCString(ctx, argv[0]);
+    if (!id) return JS_NewBool(ctx, false);
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used && strcmp(g_cc_cbs[i].tile_id, id) == 0) {
+            if (g_ctx && !JS_IsUndefined(g_cc_cbs[i].cb)) JS_FreeValue(g_ctx, g_cc_cbs[i].cb);
+            memset(&g_cc_cbs[i], 0, sizeof(g_cc_cbs[i]));
+            g_cc_cbs[i].cb = JS_UNDEFINED;
+        }
+    }
+    bool ok = shelf_ext_tile_remove(g_cur_app.id, id);
+    JS_FreeCString(ctx, id);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_app_get_launch_action(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val; (void) argc; (void) argv;
+    char act[64] = "";
+    if (!shelf_services_take_launch_action(g_cur_app.id, act, sizeof(act)))
+        return JS_NULL;
+    return JS_NewString(ctx, act);
+}
+
 /* ---------------- JS Bindings: Timers & App ---------------- */
 
 static void timer_lv_cb(lv_timer_t * t)
@@ -1437,6 +1659,15 @@ static JSValue js_add_timer(JSContext * ctx, int argc, JSValueConst * argv, bool
     int32_t ms = 100;
     JS_ToInt32(ctx, &ms, argv[1]);
     if (ms < 16) ms = 16;
+    shelf_ext_tile_set_live_handler(NULL);
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used) {
+            if (g_ctx && !JS_IsUndefined(g_cc_cbs[i].cb)) JS_FreeValue(g_ctx, g_cc_cbs[i].cb);
+            memset(&g_cc_cbs[i], 0, sizeof(g_cc_cbs[i]));
+            g_cc_cbs[i].cb = JS_UNDEFINED;
+        }
+    }
+
     for (int i = 0; i < MINIAPP_MAX_TIMERS; i++) {
         if (!g_timers[i].used) {
             g_timers[i].used = true;
@@ -1468,6 +1699,15 @@ static JSValue js_clear_timer(JSContext * ctx, JSValueConst this_val, int argc, 
     (void) this_val;
     uint32_t id = 0;
     if (argc < 1 || JS_ToUint32(ctx, &id, argv[0]) != 0 || id == 0) return JS_UNDEFINED;
+    shelf_ext_tile_set_live_handler(NULL);
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used) {
+            if (g_ctx && !JS_IsUndefined(g_cc_cbs[i].cb)) JS_FreeValue(g_ctx, g_cc_cbs[i].cb);
+            memset(&g_cc_cbs[i], 0, sizeof(g_cc_cbs[i]));
+            g_cc_cbs[i].cb = JS_UNDEFINED;
+        }
+    }
+
     for (int i = 0; i < MINIAPP_MAX_TIMERS; i++) {
         if (g_timers[i].used && g_timers[i].id == id) {
             if (g_timers[i].timer) lv_timer_delete(g_timers[i].timer);
@@ -1522,6 +1762,15 @@ static void miniapp_destroy(void)
                 JS_FreeValue(g_ctx, g_http_slots[i].cb);
             g_http_slots[i].cb = JS_UNDEFINED;
             g_http_slots[i].used = false;
+        }
+    }
+
+    shelf_ext_tile_set_live_handler(NULL);
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used) {
+            if (g_ctx && !JS_IsUndefined(g_cc_cbs[i].cb)) JS_FreeValue(g_ctx, g_cc_cbs[i].cb);
+            memset(&g_cc_cbs[i], 0, sizeof(g_cc_cbs[i]));
+            g_cc_cbs[i].cb = JS_UNDEFINED;
         }
     }
 
@@ -1609,12 +1858,31 @@ static void register_sdk(JSContext * ctx)
     JS_SetPropertyStr(ctx, media, "openWps", JS_NewCFunction(ctx, js_media_open_wps, "openWps", 0));
     JS_SetPropertyStr(ctx, shelf, "media", media);
 
+    JSValue notify = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, notify, "post", JS_NewCFunction(ctx, js_notify_post, "post", 1));
+    JS_SetPropertyStr(ctx, notify, "cancel", JS_NewCFunction(ctx, js_notify_cancel, "cancel", 1));
+    JS_SetPropertyStr(ctx, notify, "cancelAll", JS_NewCFunction(ctx, js_notify_cancel_all, "cancelAll", 0));
+    JS_SetPropertyStr(ctx, shelf, "notify", notify);
+
+    JSValue widget = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, widget, "register", JS_NewCFunction(ctx, js_widget_register, "register", 1));
+    JS_SetPropertyStr(ctx, widget, "update", JS_NewCFunction(ctx, js_widget_update, "update", 2));
+    JS_SetPropertyStr(ctx, widget, "remove", JS_NewCFunction(ctx, js_widget_remove, "remove", 1));
+    JS_SetPropertyStr(ctx, shelf, "widget", widget);
+
+    JSValue cc = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, cc, "registerTile", JS_NewCFunction(ctx, js_cc_register_tile, "registerTile", 1));
+    JS_SetPropertyStr(ctx, cc, "setTileState", JS_NewCFunction(ctx, js_cc_set_tile_state, "setTileState", 2));
+    JS_SetPropertyStr(ctx, cc, "removeTile", JS_NewCFunction(ctx, js_cc_remove_tile, "removeTile", 1));
+    JS_SetPropertyStr(ctx, shelf, "cc", cc);
+
     JSValue app = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, app, "id", JS_NewString(ctx, g_cur_app.id));
     JS_SetPropertyStr(ctx, app, "name", JS_NewString(ctx, g_cur_app.name));
     JS_SetPropertyStr(ctx, app, "version", JS_NewString(ctx, g_cur_app.version));
     JS_SetPropertyStr(ctx, app, "dir", JS_NewString(ctx, g_app_dir));
     JS_SetPropertyStr(ctx, app, "close", JS_NewCFunction(ctx, js_app_close, "close", 0));
+    JS_SetPropertyStr(ctx, app, "getLaunchAction", JS_NewCFunction(ctx, js_app_get_launch_action, "getLaunchAction", 0));
     JS_SetPropertyStr(ctx, shelf, "app", app);
 
     JS_SetPropertyStr(ctx, shelf, "log", JS_NewCFunction(ctx, js_log, "log", 1));
@@ -1662,6 +1930,15 @@ static void miniapp_create(lv_obj_t * parent, const shelf_app_t * app)
         g_widgets[i].on_click = JS_UNDEFINED;
         g_widgets[i].on_submit = JS_UNDEFINED;
     }
+    shelf_ext_tile_set_live_handler(NULL);
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        if (g_cc_cbs[i].used) {
+            if (g_ctx && !JS_IsUndefined(g_cc_cbs[i].cb)) JS_FreeValue(g_ctx, g_cc_cbs[i].cb);
+            memset(&g_cc_cbs[i], 0, sizeof(g_cc_cbs[i]));
+            g_cc_cbs[i].cb = JS_UNDEFINED;
+        }
+    }
+
     for (int i = 0; i < MINIAPP_MAX_TIMERS; i++) {
         g_timers[i].used = false;
         g_timers[i].cb = JS_UNDEFINED;
@@ -1669,6 +1946,10 @@ static void miniapp_create(lv_obj_t * parent, const shelf_app_t * app)
     for (int i = 0; i < MINIAPP_MAX_HTTP; i++) {
         g_http_slots[i].used = false;
         g_http_slots[i].cb = JS_UNDEFINED;
+    }
+    for (int i = 0; i < MINIAPP_MAX_CC_CBS; i++) {
+        g_cc_cbs[i].used = false;
+        g_cc_cbs[i].cb = JS_UNDEFINED;
     }
     widget_alloc(root); /* slot 0 = root */
 
@@ -1803,10 +2084,16 @@ static void ext_launch_async(void * ud)
     shelf_log("external[%s]: exec %s", g_ext_app.id, dst);
     pid_t pid = fork();
     if (pid == 0) {
+        char ndir[512] = "";
+        shelf_storage_notify_dir(ndir, sizeof(ndir));
+        char lact[64] = "";
+        shelf_services_take_launch_action(g_ext_app.id, lact, sizeof(lact));
         setenv("SHELF_ROOT", shelf_root(), 1);
         setenv("SHELF_APP_ID", g_ext_app.id, 1);
         setenv("SHELF_APP_DIR", appdir, 1);
         setenv("SHELF_MEDIA_SOCK", "/tmp/shelf-media.sock", 1);
+        if (ndir[0]) setenv("SHELF_NOTIFY_DIR", ndir, 1);
+        if (lact[0]) setenv("SHELF_LAUNCH_ACTION", lact, 1);
         if (chdir(appdir) != 0) (void) chdir("/");
         execl(dst, g_ext_app.id, (char *) NULL);
         _exit(127);

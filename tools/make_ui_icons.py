@@ -85,12 +85,32 @@ ICONS = [
     "drag_handle",
     "repeat",
     "repeat_one",
+    "trending_flat",
+    "favorite",
     "cast",
     "system_update",
 ]
 
-FILLED = ["thumb_up", "wifi", "bluetooth", "notifications", "play_arrow", "pause",
+FILLED = ["thumb_up", "favorite", "wifi", "bluetooth", "notifications", "play_arrow", "pause",
           "skip_previous", "skip_next"]
+
+# Transport & playback bar icons are normalized to a uniform optical bounding
+# box (36 px inside 48x48, centered on actual alpha ink) so mode, heart,
+# prev/next, and queue sit with identical visual weight and alignment.
+OPTICAL_NORMALIZE = {
+    "shuffle",
+    "repeat",
+    "repeat_one",
+    "trending_flat",
+    "list",
+    "favorite",
+    "skip_previous",
+    "skip_next",
+    "play_arrow",
+    "pause",
+    "more_vert",
+    "queue_music",
+}
 
 # Material Symbols variable axes: FILL, GRAD, opsz, wght.
 AXES_OUTLINED = (0.0, 0.0, 24.0, 400.0)
@@ -107,7 +127,33 @@ def load_codepoints() -> dict[str, int]:
     return points
 
 
-def render(font_path: Path, codepoint: int, axes: tuple[float, float, float, float]) -> Image.Image:
+def render(font_path: Path, codepoint: int, axes: tuple[float, float, float, float],
+           normalize: bool = False) -> Image.Image:
+    if normalize:
+        font = ImageFont.truetype(str(font_path), 112)
+        font.set_variation_by_axes(list(axes))
+        hi = Image.new("RGBA", (160, 160), (255, 255, 255, 0))
+        draw = ImageDraw.Draw(hi)
+        char = chr(codepoint)
+        bbox = draw.textbbox((0, 0), char, font=font)
+        x = (160 - (bbox[2] - bbox[0])) / 2 - bbox[0]
+        y = (160 - (bbox[3] - bbox[1])) / 2 - bbox[1]
+        draw.text((x, y), char, font=font, fill=(255, 255, 255, 255))
+        ink = hi.getbbox()
+        image = Image.new("RGBA", (48, 48), (255, 255, 255, 0))
+        if ink:
+            crop = hi.crop(ink)
+            cw, ch = crop.size
+            target = 36.0
+            scale = target / float(max(cw, ch))
+            nw = max(1, int(round(cw * scale)))
+            nh = max(1, int(round(ch * scale)))
+            resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
+            ox = (48 - nw) // 2
+            oy = (48 - nh) // 2
+            image.alpha_composite(resized, (ox, oy))
+        return image
+
     font = ImageFont.truetype(str(font_path), 48)
     font.set_variation_by_axes(list(axes))
     image = Image.new("RGBA", (48, 48), (255, 255, 255, 0))
@@ -131,9 +177,10 @@ def main() -> None:
         raise SystemExit("missing Material Symbols names: " + ", ".join(missing))
     OUT.mkdir(parents=True, exist_ok=True)
     for name in ICONS:
-        render(FONT_PATH, points[name], AXES_OUTLINED).save(OUT / f"{name}.png")
+        norm = name in OPTICAL_NORMALIZE
+        render(FONT_PATH, points[name], AXES_OUTLINED, normalize=norm).save(OUT / f"{name}.png")
         if name in FILLED:
-            render(FONT_PATH, points[name], AXES_FILLED).save(OUT / f"{name}_fill.png")
+            render(FONT_PATH, points[name], AXES_FILLED, normalize=norm).save(OUT / f"{name}_fill.png")
     print(f"wrote {len(ICONS) + len(FILLED)} icons to {OUT}")
 
 

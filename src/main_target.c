@@ -9,6 +9,7 @@
 
 #include "src/drivers/display/fb/lv_linux_fbdev.h"
 #include "src/drivers/evdev/lv_evdev.h"
+#include "src/core/lv_refr.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -122,6 +123,28 @@ static void find_touch(char * out, size_t size)
     }
 }
 
+static uint32_t g_sb_gate_ok;
+static uint32_t g_sb_gate_veto;
+static uint32_t g_sb_log_tick;
+
+static bool shelf_scroll_blit_gate(lv_display_t * disp, lv_obj_t * obj, const void * on_screen_px)
+{
+    (void) obj;
+    bool ok = disp && on_screen_px && !shelf_ui_is_closing() &&
+              lv_linux_fbdev_last_present_succeeded(disp) &&
+              lv_linux_fbdev_get_active_page(disp) == on_screen_px;
+    if (ok) g_sb_gate_ok++;
+    else g_sb_gate_veto++;
+    uint32_t now = lv_tick_get();
+    if (now - g_sb_log_tick >= 1500u && (g_sb_gate_ok + g_sb_gate_veto) > 0) {
+        shelf_log("scroll_blit: hits=%u veto=%u", g_sb_gate_ok, g_sb_gate_veto);
+        g_sb_gate_ok = 0;
+        g_sb_gate_veto = 0;
+        g_sb_log_tick = now;
+    }
+    return ok;
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -141,6 +164,7 @@ int main(void)
         fprintf(stderr, "shelf: cannot open /dev/fb0\n");
         return 1;
     }
+    lv_scroll_blit_set_gate(shelf_scroll_blit_gate);
 
     char rot[512];
     shelf_path(rot, sizeof(rot), "/rotate180");

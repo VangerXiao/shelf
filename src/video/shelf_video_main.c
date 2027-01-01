@@ -1275,6 +1275,50 @@ static void render_thumb(uint16_t * out, int tw, int th,
     }
 }
 
+#define VIDEO_V565_MAGIC 0x35363556u /* "V565" */
+
+typedef struct {
+    uint32_t magic;
+    uint16_t w;
+    uint16_t h;
+    uint16_t src_w;
+    uint16_t src_h;
+    uint32_t duration_ms;
+    uint32_t reserved[2];
+} video_v565_hdr_t;
+
+static bool write_v565(const char * path, const uint16_t * pixels, int w, int h,
+                       int src_w, int src_h, uint32_t duration_ms)
+{
+    if (!path || !pixels || w <= 0 || h <= 0) return false;
+    FILE * f = fopen(path, "wb");
+    if (!f) return false;
+    video_v565_hdr_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic = VIDEO_V565_MAGIC;
+    hdr.w = (uint16_t) w;
+    hdr.h = (uint16_t) h;
+    hdr.src_w = (uint16_t) (src_w > 0 && src_w <= 65535 ? src_w : 0);
+    hdr.src_h = (uint16_t) (src_h > 0 && src_h <= 65535 ? src_h : 0);
+    hdr.duration_ms = duration_ms;
+    size_t count = (size_t) w * (size_t) h;
+    bool ok = fwrite(&hdr, sizeof(hdr), 1, f) == 1 &&
+              fwrite(pixels, sizeof(uint16_t), count, f) == count;
+    if (ok && fflush(f) != 0) ok = false;
+    int fd = fileno(f);
+    if (ok && fd >= 0) fsync(fd);
+    if (fclose(f) != 0) ok = false;
+    if (!ok) unlink(path);
+    return ok;
+}
+
+static bool has_suffix_ci(const char * s, const char * suf)
+{
+    if (!s || !suf) return false;
+    size_t sl = strlen(s), fl = strlen(suf);
+    return sl >= fl && strcasecmp(s + sl - fl, suf) == 0;
+}
+
 static int thumbnail_main(const char * path, const char * out,
                           int tw, int th)
 {
@@ -1297,53 +1341,99 @@ static int thumbnail_main(const char * path, const char * out,
     const mpeg2_sequence_t * seq = NULL;
     const mpeg2_fbuf_t * last = NULL;
     bool captured = false;
-    while (!captured) {
-        shelf_mpegps_type_t type;
-        const uint8_t * data = NULL;
-        size_t len = 0;
-        bool got = false;
-        while (shelf_mpegps_next(ps, &type, &data, &len)) {
-            if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
-                  int64_t pts = shelf_mpegps_last_pts(ps);
-                  if (pts >= 0 && (g_current_pts < 0 || pts > g_current_pts))
-                      g_current_pts = pts;
-            got = true;
-            mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
-            for (;;) {
-                mpeg2_state_t state = mpeg2_parse(dec);
-                if (state == STATE_BUFFER) break;
-                if (state == STATE_SEQUENCE || state == STATE_SEQUENCE_REPEATED ||
-                    state == STATE_SEQUENCE_MODIFIED) {
-                    if (info->sequence) seq = info->sequence;
-                }
-                if ((state == STATE_SLICE || state == STATE_END ||
-                     state == STATE_INVALID_END) && info->display_fbuf) {
-                    last = info->display_fbuf;
-                    if (shelf_mpegps_progress(ps) >= 0.10) {
-                        render_thumb(pixels, tw, th, seq, last);
-                        captured = true;
-                        break;
+
+    /* Fast path: seek directly to ~10% of the stream so we don't decode the
+     * first 10% of large MPEG files just to grab one preview frame. */
+    bool seeked = shelf_mpegps_seek_fraction(ps, 0.10);
+    for (int pass = 0; pass < 2 && !captured; pass++) {
+        if (pass == 1) {
+            if (!seeked) break;
+            shelf_mpegps_close(ps);
+            mpeg2_close(dec);
+            ps = shelf_mpegps_open(path);
+            dec = mpeg2_init();
+            if (!ps || !dec) break;
+            info = mpeg2_info(dec);
+            seq = NULL;
+            last = NULL;
+            seeked = false;
+        }
+        int frames_seen = 0;
+        while (!captured) {
+            shelf_mpegps_type_t type;
+            const uint8_t * data = NULL;
+            size_t len = 0;
+            bool got = false;
+            while (shelf_mpegps_next(ps, &type, &data, &len)) {
+                if (type != SHELF_MPEGPS_VIDEO || len == 0) continue;
+                got = true;
+                mpeg2_buffer(dec, (uint8_t *) data, (uint8_t *) data + len);
+                for (;;) {
+                    mpeg2_state_t state = mpeg2_parse(dec);
+                    if (state == STATE_BUFFER) break;
+                    if (state == STATE_SEQUENCE || state == STATE_SEQUENCE_REPEATED ||
+                        state == STATE_SEQUENCE_MODIFIED) {
+                        if (info->sequence) seq = info->sequence;
+                    }
+                    if ((state == STATE_SLICE || state == STATE_END ||
+                         state == STATE_INVALID_END) && info->display_fbuf) {
+                        last = info->display_fbuf;
+                        frames_seen++;
+                        if (seeked || shelf_mpegps_progress(ps) >= 0.10) {
+                            render_thumb(pixels, tw, th, seq, last);
+                            captured = true;
+                            break;
+                        }
                     }
                 }
+                if (captured || (seeked && frames_seen >= 30)) break;
             }
-            if (captured) break;
+            if (captured || !got || (seeked && frames_seen >= 30)) break;
         }
-        if (captured || !got) break;
+        if (!captured && last) {
+            render_thumb(pixels, tw, th, seq, last);
+            captured = true;
+        }
     }
-    if (!captured && last) {
-        render_thumb(pixels, tw, th, seq, last);
-        captured = true;
+
+    int src_w = 0, src_h = 0;
+    if (seq) {
+        src_w = seq->display_width > 0 ? (int) seq->display_width : (int) seq->width;
+        src_h = seq->display_height > 0 ? (int) seq->display_height : (int) seq->height;
     }
+    mpeg2_close(dec);
+    shelf_mpegps_close(ps);
+
+    uint32_t dur_ms = 0;
+    if (captured && has_suffix_ci(out, ".v565")) {
+        int64_t first = scan_first_video_pts(path);
+        int64_t last_pts = -1;
+        if (first >= 0) {
+            last_pts = scan_last_video_pts(path, 2u * 1024u * 1024u);
+            if (last_pts < first) last_pts = scan_last_video_pts(path, 0);
+        }
+        if (first >= 0 && last_pts >= first) {
+            uint64_t diff = (uint64_t) (last_pts - first);
+            uint64_t ms = ((diff * 1000ULL + 45000ULL) / 90000ULL) + 80ULL;
+            if (ms > 0xffffffffULL) ms = 0xffffffffULL;
+            dur_ms = (uint32_t) ms;
+        }
+    }
+
     char tmp[820];
     snprintf(tmp, sizeof(tmp), "%s.tmp", out);
-    bool ok = captured && write_bmp24(tmp, pixels, tw, th);
+    bool ok = false;
+    if (captured) {
+        if (has_suffix_ci(out, ".v565"))
+            ok = write_v565(tmp, pixels, tw, th, src_w, src_h, dur_ms);
+        else
+            ok = write_bmp24(tmp, pixels, tw, th);
+    }
     if (ok && rename(tmp, out) != 0) {
         unlink(tmp);
         ok = false;
     }
     free(pixels);
-    mpeg2_close(dec);
-    shelf_mpegps_close(ps);
     return ok ? 0 : 1;
 }
 

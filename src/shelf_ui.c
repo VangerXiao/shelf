@@ -25,6 +25,8 @@
 #include "shelf_receivers.h"
 #include "shelf_otg.h"
 #include "shelf_lockscreen.h"
+#include "shelf_oobe.h"
+#include "shelf_cover_pak.h"
 #include "shelf_wallpaper.h"
 #include "shelf_timezone.h"
 #include "shelf_icon.h"
@@ -33,6 +35,7 @@
 #include "shelf_widgets.h"
 #include "shelf_blur.h"
 #include "shelf_persist.h"
+#include "shelf_services.h"
 #include "shelf_i18n.h"
 #include "shelf_light.h"
 
@@ -138,6 +141,9 @@ static lv_obj_t * g_dock;
 static lv_obj_t * g_home_bar;
 static lv_obj_t * g_app_view;
 static lv_obj_t * g_app_home_hit;
+static lv_obj_t * g_home_hidden[64];
+static int g_home_hidden_n;
+static int g_last_press_y;
 static int g_home_hit_x0;
 static int g_home_hit_y0;
 static bool g_home_hit_fired;
@@ -312,6 +318,35 @@ void shelf_ui_evict_bg_apps(int keep_max)
 int shelf_ui_bg_app_count(void)
 {
     return g_bg_app_count;
+}
+
+bool shelf_ui_is_app_cached(const char * app_id)
+{
+    if (!app_id || !app_id[0]) return false;
+    if (bg_app_find_id(app_id) >= 0) return true;
+    shelf_media_state_t ms;
+    shelf_media_get_state(&ms);
+    if (ms.active && strcmp(ms.app_id, app_id) == 0) return true;
+    return false;
+}
+
+bool shelf_ui_force_stop_app(const char * app_id)
+{
+    if (!app_id || !app_id[0]) return false;
+    bool stopped = false;
+    int slot = bg_app_find_id(app_id);
+    if (slot >= 0) {
+        bg_app_destroy_slot(slot);
+        stopped = true;
+    }
+    shelf_media_state_t ms;
+    shelf_media_get_state(&ms);
+    if (ms.active && strcmp(ms.app_id, app_id) == 0) {
+        shelf_media_suspend_audio();
+        stopped = true;
+    }
+    if (stopped) shelf_log("ui: force-stopped app %s", app_id);
+    return stopped;
 }
 
 static bool low_memory_pressure(void)
@@ -819,11 +854,37 @@ static void start_open_from_rect(int app_index, int x0, int y0, int w0, int h0, 
     trans_start_rect(true, NULL, app_index, x0, y0, w0, h0, rad0);
 }
 
+static void home_suspend_for_app(void)
+{
+    if (!g_scr || !g_app_view) return;
+    /* Hide desktop siblings behind fullscreen app view so LVGL neither traverses
+     * the desktop nor rejects Scroll-Blit due to covered background siblings. */
+    lv_obj_set_style_bg_grad_dir(g_scr, LV_GRAD_DIR_NONE, 0);
+    uint32_t cnt = lv_obj_get_child_count(g_scr);
+    for (uint32_t i = 0; i < cnt && g_home_hidden_n < 64; i++) {
+        lv_obj_t * c = lv_obj_get_child(g_scr, i);
+        if (!c || c == g_app_view || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+        g_home_hidden[g_home_hidden_n++] = c;
+    }
+}
+
+static void home_resume_from_app(void)
+{
+    if (g_scr) lv_obj_set_style_bg_grad_dir(g_scr, LV_GRAD_DIR_VER, 0);
+    for (int i = 0; i < g_home_hidden_n; i++) {
+        if (g_home_hidden[i] && lv_obj_is_valid(g_home_hidden[i]))
+            lv_obj_remove_flag(g_home_hidden[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    g_home_hidden_n = 0;
+}
+
 static void start_close(void)
 {
     if (g_busy || g_open_app < 0) return;
     g_closing = true;
     shelf_ime_hide();
+    home_resume_from_app();
     if (g_app_view) lv_obj_add_flag(g_app_view, LV_OBJ_FLAG_HIDDEN);
     if (g_open_has_rect) {
         trans_start_rect(false, NULL, g_open_app,
@@ -860,7 +921,12 @@ static void app_view_gesture_cb(lv_event_t * e)
 {
     lv_indev_t * indev = lv_event_get_indev(e);
     if (!indev) return;
-    shelf_ui_app_gesture(lv_indev_get_gesture_dir(indev));
+    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    /* Prevent accidental exit to Desktop during fast upward list scrolling:
+     * only accept LV_DIR_TOP return-home when the touch started in the bottom
+     * home-bar zone (y >= SHELF_H - 48). */
+    if (dir == LV_DIR_TOP && g_last_press_y < SHELF_H - 48) return;
+    shelf_ui_app_gesture(dir);
 }
 
 static void home_hit_event_cb(lv_event_t * e)
@@ -946,8 +1012,22 @@ static void home_control_center_cb(lv_event_t * e)
 
 static void input_activity_cb(lv_event_t * e)
 {
-    if (lv_event_get_code(e) == LV_EVENT_DELETE) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_DELETE) return;
     shelf_power_activity();
+    if (code == LV_EVENT_PRESSED) {
+        lv_indev_t * indev = lv_event_get_indev(e);
+        if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+            lv_point_t pt;
+            lv_indev_get_point(indev, &pt);
+            g_last_press_y = (int) pt.y;
+        }
+    }
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING ||
+        code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST ||
+        code == LV_EVENT_GESTURE || code == LV_EVENT_KEY) {
+        shelf_cover_pak_notify_interaction();
+    }
 }
 
 static void screen_catcher_cb(lv_event_t * e)
@@ -1509,6 +1589,7 @@ static void show_app_view(int app_index)
         if (g_view_app == app_index) {
             lv_obj_remove_flag(g_app_view, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(g_app_view);
+            home_suspend_for_app();
             if (g_current_ops && g_current_ops->on_resume)
                 g_current_ops->on_resume();
             shelf_ui_raise_home_bar();
@@ -1530,6 +1611,7 @@ static void show_app_view(int app_index)
         g_view_app = app_index;
         lv_obj_remove_flag(g_app_view, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_app_view);
+        home_suspend_for_app();
         if (g_current_ops && g_current_ops->on_resume)
             g_current_ops->on_resume();
         shelf_ui_raise_home_bar();
@@ -1547,6 +1629,7 @@ static void show_app_view(int app_index)
     int limit = shelf_ui_bg_app_limit();
     if (!app_can_keep_alive(app, ops)) {
         shelf_ui_evict_bg_apps(0);
+        shelf_cover_pak_trim_ram();
     } else {
         if (ops == shelf_miniapp_ops()) bg_app_evict_miniapps();
         shelf_ui_evict_bg_apps(limit > 1 ? limit - 1 : 0);
@@ -1560,11 +1643,16 @@ static void show_app_view(int app_index)
      * forwarded past it to the screen, so swipe-up never reaches its handler. */
     lv_obj_clear_flag(g_app_view, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_style_bg_color(g_app_view, lv_color_hex(shade(app->color, 36)), 0);
-    lv_obj_set_style_bg_grad_color(g_app_view, lv_color_hex(0x070A10), 0);
-    lv_obj_set_style_bg_grad_dir(g_app_view, LV_GRAD_DIR_VER, 0);
+    if (!ops) {
+        lv_obj_set_style_bg_grad_color(g_app_view, lv_color_hex(0x070A10), 0);
+        lv_obj_set_style_bg_grad_dir(g_app_view, LV_GRAD_DIR_VER, 0);
+    } else {
+        lv_obj_set_style_bg_grad_dir(g_app_view, LV_GRAD_DIR_NONE, 0);
+    }
     lv_obj_set_style_bg_opa(g_app_view, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_app_view, 0, 0);
     lv_obj_add_event_cb(g_app_view, app_view_gesture_cb, LV_EVENT_GESTURE, NULL);
+    home_suspend_for_app();
 
     if (ops) {
         g_current_ops = ops;
@@ -1611,7 +1699,7 @@ static void show_app_view(int app_index)
      * (plus LV_EVENT_GESTURE fallback) across a generous 260x40 bottom strip
      * so slow or short upward swipes reliably return to Desktop in Settings
      * and every other app. */
-    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 260) / 2, 760, 260, 40);
+    lv_obj_t * hit = new_obj(g_app_view, (SHELF_W - 320) / 2, 764, 320, 36);
     g_app_home_hit = hit;
     lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(hit, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -1621,7 +1709,7 @@ static void show_app_view(int app_index)
     lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(hit, home_hit_event_cb, LV_EVENT_GESTURE, NULL);
 
-    lv_obj_t * bar = new_obj(hit, (260 - 120) / 2, 24, 120, 5);
+    lv_obj_t * bar = new_obj(hit, (320 - 120) / 2, 20, 120, 5);
     lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0x817B86), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
@@ -2803,6 +2891,25 @@ static void picker_item_cb(lv_event_t * e)
     show_toast(TR("已添加小组件"), 1200);
 }
 
+static void picker_ext_item_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx_ext = (int) (intptr_t) lv_event_get_user_data(e);
+    const shelf_ext_widget_t * ew = shelf_ext_widget_get(idx_ext);
+    if (!ew) return;
+    int start_page = g_active_page >= 0 ? g_active_page : 0;
+    int idx = shelf_widgets_add_ext(ew->key, start_page);
+    if (idx < 0 && start_page > 0) idx = shelf_widgets_add_ext(ew->key, 0);
+    if (idx < 0) {
+        show_toast("桌面空间已满", 1600);
+        return;
+    }
+    const shelf_widget_entry_t * we = shelf_widgets_get(idx);
+    int target_page = we ? we->page : start_page;
+    close_widget_picker();
+    rebuild_home_pages(target_page);
+}
+
 static void open_widget_picker(void)
 {
     close_widget_picker();
@@ -2836,8 +2943,9 @@ static void open_widget_picker(void)
     lv_obj_set_pos(title, 24, 24);
 
     lv_obj_t * sub = lv_label_create(sheet);
+    int ext_n = shelf_ext_widget_count();
     char sub_buf[64];
-    snprintf(sub_buf, sizeof(sub_buf), "%d · %s", SHELF_WIDGET_TYPE_COUNT, TR("添加小组件"));
+    snprintf(sub_buf, sizeof(sub_buf), "%d · %s", SHELF_WIDGET_TYPE_COUNT + ext_n, TR("添加小组件"));
     lv_label_set_text(sub, sub_buf);
     if (g_font_12) lv_obj_set_style_text_font(sub, g_font_12, 0);
     lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
@@ -2925,6 +3033,75 @@ static void open_widget_picker(void)
         lv_obj_set_style_radius(sz, 12, 0);
         lv_obj_t * sl = lv_label_create(sz);
         lv_label_set_text(sl, shelf_widgets_size_label(type));
+        if (g_font_12) lv_obj_set_style_text_font(sl, g_font_12, 0);
+        lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_ACCENT), 0);
+        lv_obj_center(sl);
+
+        lv_obj_t * add_pill = new_obj(row, 372, 78, 62, 24);
+        lv_obj_clear_flag(add_pill, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(add_pill, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_bg_opa(add_pill, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(add_pill, 12, 0);
+        lv_obj_t * al = lv_label_create(add_pill);
+        lv_label_set_text(al, TR("+ 添加"));
+        if (g_font_12) lv_obj_set_style_text_font(al, g_font_12, 0);
+        lv_obj_set_style_text_color(al, lv_color_white(), 0);
+        lv_obj_center(al);
+    }
+
+    /* Append third-party registered declarative widgets right below built-ins. */
+    for (int ei = 0; ei < ext_n; ei++) {
+        const shelf_ext_widget_t * ew = shelf_ext_widget_get(ei);
+        if (!ew) continue;
+        int row_i = SHELF_WIDGET_TYPE_COUNT + ei;
+        lv_obj_t * row = new_obj(list, 0, row_i * 124, 448, 114);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_CARD), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(row, 24, 0);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_color(row, lv_color_hex(LIGHT_BORDER), 0);
+        lv_obj_add_event_cb(row, picker_ext_item_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) ei);
+
+        lv_obj_t * pbox = new_obj(row, 11, 11, 172, 92);
+        lv_obj_clear_flag(pbox, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(pbox, lv_color_hex(0x242C4A), 0);
+        lv_obj_set_style_bg_grad_color(pbox, lv_color_hex(0x13172B), 0);
+        lv_obj_set_style_bg_grad_dir(pbox, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_opa(pbox, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(pbox, 18, 0);
+        lv_obj_set_style_clip_corner(pbox, true, 0);
+        shelf_widgets_build_ext_preview(pbox, ew->key);
+
+        lv_obj_t * nm = lv_label_create(row);
+        lv_label_set_text(nm, ew->name);
+        if (g_font_18) lv_obj_set_style_text_font(nm, g_font_18, 0);
+        lv_obj_set_style_text_color(nm, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(nm, 196, 14);
+        lv_obj_set_width(nm, 238);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
+
+        const shelf_app_t * oa = NULL;
+        int aidx = shelf_app_find(ew->app_id);
+        if (aidx >= 0) oa = &g_apps[aidx];
+        lv_obj_t * ds = lv_label_create(row);
+        lv_label_set_text(ds, ew->subtitle[0] ? ew->subtitle : (oa ? oa->name : ew->app_id));
+        if (g_font_12) lv_obj_set_style_text_font(ds, g_font_12, 0);
+        lv_obj_set_style_text_color(ds, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(ds, 196, 40);
+        lv_obj_set_width(ds, 238);
+        lv_label_set_long_mode(ds, LV_LABEL_LONG_WRAP);
+
+        lv_obj_t * sz = new_obj(row, 196, 78, 52, 24);
+        lv_obj_clear_flag(sz, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(sz, lv_color_hex(LIGHT_SELECTED), 0);
+        lv_obj_set_style_bg_opa(sz, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(sz, 12, 0);
+        char sbuf[16];
+        snprintf(sbuf, sizeof(sbuf), "%d×%d", ew->cols, ew->rows);
+        lv_obj_t * sl = lv_label_create(sz);
+        lv_label_set_text(sl, sbuf);
         if (g_font_12) lv_obj_set_style_text_font(sl, g_font_12, 0);
         lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_ACCENT), 0);
         lv_obj_center(sl);
@@ -3824,7 +4001,21 @@ void shelf_ui_refresh_icons(void)
 
 void shelf_ui_toast(const char * text, uint32_t ms)
 {
+    if (g_open_app >= 0 && g_open_app < g_app_count &&
+        !shelf_app_perm_toast(g_apps[g_open_app].id))
+        return;
     show_toast(text, ms);
+}
+
+void shelf_ui_toast_from(const char * app_id, const char * text, uint32_t ms)
+{
+    if (app_id && app_id[0] && !shelf_app_perm_toast(app_id)) return;
+    show_toast(text, ms);
+}
+
+void shelf_ui_refresh_widgets(void)
+{
+    rebuild_home_pages(g_active_page < g_page_count ? g_active_page : 0);
 }
 
 void shelf_ui_open_app_index(int index)
@@ -3869,12 +4060,17 @@ void shelf_ui_init(lv_display_t * disp)
 
     shelf_i18n_init();
     shelf_apps_scan();
+    shelf_services_init();
     shelf_persist_load_saved();
+    shelf_cover_pak_init();
     shelf_power_init();
     shelf_power_set_tap_wake(shelf_ui_double_tap_wake());
     for (lv_indev_t * indev = lv_indev_get_next(NULL); indev;
-         indev = lv_indev_get_next(indev))
+         indev = lv_indev_get_next(indev)) {
         lv_indev_add_event_cb(indev, input_activity_cb, LV_EVENT_ALL, NULL);
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER)
+            lv_indev_set_scroll_limit(indev, 7);
+    }
     shelf_battery_init();
     shelf_keys_init();
     shelf_timezone_init();
@@ -3905,6 +4101,10 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_vol_hud_init();
     shelf_lockscreen_init();
     shelf_lockscreen_update(&bst);
+#ifndef HOST_PREVIEW
+    if (shelf_oobe_needed())
+        shelf_oobe_launch();
+#endif
     lv_timer_create(keys_timer_cb, 20, NULL);
 }
 
@@ -3954,6 +4154,7 @@ void shelf_ui_reload_apps(void)
     lv_image_cache_drop(NULL);
     shelf_i18n_init();
     shelf_apps_scan();
+    shelf_services_prune_uninstalled();
     shelf_persist_prune_uninstalled();
     shelf_persist_load_saved();
     home_layout_load();

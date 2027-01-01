@@ -82,9 +82,13 @@ void shelf_ui_apply_theme(void);
 void shelf_ui_apply_language(void);
 void shelf_ui_enter_mass_storage(void);
 void shelf_ui_reload_apps(void);
+void shelf_ui_refresh_widgets(void);
 void shelf_ui_toast(const char * text, uint32_t ms);
+void shelf_ui_toast_from(const char * app_id, const char * text, uint32_t ms);
 void shelf_ui_evict_bg_apps(int keep_max);
 int shelf_ui_bg_app_count(void);
+bool shelf_ui_is_app_cached(const char * app_id);
+bool shelf_ui_force_stop_app(const char * app_id);
 
 /* Logging (stderr is redirected to shelf.log on the device). */
 void shelf_log(const char * fmt, ...);

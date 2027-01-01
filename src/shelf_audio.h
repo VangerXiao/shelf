@@ -27,6 +27,10 @@ typedef struct {
     int track;
     int total;
     bool scanning;
+    bool major_scan;
+    int scan_done;
+    int scan_total;
+    uint32_t db_rev;
     uint64_t position_ms;
     uint64_t duration_ms;
     char title[256];
@@ -53,6 +57,8 @@ typedef struct {
     char album[SHELF_ALBUM_LEN];
     char album_artist[SHELF_ALBUM_ARTIST_LEN];
     uint64_t duration_ms;
+    uint64_t file_size;
+    uint64_t cover_key;
     char format[8];
     uint32_t sample_rate;
     int track;

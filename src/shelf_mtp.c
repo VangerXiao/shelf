@@ -1,4 +1,5 @@
 #include "shelf_mtp.h"
+#include "shelf_audio.h"
 #include "shelf.h"
 #include "shelf_net.h"
 #include "shelf_otg.h"
@@ -502,6 +503,7 @@ static bool mtp_disable_internal(void)
     bool ok = mtp_stop_internal();
     if (ok || !mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
     shelf_log("mtp: disabled stopped=%d bound=%d", ok ? 1 : 0, mtp_udc_bound() ? 1 : 0);
+    if (ok) shelf_audio_command("rescan");
     return ok;
 }
 

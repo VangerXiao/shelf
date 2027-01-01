@@ -20,6 +20,7 @@
 #include "shelf_blur.h"
 #include "shelf_bt.h"
 #include "shelf_cover.h"
+#include "shelf_cover_pak.h"
 #include "shelf_dlna.h"
 #include "shelf_eq.h"
 #include "shelf_icon.h"
@@ -30,6 +31,7 @@
 #include "shelf_notify_ui.h"
 #include "shelf_power.h"
 #include "shelf_receivers.h"
+#include "shelf_services.h"
 #include "shelf_ui_config.h"
 #include "shelf_wifi.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -39,7 +41,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#define TILE_COUNT SHELF_DRAWER_TILE_MAX /* 16 */
+#define BUILTIN_TILE_COUNT SHELF_DRAWER_BUILTIN_MAX /* 16 */
+#define TILE_COUNT SHELF_DRAWER_TILE_MAX            /* 24 (16 built-in + 8 third-party) */
 #define TILES_PER_PAGE 8
 #define MIN_ACTIVE_TILES 4
 
@@ -222,26 +225,33 @@ static uint16_t * g_blur_pixels;
 static bool g_syncing;
 static uint32_t g_last_refresh;
 
-static const char * const tile_titles[TILE_COUNT] = {
+static const char * const tile_titles[BUILTIN_TILE_COUNT] = {
     "WLAN", "蓝牙", "蓝牙 DAC", "音效",
     "回放增益", "低音增强", "交叉馈送", "哈斯环绕",
     "保持常亮", "DLNA", "AirPlay", "截屏",
     "USB 声卡", "MTP 传输", "深色模式", "ADB 调试",
 };
 
-static const char * const tile_icons[TILE_COUNT] = {
+static const char * const tile_icons[BUILTIN_TILE_COUNT] = {
     "wifi", "bluetooth", "headphones", "graphic_eq",
     "tune", "speaker", "swap_horiz", "spatial_audio",
     "brightness_6", "devices", "explore", "image",
     "usb", "folder", "brightness_6", "settings",
 };
 
-static const char * const tile_settings_keys[TILE_COUNT] = {
+static const char * const tile_settings_keys[BUILTIN_TILE_COUNT] = {
     "wifi", "bt", "bt-dac", "eq-menu",
     "play", "fx-bass", "fx-cf", "fx-haas",
     "display", "more-conn", "more-conn", "root",
     "mtp", "mtp", "display", "dev-adb",
 };
+
+static bool tile_is_available(int id)
+{
+    if (id < 0 || id >= TILE_COUNT) return false;
+    if (id < BUILTIN_TILE_COUNT) return true;
+    return shelf_ext_tile_get_slot(id - BUILTIN_TILE_COUNT) != NULL;
+}
 
 static lv_obj_t * ui_obj(lv_obj_t * parent, int x, int y, int w, int h)
 {
@@ -382,13 +392,20 @@ static void drawer_build_blur(void)
 
 static void rebuild_hidden_from_active(void)
 {
+    /* Strip any removed/uninstalled third-party tile IDs from active list. */
+    int kept = 0;
     uint32_t seen = 0;
     for (int i = 0; i < g_active_count; i++) {
-        if (g_active_ids[i] >= 0 && g_active_ids[i] < TILE_COUNT)
-            seen |= (1u << g_active_ids[i]);
+        int id = g_active_ids[i];
+        if (!tile_is_available(id) || (seen & (1u << id))) continue;
+        seen |= (1u << id);
+        g_active_ids[kept++] = id;
     }
+    g_active_count = kept;
+
     g_hidden_count = 0;
     for (int id = 0; id < TILE_COUNT; id++) {
+        if (!tile_is_available(id)) continue;
         if (!(seen & (1u << id))) g_hidden_ids[g_hidden_count++] = id;
     }
 }
@@ -825,40 +842,9 @@ static uint16_t * mc_decode_cover(const char * img_path, const char * audio_path
         }
     }
     if (!px && audio_path && audio_path[0]) {
-        uint8_t * raw = NULL;
-        size_t raw_sz = 0;
-        bool is_jpg = false;
-        int side = 240;
-        if (shelf_cover_load_source(audio_path, &raw, &raw_sz, &is_jpg) && raw && raw_sz > 0) {
-            if (is_jpg) {
-                px = (uint16_t *) malloc((size_t) side * (size_t) side * sizeof(uint16_t));
-                if (px && shelf_cover_decode_jpeg_mem(raw, raw_sz, side, px)) {
-                    pw = side; ph = side;
-                } else {
-                    free(px); px = NULL;
-                }
-            }
-            if (!px) {
-                const char * tmp = "/tmp/shelf_cc_cov.tmp";
-                FILE * tf = fopen(tmp, "wb");
-                if (tf) {
-                    bool wok = (fwrite(raw, 1, raw_sz, tf) == raw_sz);
-                    fclose(tf);
-                    if (wok && !shelf_image_decode_fit(tmp, side, side, &px, &pw, &ph)) {
-                        free(px); px = NULL;
-                    }
-                    unlink(tmp);
-                }
-            }
-        }
-        free(raw);
-        if (!px) {
-            char sidecar[512];
-            if (shelf_cover_find_file(audio_path, sidecar, sizeof(sidecar))) {
-                if (!shelf_image_decode_fit(sidecar, side, side, &px, &pw, &ph)) {
-                    free(px); px = NULL;
-                }
-            }
+        if (!shelf_cover_pak_get_by_path(audio_path, 240, &px, &pw, &ph)) {
+            free(px);
+            px = NULL;
         }
     }
     if (!px) return NULL;
@@ -1168,16 +1154,41 @@ static void refresh_states(void)
     snprintf(state_text[TILE_ADB], sizeof(state_text[0]), "%s",
              TR(adb.busy ? "切换中…" : (on[TILE_ADB] ? "已开启" : "已关闭")));
 
+    for (int s = 0; s < SHELF_EXT_TILE_MAX; s++) {
+        int id = BUILTIN_TILE_COUNT + s;
+        const shelf_ext_tile_t * et = shelf_ext_tile_get_slot(s);
+        if (!et) {
+            on[id] = false;
+            busy[id] = false;
+            state_text[id][0] = '\0';
+            continue;
+        }
+        on[id] = et->active;
+        busy[id] = false;
+        if (et->state_text[0])
+            snprintf(state_text[id], sizeof(state_text[0]), "%s", et->state_text);
+        else
+            snprintf(state_text[id], sizeof(state_text[0]), "%s",
+                     TR(et->active ? "已开启" : "已关闭"));
+    }
+
     bool dark = shelf_ui_dark_mode();
     bool editing = (g_mode == MODE_EDIT);
     for (int i = 0; i < TILE_COUNT; i++) {
         drawer_tile_t * t = &g_tiles[i];
         if (!t->box) continue;
+        const shelf_ext_tile_t * et = (i >= BUILTIN_TILE_COUNT)
+            ? shelf_ext_tile_get_slot(i - BUILTIN_TILE_COUNT) : NULL;
+        if (i >= BUILTIN_TILE_COUNT && !et) {
+            lv_obj_add_flag(t->box, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
         bool is_hidden = (find_hidden_slot(i) >= 0);
         bool dragged = g_tile_dragging && g_tile_press_id == i;
+        uint32_t act_col = (et && et->accent_color) ? et->accent_color : LIGHT_PRIMARY;
         uint32_t bg = (editing && is_hidden) ? (dark ? 0x221F2B : 0xEFEAF6) :
                       busy[i] ? (dark ? 0x342F40 : 0xD2CCD9) :
-                      on[i] ? LIGHT_PRIMARY : (dark ? 0x2B2736 : 0xE6E0F0);
+                      on[i] ? act_col : (dark ? 0x2B2736 : 0xE6E0F0);
         uint32_t fg = (editing && is_hidden) ? LIGHT_INK :
                       on[i] && !busy[i] ? 0xFFFFFF :
                       busy[i] ? (dark ? 0xAAA3B8 : 0x5B5566) : LIGHT_INK;
@@ -1185,7 +1196,7 @@ static void refresh_states(void)
                        on[i] && !busy[i] ? (dark ? 0xEFE8FF : 0xE8DEF8) :
                        busy[i] ? LIGHT_MUTED : LIGHT_MUTED;
         uint32_t ibg = (editing && is_hidden) ? (dark ? 0x302B3D : 0xE1D9EE) :
-                       on[i] && !busy[i] ? (dark ? 0x765CB8 : 0x7D67B8) : (dark ? 0x3A3449 : 0xD7D0E4);
+                       on[i] && !busy[i] ? (et ? 0xFFFFFF : (dark ? 0x765CB8 : 0x7D67B8)) : (dark ? 0x3A3449 : 0xD7D0E4);
 
         lv_obj_set_style_bg_color(t->box, lv_color_hex(bg), 0);
         lv_obj_set_style_bg_opa(t->box, LV_OPA_COVER, 0);
@@ -1197,10 +1208,12 @@ static void refresh_states(void)
         lv_obj_set_style_shadow_opa(t->box, dragged ? 70 : 0, 0);
 
         lv_obj_set_style_bg_color(t->icon_bg, lv_color_hex(ibg), 0);
+        lv_obj_set_style_bg_opa(t->icon_bg, (et && on[i] && !(editing && is_hidden)) ? 54 : LV_OPA_COVER, 0);
+        if (et && et->icon[0]) shelf_icon_set(t->icon, et->icon);
         lv_obj_set_style_image_recolor(t->icon, lv_color_hex(fg), 0);
         lv_obj_set_style_image_recolor_opa(t->icon, LV_OPA_COVER, 0);
         lv_obj_set_style_text_color(t->title, lv_color_hex(fg), 0);
-        lv_label_set_text(t->title, TR(tile_titles[i]));
+        lv_label_set_text(t->title, et ? et->title : TR(tile_titles[i]));
         lv_obj_set_style_text_color(t->state, lv_color_hex(sub), 0);
         lv_label_set_text(t->state, state_text[i]);
         spinner_set_active(t->spinner, !editing && busy[i]);
@@ -1464,6 +1477,14 @@ static void tile_long_press_cb(lv_event_t * e)
     int id = (int) (intptr_t) lv_event_get_user_data(e);
     if (id < 0 || id >= TILE_COUNT) return;
     g_skip_next_click = true;
+    if (id >= BUILTIN_TILE_COUNT) {
+        const shelf_ext_tile_t * et = shelf_ext_tile_get_slot(id - BUILTIN_TILE_COUNT);
+        if (et && et->app_id[0]) {
+            shelf_drawer_close();
+            shelf_ui_switch_app(et->app_id);
+        }
+        return;
+    }
     const char * key = tile_settings_keys[id];
     shelf_drawer_close();
     if (key && key[0] && strcmp(key, "root") != 0)
@@ -1483,6 +1504,18 @@ static void tile_clicked_cb(lv_event_t * e)
 
     if (g_mode == MODE_EDIT) {
         if (find_hidden_slot(id) >= 0) move_tile_to_active(id, g_active_count);
+        return;
+    }
+
+    if (id >= BUILTIN_TILE_COUNT) {
+        bool open_app = false;
+        char app_id[33] = "";
+        shelf_ext_tile_trigger(id - BUILTIN_TILE_COUNT, &open_app, app_id, sizeof(app_id));
+        refresh_states();
+        if (open_app && app_id[0]) {
+            shelf_drawer_close();
+            shelf_ui_switch_app(app_id);
+        }
         return;
     }
 
@@ -1901,11 +1934,11 @@ static void build_tiles(void)
         lv_obj_set_style_bg_opa(ib, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(ib, 20, 0);
 
-        lv_obj_t * ic = shelf_icon_create(ib, tile_icons[i], 9, 9, 22);
+        lv_obj_t * ic = shelf_icon_create(ib, i < BUILTIN_TILE_COUNT ? tile_icons[i] : "inventory_2", 9, 9, 22);
         lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
 
         lv_obj_t * title = lv_label_create(box);
-        lv_label_set_text(title, tile_titles[i]);
+        lv_label_set_text(title, i < BUILTIN_TILE_COUNT ? tile_titles[i] : "");
         set_font(title, g_font_14);
         lv_obj_set_style_text_color(title, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);

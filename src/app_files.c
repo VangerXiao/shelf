@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shelf_light.h"
+#include "src/core/lv_refr.h"
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_gallery.h"
@@ -876,6 +877,7 @@ static void app_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_clear_flag(g_list, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_blit(g_list, true);
 
     shelf_otg_state_t ost;
     shelf_otg_get_state(&ost);

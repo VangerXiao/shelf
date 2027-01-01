@@ -119,8 +119,10 @@ static void apply_item_visual(shelf_lyrics_view_t * v, int idx, int32_t t_1000)
     v->programmatic_scroll = true;
 
     int32_t pad_v = 6 + (t_1000 * 6) / 1000;
-    lv_obj_set_style_pad_top(it->row, pad_v, 0);
-    lv_obj_set_style_pad_bottom(it->row, pad_v, 0);
+    if (lv_obj_get_style_pad_top(it->row, LV_PART_MAIN) != pad_v) {
+        lv_obj_set_style_pad_top(it->row, pad_v, 0);
+        lv_obj_set_style_pad_bottom(it->row, pad_v, 0);
+    }
 
     int sz = shelf_ui_lyrics_size();
     bool sub_sm = shelf_ui_lyrics_sub_smaller();
@@ -139,14 +141,21 @@ static void apply_item_visual(shelf_lyrics_view_t * v, int idx, int32_t t_1000)
     lv_opa_t opa_pri = (lv_opa_t) (118 + ((255 - 118) * t_1000) / 1000);
     lv_opa_t opa_sub = (lv_opa_t) (84 + ((218 - 84) * t_1000) / 1000);
     lv_color_t col = (t_1000 >= 300) ? v->active_color : v->normal_color;
+    uint32_t col_u32 = lv_color_to_u32(col);
 
     for (int s = 0; s < it->sub_count; s++) {
         lv_obj_t * lbl = it->labels[s];
         if (!lbl) continue;
-        lv_obj_set_style_text_font(lbl, s == 0 ? f_pri : f_sub, 0);
-        lv_obj_set_style_text_color(lbl, col, 0);
-        lv_obj_set_style_text_opa(lbl, s == 0 ? opa_pri : opa_sub, 0);
-        lv_obj_set_style_text_align(lbl, v->align, 0);
+        lv_font_t * want_f = (s == 0) ? f_pri : f_sub;
+        lv_opa_t want_opa = (s == 0) ? opa_pri : opa_sub;
+        if (lv_obj_get_style_text_font(lbl, LV_PART_MAIN) != want_f)
+            lv_obj_set_style_text_font(lbl, want_f, 0);
+        if (lv_color_to_u32(lv_obj_get_style_text_color(lbl, LV_PART_MAIN)) != col_u32)
+            lv_obj_set_style_text_color(lbl, col, 0);
+        if (lv_obj_get_style_text_opa(lbl, LV_PART_MAIN) != want_opa)
+            lv_obj_set_style_text_opa(lbl, want_opa, 0);
+        if (lv_obj_get_style_text_align(lbl, LV_PART_MAIN) != v->align)
+            lv_obj_set_style_text_align(lbl, v->align, 0);
     }
 
     v->programmatic_scroll = prev_prog;
@@ -246,7 +255,10 @@ static void return_timer_cb(lv_timer_t * t)
 static void arm_return_timer(shelf_lyrics_view_t * v)
 {
     if (!v || v->deleted) return;
-    cancel_return_timer(v);
+    if (v->return_timer) {
+        lv_timer_reset(v->return_timer);
+        return;
+    }
     v->return_timer = lv_timer_create(return_timer_cb, LV_LYR_RETURN_MS, v);
     if (v->return_timer) lv_timer_set_repeat_count(v->return_timer, 1);
 }

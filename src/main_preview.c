@@ -8,6 +8,7 @@
 #include "shelf_drawer.h"
 #include "shelf_ime.h"
 #include "shelf_lyrics.h"
+#include "shelf_oobe.h"
 #include "shelf_wps_xml.h"
 #include "shelf_adb.h"
 #include "shelf_airplay.h"
@@ -274,6 +275,194 @@ int main(int argc, char ** argv)
     lv_display_set_flush_cb(disp, flush_noop);
 
     shelf_ui_init(disp);
+
+    if (strcmp(only, "oobe-sdb-verify") == 0) {
+        /* 1. OOBE Step 0 (Language) */
+        shelf_ui_set_dark_mode(false);
+        shelf_ui_apply_theme();
+        shelf_i18n_set_lang("zh-CN");
+        shelf_oobe_launch();
+        advance(200);
+        save(dir, "oobe_0_lang.raw");
+
+        /* 2. OOBE Step 1 (Wi-Fi with realistic mock scan results) */
+        shelf_wifi_state_t wst;
+        memset(&wst, 0, sizeof(wst));
+        wst.enabled = true;
+        wst.associated = true;
+        snprintf(wst.ssid, sizeof(wst.ssid), "Studio_5G");
+        wst.ap_count = 3;
+        snprintf(wst.aps[0].ssid, sizeof(wst.aps[0].ssid), "Studio_5G");
+        wst.aps[0].secured = true; wst.aps[0].signal = 4;
+        snprintf(wst.aps[1].ssid, sizeof(wst.aps[1].ssid), "Home_Fiber");
+        wst.aps[1].secured = true; wst.aps[1].signal = 3;
+        snprintf(wst.aps[2].ssid, sizeof(wst.aps[2].ssid), "Cafe_Guest");
+        wst.aps[2].secured = false; wst.aps[2].signal = 2;
+        wst.seq = 10;
+        shelf_wifi_preview_set(&wst);
+        shelf_oobe_preview_step(1);
+        advance(200);
+        save(dir, "oobe_1_wifi.raw");
+
+        /* 3. OOBE Step 2 (Timezone) */
+        shelf_oobe_preview_step(2);
+        advance(200);
+        save(dir, "oobe_2_tz.raw");
+
+        /* 4. OOBE Step 3 (Personalization) */
+        shelf_oobe_preview_step(3);
+        advance(200);
+        save(dir, "oobe_3_theme.raw");
+
+        /* 5. OOBE Step 4 — Scanning state (50,000 tracks in progress, button locked) */
+        FILE * sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=stopped\ntrack=0\ntotal=0\nscanning=1\nmajor_scan=1\n"
+                        "scan_done=18420\nscan_total=50000\ndb_rev=0\n"
+                        "position_ms=0\nduration_ms=0\ntitle=\npath=\nartist=\nalbum=\n"
+                        "track_no=0\nerror=\nmode=repeat_all\nrgain=off\nrgain_preamp=0.0\n"
+                        "rgain_untagged=0.0\nrgain_clip=1\nqueue=0\nqpos=0\nplayed=0\n");
+            fclose(sf);
+        }
+        shelf_oobe_preview_step(4);
+        advance(300);
+        save(dir, "oobe_4_scanning.raw");
+
+        /* 6. OOBE Step 4 — Completed state (instant Ready!) */
+        sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=stopped\ntrack=0\ntotal=1760\nscanning=0\nmajor_scan=0\n"
+                        "scan_done=1760\nscan_total=1760\ndb_rev=1\n"
+                        "position_ms=0\nduration_ms=0\ntitle=\npath=\nartist=\nalbum=\n"
+                        "track_no=0\nerror=\nmode=repeat_all\nrgain=off\nrgain_preamp=0.0\n"
+                        "rgain_untagged=0.0\nrgain_clip=1\nqueue=0\nqpos=0\nplayed=0\n");
+            fclose(sf);
+        }
+        advance(350);
+        save(dir, "oobe_4_ready.raw");
+
+        /* Finish OOBE by clicking "开始使用" (x=360, y=739) */
+        click_at(360, 739);
+        advance(250);
+
+        /* 7. Open Music App during a Major Incremental Scan (in-app progress page) */
+        sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=stopped\ntrack=0\ntotal=1760\nscanning=1\nmajor_scan=1\n"
+                        "scan_done=1420\nscan_total=3200\ndb_rev=1\n"
+                        "position_ms=0\nduration_ms=0\ntitle=\npath=\nartist=\nalbum=\n"
+                        "track_no=0\nerror=\nmode=repeat_all\nrgain=off\nrgain_preamp=0.0\n"
+                        "rgain_untagged=0.0\nrgain_clip=1\nqueue=0\nqpos=0\nplayed=0\n");
+            fclose(sf);
+        }
+        shelf_preview_open_app("music");
+        advance(700);
+        save(dir, "music_major_scan.raw");
+        return 0;
+    }
+
+    if (strcmp(only, "music-fav-mode-verify") == 0) {
+        /* Seed realistic Hi-Res FLAC track + state + queue for host preview */
+        FILE * lf = fopen("/tmp/shelfd.list", "w");
+        if (lf) {
+            fprintf(lf, "/card/Music/demo_hires.flac\tA Centimetre Apart\tTensions\tMidnight Echo\t234000\tflac\t1\tTensions\t1\t96000\t2025\n");
+            fprintf(lf, "/card/Music/demo_sq.flac\t3秒ルール\tTensions\t3秒ルール\t216000\tflac\t2\tTensions\t1\t44100\t2025\n");
+            fclose(lf);
+        }
+        FILE * qf = fopen("/tmp/shelfd.queue", "w");
+        if (qf) { fprintf(qf, "0\n1\n"); fclose(qf); }
+        FILE * sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=playing\ntrack=0\ntotal=2\nscanning=0\nposition_ms=72000\nduration_ms=234000\n"
+                        "title=A Centimetre Apart\npath=/card/Music/demo_hires.flac\nartist=Tensions\nalbum=Midnight Echo\n"
+                        "track_no=1\nerror=\nmode=repeat_all\nrgain=off\nrgain_preamp=0.0\nrgain_untagged=0.0\nrgain_clip=1\n"
+                        "queue=2\nqpos=0\nplayed=1\n");
+            fclose(sf);
+        }
+
+        shelf_wps_xml_select("");
+        shelf_preview_show_page(0);
+        advance(200);
+        shelf_preview_open_app("music");
+        advance(800);
+        save(dir, "m_home_initial.raw");
+
+        /* Tap Home card mode 3x (repeat_all -> sequential -> repeat_one -> shuffle) & Heart 1x */
+        click_at(58, 395); advance(80);
+        click_at(58, 395); advance(80);
+        click_at(58, 395); advance(80);
+        click_at(100, 395); advance(120);
+        /* Simulate shelf-musicd persisting mode=shuffle to /tmp/shelfd.state */
+        sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=playing\ntrack=0\ntotal=2\nscanning=0\nposition_ms=72000\nduration_ms=234000\n"
+                        "title=A Centimetre Apart\npath=/card/Music/demo_hires.flac\nartist=Tensions\nalbum=Midnight Echo\n"
+                        "track_no=1\nerror=\nmode=shuffle\nrgain=off\nrgain_preamp=0.0\nrgain_untagged=0.0\nrgain_clip=1\n"
+                        "queue=2\nqpos=0\nplayed=1\n");
+            fclose(sf);
+        }
+        advance(120);
+        save(dir, "m_home_shuffle_fav.raw");
+
+        /* Open built-in WPS by tapping hero card text area */
+        click_at(200, 340);
+        advance(600);
+        save(dir, "m_wps_builtin.raw");
+
+        /* Open Play Queue from built-in WPS top-right button */
+        click_at(440, 52);
+        advance(450);
+        save(dir, "m_queue.raw");
+
+        /* Close queue & WPS, then switch to Compas XML default_waveform.xml */
+        click_at(240, 80); advance(350);
+        click_at(40, 52); advance(450);
+        shelf_wps_xml_select("/build/card166/usr/resource/litegui/theme2/player_layouts/default_waveform.xml");
+        click_at(200, 340);
+        advance(600);
+        save(dir, "m_wps_xml_waveform.raw");
+
+        /* Tap order_btn on default_waveform.xml (x=57, y=696) -> shuffle -> repeat_all */
+        click_at(57, 696);
+        sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=playing\ntrack=0\ntotal=2\nscanning=0\nposition_ms=72000\nduration_ms=234000\n"
+                        "title=A Centimetre Apart\npath=/card/Music/demo_hires.flac\nartist=Tensions\nalbum=Midnight Echo\n"
+                        "track_no=1\nerror=\nmode=repeat_all\nrgain=off\nrgain_preamp=0.0\nrgain_untagged=0.0\nrgain_clip=1\n"
+                        "queue=2\nqpos=0\nplayed=1\n");
+            fclose(sf);
+        }
+        advance(250);
+        save(dir, "m_wps_xml_waveform_repeat.raw");
+
+        /* Close WPS and switch to orbit.xml with 1760 total tracks + sequential mode + arc drag */
+        click_at(32, 80); advance(450);
+        sf = fopen("/tmp/shelfd.state", "w");
+        if (sf) {
+            fprintf(sf, "state=playing\ntrack=0\ntotal=1760\nscanning=0\nposition_ms=72000\nduration_ms=234000\n"
+                        "title=A Centimetre Apart\npath=/card/Music/demo_hires.flac\nartist=Tensions\nalbum=Midnight Echo\n"
+                        "track_no=5\nerror=\nmode=sequential\nrgain=off\nrgain_preamp=0.0\nrgain_untagged=0.0\nrgain_clip=1\n"
+                        "queue=1760\nqpos=5\nplayed=1\n");
+            fclose(sf);
+        }
+        shelf_wps_xml_select("/build/card166/usr/resource/litegui/theme2/player_layouts/orbit.xml");
+        click_at(200, 340);
+        advance(600);
+        save(dir, "m_wps_xml_orbit.raw");
+
+        /* Drag along the Orbit circular progress ring from ~3 o'clock (464, 280) to 6 o'clock (240, 504) */
+        fake_drag(464, 280, 240, 504);
+        advance(250);
+        save(dir, "m_wps_xml_orbit_dragged.raw");
+
+        /* Close Orbit & reopen Built-in WPS in sequential mode to verify 30px list + heart */
+        click_at(32, 80); advance(450);
+        shelf_wps_xml_select("");
+        click_at(200, 340);
+        advance(600);
+        save(dir, "m_wps_builtin_seq.raw");
+        return 0;
+    }
 
     if (strcmp(only, "home-status-dock") == 0) {
         shelf_preview_show_page(0);

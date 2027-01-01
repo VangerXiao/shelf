@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shelf_light.h"
+#include "src/core/lv_refr.h"
 #include "shelf_app_api.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
@@ -19,6 +20,7 @@
 #include "shelf_fx_ui.h"
 #include "shelf_ime.h"
 #include "shelf_lockscreen.h"
+#include "shelf_oobe.h"
 #include "shelf_keys.h"
 #include "shelf_music_style.h"
 #include "shelf_timezone.h"
@@ -31,6 +33,7 @@
 #include "shelf_lyrics.h"
 #include "shelf_lyrics_view.h"
 #include "shelf_persist.h"
+#include "shelf_services.h"
 #include "shelf_power.h"
 #include "shelf_update.h"
 #include "shelf_uninstall.h"
@@ -607,6 +610,12 @@ static void build_persist_app_page(void);
 static void build_persist_item_page(void);
 static int g_persist_app_idx;
 static int g_persist_item_idx;
+static char g_appsvc_app_id[33];
+static lv_obj_t * g_appsvc_banner_track;
+static lv_obj_t * g_appsvc_banner_knob;
+static lv_obj_t * g_appsvc_toast_track;
+static lv_obj_t * g_appsvc_toast_knob;
+static lv_obj_t * g_appsvc_confirm_modal;
 static lv_obj_t * g_persist_sw_track;
 static lv_obj_t * g_persist_sw_knob;
 static lv_obj_t * g_persist_limit_panel;
@@ -1365,6 +1374,11 @@ static void switch_page_async(void * user_data)
     g_persist_limit_slider = NULL;
     g_persist_limit_val = NULL;
     g_persist_stats_lbl = NULL;
+    g_appsvc_banner_track = NULL;
+    g_appsvc_banner_knob = NULL;
+    g_appsvc_toast_track = NULL;
+    g_appsvc_toast_knob = NULL;
+    g_appsvc_confirm_modal = NULL;
     memset(g_lock_clock_cards, 0, sizeof(g_lock_clock_cards));
     memset(g_lock_music_cards, 0, sizeof(g_lock_music_cards));
     g_wifi_auto_track = NULL;
@@ -2015,7 +2029,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_DB, "speaker", "声音与播放", "系统音量 / 输出设备 / 回放增益", PAGE_VOLUME, "声音 播放 音频设置 输出设备 回放增益 音量 增益"},
     {SETTINGS_COLOR_DB, "graphic_eq", "音效与调音", "均衡器 / PEQ / MSEB", PAGE_EQ_MENU, "声音调节 音效 均衡器 equalizer peq 参数均衡 mseb"},
     {SETTINGS_COLOR_DB, "database", "数据库", "排序 / 搜索 / 分词", PAGE_DATABASE, "数据库 排序 搜索 分词 拼音"},
-    {SETTINGS_COLOR_SYSTEM, "folder", "数据持久化", "应用缓存与存储", PAGE_PERSIST, "数据 持久化 缓存 蓝牙 歌词 存储 清理"},
+    {SETTINGS_COLOR_SYSTEM, "inventory_2", "应用与服务", "管理应用、权限与缓存", PAGE_PERSIST, "应用 服务 数据 持久化 缓存 卸载 通知 气泡 停止 蓝牙 歌词 存储 清理"},
     {SETTINGS_COLOR_SYSTEM, "settings", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 懒加载 预加载 帧率 内存"},
     {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
     {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载 / 名称封面可视化", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟 默认 名称 可视化"},
@@ -2300,8 +2314,8 @@ static void build_root_page(void)
 {
     g_set_scroll = lv_obj_create(g_root);
     lv_obj_remove_style_all(g_set_scroll);
-    lv_obj_set_pos(g_set_scroll, 0, 0);
-    lv_obj_set_size(g_set_scroll, SHELF_W, SHELF_H);
+    lv_obj_set_pos(g_set_scroll, 0, 112);
+    lv_obj_set_size(g_set_scroll, SHELF_W, SHELF_H - 112 - 40);
     lv_obj_set_style_bg_opa(g_set_scroll, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(g_set_scroll, 0, 0);
     lv_obj_set_style_pad_all(g_set_scroll, 0, 0);
@@ -2309,6 +2323,7 @@ static void build_root_page(void)
     lv_obj_clear_flag(g_set_scroll, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(g_set_scroll, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_set_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_blit(g_set_scroll, true);
     lv_obj_add_event_cb(g_set_scroll, settings_root_scroll_cb, LV_EVENT_SCROLL, NULL);
     g_cur_scroll = g_set_scroll;
 
@@ -2319,13 +2334,13 @@ static void build_root_page(void)
     lv_obj_set_style_pad_left(g_search_ta, 24, 0);
     g_settings_search_icon = lv_obj_get_child(g_root, -1);
 
-    g_search_results = ui_obj(g_set_scroll, 22, 252, 436, 70);
+    g_search_results = ui_obj(g_set_scroll, 22, 140, 436, 70);
     lv_obj_set_style_bg_color(g_search_results, lv_color_hex(LIGHT_CARD), 0);
     lv_obj_set_style_bg_opa(g_search_results, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_search_results, 24, 0);
     lv_obj_add_flag(g_search_results, LV_OBJ_FLAG_HIDDEN);
 
-    g_root_groups = ui_obj(g_set_scroll, 0, 252, SHELF_W, 100);
+    g_root_groups = ui_obj(g_set_scroll, 0, 140, SHELF_W, 100);
     lv_obj_clear_flag(g_root_groups, LV_OBJ_FLAG_CLICKABLE);
 
     int y = 0;
@@ -2377,7 +2392,7 @@ static void build_root_page(void)
                    SETTINGS_COLOR_DB, PAGE_LANGUAGE, false);
     build_main_row(b4, 336, "输入法", "", "keyboard",
                    SETTINGS_COLOR_DB, PAGE_IME, false);
-    build_main_row(b4, 420, "数据持久化", "", "folder",
+    build_main_row(b4, 420, "应用与服务", "", "inventory_2",
                    SETTINGS_COLOR_DB, PAGE_PERSIST, false);
     build_main_row(b4, 504, "开发者选项", "", "settings",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
@@ -2416,7 +2431,7 @@ static lv_obj_t * build_scroll_content(void)
     lv_obj_t * sc = lv_obj_create(g_root);
     lv_obj_remove_style_all(sc);
     lv_obj_set_pos(sc, 0, 156);
-    lv_obj_set_size(sc, SHELF_W, SHELF_H - 156);
+    lv_obj_set_size(sc, SHELF_W, SHELF_H - 156 - 40);
     lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(sc, 0, 0);
     lv_obj_set_style_pad_all(sc, 0, 0);
@@ -2424,6 +2439,7 @@ static lv_obj_t * build_scroll_content(void)
     lv_obj_clear_flag(sc, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_set_scroll_dir(sc, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(sc, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_blit(sc, true);
     return sc;
 }
 
@@ -6478,6 +6494,12 @@ static void build_icon_packs_page(void)
     ip_refresh_marks();
 }
 
+static void dev_oobe_replay_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    shelf_oobe_launch();
+}
+
 static void build_developer_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("开发者选项");
@@ -6485,7 +6507,7 @@ static void build_developer_page(void)
     char bg_sub[32];
     if (bg_lim <= 0) snprintf(bg_sub, sizeof(bg_sub), "已关闭");
     else snprintf(bg_sub, sizeof(bg_sub), "最多保留 %d 个应用", bg_lim);
-    lv_obj_t * b = build_main_block(sc, 227, 6);
+    lv_obj_t * b = build_main_block(sc, 227, 7);
     build_main_row(b, 0, "界面动画过渡", "页面切换动效", "swap_horiz",
                    SETTINGS_COLOR_DB, PAGE_UI_TRANSITION, false);
     build_main_row(b, 84, "曲库封面加载", "懒加载", "image",
@@ -6497,7 +6519,29 @@ static void build_developer_page(void)
     build_main_row(b, 336, "ADB 调试", "USB 调试", "usb",
                    SETTINGS_COLOR_DB, PAGE_DEV_ADB, false);
     build_main_row(b, 420, "大容量存储", "U 盘模式 / 卸载存储卡", "usb",
-                   SETTINGS_COLOR_DB, PAGE_STORAGE, true);
+                   SETTINGS_COLOR_DB, PAGE_STORAGE, false);
+
+    lv_obj_t * oobe_row = ui_obj(b, 0, 504, 436, 84);
+    lv_obj_add_flag(oobe_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(oobe_row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(oobe_row, lv_color_hex(LIGHT_INK), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(oobe_row, 14, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(oobe_row, dev_oobe_replay_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * oic = ui_obj(oobe_row, 18, 18, 48, 48);
+    lv_obj_clear_flag(oic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(oic, lv_color_hex(SETTINGS_COLOR_DB), 0);
+    lv_obj_set_style_bg_opa(oic, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(oic, 24, 0);
+    shelf_icon_create(oic, "explore", 12, 12, 24);
+    lv_obj_t * ot = lv_label_create(oobe_row);
+    lv_label_set_text(ot, TR("重新体验首次启动向导"));
+    set_font(ot, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(ot, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(ot, 80, 30);
+    lv_obj_set_width(ot, 320);
+    lv_label_set_long_mode(ot, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_t * och = light_icon(oobe_row, "chevron_right", 412, 30, 24);
+    lv_obj_set_style_opa(och, 150, 0);
 }
 
 static void build_dev_cover_load_page(void)
@@ -9490,12 +9534,26 @@ static void build_wps_page(void)
     ui_obj(sc, 0, y_note + 104, 1, 48);
 }
 
-/* ---------------- Data Persistence ("数据持久化") ---------------- */
+/* ---------------- Apps & Services ("应用与服务") ---------------- */
 
-static void persist_open_app_cb(lv_event_t * e)
+static int find_persist_app_by_id(const char * app_id)
+{
+    if (!app_id || !app_id[0]) return -1;
+    int n = shelf_persist_app_count();
+    for (int i = 0; i < n; i++) {
+        const shelf_persist_app_t * a = shelf_persist_app_get(i);
+        if (a && a->app_id && strcmp(a->app_id, app_id) == 0) return i;
+    }
+    return -1;
+}
+
+static void appsvc_open_app_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
-    g_persist_app_idx = (int) (intptr_t) lv_event_get_user_data(e);
+    int app_idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (app_idx < 0 || app_idx >= g_app_count) return;
+    snprintf(g_appsvc_app_id, sizeof(g_appsvc_app_id), "%s", g_apps[app_idx].id);
+    g_persist_app_idx = find_persist_app_by_id(g_appsvc_app_id);
     nav_push(PAGE_PERSIST);
     request_page(PAGE_PERSIST_APP);
 }
@@ -9504,8 +9562,250 @@ static void persist_open_item_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
     g_persist_item_idx = (int) (intptr_t) lv_event_get_user_data(e);
+    g_persist_app_idx = find_persist_app_by_id(g_appsvc_app_id);
     nav_push(PAGE_PERSIST_APP);
     request_page(PAGE_PERSIST_ITEM);
+}
+
+static void appsvc_banner_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_appsvc_app_id[0]) return;
+    bool next = !shelf_app_perm_banner(g_appsvc_app_id);
+    shelf_app_set_perm_banner(g_appsvc_app_id, next);
+    m3_switch_set(g_appsvc_banner_track, g_appsvc_banner_knob, next);
+}
+
+static void appsvc_toast_toggle_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_appsvc_app_id[0]) return;
+    bool next = !shelf_app_perm_toast(g_appsvc_app_id);
+    shelf_app_set_perm_toast(g_appsvc_app_id, next);
+    m3_switch_set(g_appsvc_toast_track, g_appsvc_toast_knob, next);
+}
+
+static void appsvc_force_stop_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_appsvc_app_id[0]) return;
+    if (shelf_ui_force_stop_app(g_appsvc_app_id)) {
+        shelf_ui_toast(TR("已强行停止"), 1400);
+        g_force_rebuild = true;
+        request_page(PAGE_PERSIST_APP);
+    }
+}
+
+static void appsvc_clear_ext_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_appsvc_app_id[0]) return;
+    shelf_ext_widget_remove_app(g_appsvc_app_id);
+    shelf_ext_tile_remove_app(g_appsvc_app_id);
+    shelf_ui_refresh_widgets();
+    shelf_ui_toast(TR("已清除扩展组件"), 1500);
+    g_force_rebuild = true;
+    request_page(PAGE_PERSIST_APP);
+}
+
+static void appsvc_uninst_cancel_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_appsvc_confirm_modal) {
+        lv_obj_delete(g_appsvc_confirm_modal);
+        g_appsvc_confirm_modal = NULL;
+    }
+}
+
+static void appsvc_uninst_confirm_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_appsvc_confirm_modal) {
+        lv_obj_delete(g_appsvc_confirm_modal);
+        g_appsvc_confirm_modal = NULL;
+    }
+    if (!g_appsvc_app_id[0] || shelf_app_is_system(g_appsvc_app_id)) return;
+    char id[33];
+    snprintf(id, sizeof(id), "%s", g_appsvc_app_id);
+    if (shelf_app_uninstall(id)) {
+        g_appsvc_app_id[0] = '\0';
+        shelf_ui_toast(TR("应用已卸载"), 1600);
+        g_nav_reverse = true;
+        request_page(PAGE_PERSIST);
+    }
+}
+
+static void appsvc_uninstall_click_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (!g_appsvc_app_id[0] || shelf_app_is_system(g_appsvc_app_id) || !g_root) return;
+    if (g_appsvc_confirm_modal) {
+        lv_obj_delete(g_appsvc_confirm_modal);
+        g_appsvc_confirm_modal = NULL;
+    }
+    int aidx = shelf_app_find(g_appsvc_app_id);
+    const char * dname = (aidx >= 0)
+        ? shelf_i18n_app_name(g_apps[aidx].id, g_apps[aidx].name)
+        : g_appsvc_app_id;
+
+    g_appsvc_confirm_modal = ui_obj(g_root, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_add_flag(g_appsvc_confirm_modal, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(g_appsvc_confirm_modal, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(g_appsvc_confirm_modal, 145, 0);
+    lv_obj_add_event_cb(g_appsvc_confirm_modal, appsvc_uninst_cancel_cb,
+                        LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * card = ui_obj(g_appsvc_confirm_modal, 40, 270, 400, 224);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_surface(card, 0xFAF9FC, 28);
+
+    lv_obj_t * tl = lv_label_create(card);
+    char tbuf[112];
+    snprintf(tbuf, sizeof(tbuf), "%s %s?", TR("卸载应用"), dname);
+    lv_label_set_text(tl, tbuf);
+    set_font(tl, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(tl, 348);
+    lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(tl, 26, 26);
+
+    lv_obj_t * sl = lv_label_create(card);
+    lv_label_set_text(sl, TR("将移除该应用本体及其注册的小组件、控制块与通知权限。"));
+    set_font(sl, g_font_14);
+    lv_label_set_long_mode(sl, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(sl, 348);
+    lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sl, 26, 68);
+
+    lv_obj_t * cbtn = ui_obj(card, 24, 150, 168, 50);
+    lv_obj_add_flag(cbtn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(cbtn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    light_surface(cbtn, LIGHT_SURFACE, 25);
+    lv_obj_add_event_cb(cbtn, appsvc_uninst_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * cl = lv_label_create(cbtn);
+    lv_label_set_text(cl, TR("取消"));
+    set_font(cl, g_font_14);
+    lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_center(cl);
+
+    lv_obj_t * obtn = ui_obj(card, 208, 150, 168, 50);
+    lv_obj_add_flag(obtn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(obtn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(obtn, lv_color_hex(0xD93848), 0);
+    lv_obj_set_style_bg_opa(obtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(obtn, 25, 0);
+    lv_obj_add_event_cb(obtn, appsvc_uninst_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * ol = lv_label_create(obtn);
+    lv_label_set_text(ol, TR("确认卸载"));
+    set_font(ol, g_font_14);
+    lv_obj_set_style_text_color(ol, lv_color_white(), 0);
+    lv_obj_center(ol);
+}
+
+static void appsvc_bind_app_icon(lv_obj_t * wrap, const shelf_app_t * app, int sz)
+{
+    const char * cur_pack = shelf_ui_icon_pack();
+    char rel[160], full[640], src[656];
+    snprintf(rel, sizeof(rel), "/icon_packs/%s/%s.png",
+             cur_pack[0] ? cur_pack : "m3_tonal", app->id);
+    shelf_path(full, sizeof(full), rel);
+    if (access(full, R_OK) != 0 && app->icon[0] && access(app->icon, R_OK) == 0) {
+        snprintf(full, sizeof(full), "%s", app->icon);
+    }
+    if (access(full, R_OK) != 0) {
+        snprintf(rel, sizeof(rel), "/icon_packs/m3_tonal/%s.png", app->id);
+        shelf_path(full, sizeof(full), rel);
+    }
+    if (access(full, R_OK) == 0) {
+        snprintf(src, sizeof(src), "S:%s", full);
+        lv_obj_t * im = lv_image_create(wrap);
+        lv_image_set_src(im, src);
+        lv_obj_set_pos(im, 0, 0);
+        lv_obj_set_size(im, sz, sz);
+        lv_image_set_inner_align(im, LV_IMAGE_ALIGN_COVER);
+        lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_t * fb = shelf_icon_create(wrap, "inventory_2", (sz - 24) / 2, (sz - 24) / 2, 24);
+        lv_obj_set_style_image_recolor(fb, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_image_recolor_opa(fb, LV_OPA_COVER, 0);
+    }
+}
+
+static void appsvc_build_app_row(lv_obj_t * blk, int row_y, int app_idx, bool is_last)
+{
+    const shelf_app_t * app = &g_apps[app_idx];
+    lv_obj_t * row = ui_obj(blk, 0, row_y, 436, 84);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, 18, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(row, appsvc_open_app_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) app_idx);
+
+    lv_obj_t * ic_wrap = ui_obj(row, 18, 18, 48, 48);
+    lv_obj_clear_flag(ic_wrap, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(ic_wrap, 24, 0);
+    lv_obj_set_style_clip_corner(ic_wrap, true, 0);
+    lv_obj_set_style_bg_color(ic_wrap, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(ic_wrap, LV_OPA_COVER, 0);
+    appsvc_bind_app_icon(ic_wrap, app, 48);
+
+    lv_obj_t * t = lv_label_create(row);
+    lv_label_set_text(t, shelf_i18n_app_name(app->id, app->name));
+    set_font(t, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(t, 296);
+    lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(t, 82, 16);
+
+    lv_obj_t * s_row = lv_obj_create(row);
+    lv_obj_remove_style_all(s_row);
+    lv_obj_set_pos(s_row, 82, 50);
+    lv_obj_set_size(s_row, 300, 22);
+    lv_obj_set_flex_flow(s_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(s_row, 12, 0);
+    lv_obj_clear_flag(s_row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    bool running = shelf_ui_is_app_cached(app->id);
+    if (running) {
+        lv_obj_t * rl = lv_label_create(s_row);
+        lv_label_set_text(rl, TR("运行中"));
+        set_font(rl, g_font_14 ? g_font_14 : g_font_12);
+        lv_obj_set_style_text_color(rl, lv_color_hex(LIGHT_PRIMARY), 0);
+    }
+
+    const char * kind_txt = shelf_app_is_system(app->id) ? TR("系统应用") :
+        (app->type == SHELF_APP_TYPE_MINIAPP ? TR("轻应用") : TR("原生应用"));
+    lv_obj_t * kl = lv_label_create(s_row);
+    lv_label_set_text(kl, kind_txt);
+    set_font(kl, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(kl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_opa(kl, running ? 165 : 210, 0);
+
+    int pidx = find_persist_app_by_id(app->id);
+    if (pidx >= 0) {
+        const shelf_persist_app_t * pa = shelf_persist_app_get(pidx);
+        if (pa && pa->item_count > 0) {
+            char cbuf[48];
+            snprintf(cbuf, sizeof(cbuf), TR("%d 项缓存"), pa->item_count);
+            lv_obj_t * cl = lv_label_create(s_row);
+            lv_label_set_text(cl, cbuf);
+            set_font(cl, g_font_14 ? g_font_14 : g_font_12);
+            lv_obj_set_style_text_color(cl, lv_color_hex(LIGHT_MUTED), 0);
+            lv_obj_set_style_text_opa(cl, 160, 0);
+        }
+    }
+
+    lv_obj_t * ch = shelf_icon_create(row, "chevron_right", 394, 30, 24);
+    lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
+
+    if (!is_last) {
+        lv_obj_t * sep = ui_obj(row, 82, 83, 336, 1);
+        lv_obj_set_style_bg_color(sep, lv_color_hex(LIGHT_BORDER), 0);
+        lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+    }
 }
 
 static void persist_item_refresh(bool animate)
@@ -9515,7 +9815,8 @@ static void persist_item_refresh(bool animate)
     const shelf_persist_item_t * it = &app->items[g_persist_item_idx];
 
     bool on = it->get_enabled ? it->get_enabled() : true;
-    m3_switch_set(g_persist_sw_track, g_persist_sw_knob, on);
+    if (g_persist_sw_track && g_persist_sw_knob)
+        m3_switch_set(g_persist_sw_track, g_persist_sw_knob, on);
     if (g_persist_limit_panel)
         m3_expand_animate(g_persist_limit_panel, on, 118, animate);
 
@@ -9533,14 +9834,14 @@ static void persist_item_refresh(bool animate)
         uint64_t bytes = 0;
         it->get_stats(&cnt, &bytes);
         char sbuf[96];
-        if (cnt <= 0) {
+        if (cnt <= 0 && bytes == 0) {
             snprintf(sbuf, sizeof(sbuf), "%s", TR("当前暂无缓存"));
         } else if (bytes >= 1024ull * 1024ull) {
-            snprintf(sbuf, sizeof(sbuf), "%s %d %s · %.1f MB",
+            snprintf(sbuf, sizeof(sbuf), "%s %d %s  %.1f MB",
                      TR("已缓存"), cnt, TR(it->limit_unit ? it->limit_unit : "条"),
                      (double) bytes / (1024.0 * 1024.0));
         } else {
-            snprintf(sbuf, sizeof(sbuf), "%s %d %s · %.1f KB",
+            snprintf(sbuf, sizeof(sbuf), "%s %d %s  %.1f KB",
                      TR("已缓存"), cnt, TR(it->limit_unit ? it->limit_unit : "条"),
                      (double) bytes / 1024.0);
         }
@@ -9582,170 +9883,324 @@ static void persist_clear_cb(lv_event_t * e)
     const shelf_persist_item_t * it = &app->items[g_persist_item_idx];
     if (it->clear_cache) it->clear_cache();
     persist_item_refresh(false);
+    shelf_ui_toast(TR("缓存已清空"), 1400);
 }
 
 static void build_persist_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("数据持久化");
-    int n = shelf_persist_app_count();
-    if (n <= 0) {
-        lv_obj_t * empty_c = ui_obj(sc, 22, 227, 436, 84);
-        light_surface(empty_c, 0xFAF9FC, 24);
-        lv_obj_t * el = lv_label_create(empty_c);
-        lv_label_set_text(el, TR("暂无已注册的应用缓存项"));
-        set_font(el, g_font_18 ? g_font_18 : g_font_14);
-        lv_obj_set_style_text_color(el, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_center(el);
-        return;
+    lv_obj_t * sc = build_db_scroll_page("应用与服务");
+    int third_idx[SHELF_MAX_APPS], third_n = 0;
+    int sys_idx[SHELF_MAX_APPS], sys_n = 0;
+    for (int i = 0; i < g_app_count; i++) {
+        if (shelf_app_is_system(g_apps[i].id)) sys_idx[sys_n++] = i;
+        else third_idx[third_n++] = i;
     }
 
-    const char * cur_pack = shelf_ui_icon_pack();
-    lv_obj_t * blk = build_main_block(sc, 227, n);
-    for (int i = 0; i < n; i++) {
-        const shelf_persist_app_t * app = shelf_persist_app_get(i);
-        if (!app) continue;
-        int y = i * 84;
-        lv_obj_t * row = ui_obj(blk, 0, y, 436, 84);
-        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(row, 18, LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_add_event_cb(row, persist_open_app_cb, LV_EVENT_SHORT_CLICKED,
-                            (void *) (intptr_t) i);
-
-        /* Current icon pack app icon cropped cleanly into a 48x48 circle */
-        lv_obj_t * ic_wrap = ui_obj(row, 18, 18, 48, 48);
-        lv_obj_clear_flag(ic_wrap, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_radius(ic_wrap, 24, 0);
-        lv_obj_set_style_clip_corner(ic_wrap, true, 0);
-        lv_obj_set_style_bg_color(ic_wrap, lv_color_hex(LIGHT_SURFACE), 0);
-        lv_obj_set_style_bg_opa(ic_wrap, LV_OPA_COVER, 0);
-
-        char rel[160], full[640], src[656];
-        snprintf(rel, sizeof(rel), "/icon_packs/%s/%s.png",
-                 cur_pack[0] ? cur_pack : "m3_tonal", app->app_id);
-        shelf_path(full, sizeof(full), rel);
-        if (access(full, R_OK) != 0) {
-            snprintf(rel, sizeof(rel), "/apps/%s/icon.png", app->app_id);
-            shelf_path(full, sizeof(full), rel);
-        }
-        if (access(full, R_OK) != 0) {
-            snprintf(rel, sizeof(rel), "/icon_packs/m3_tonal/%s.png", app->app_id);
-            shelf_path(full, sizeof(full), rel);
-        }
-        if (access(full, R_OK) == 0) {
-            snprintf(src, sizeof(src), "S:%s", full);
-            lv_obj_t * im = lv_image_create(ic_wrap);
-            lv_image_set_src(im, src);
-            lv_obj_set_pos(im, 0, 0);
-            lv_obj_set_size(im, 48, 48);
-            lv_image_set_inner_align(im, LV_IMAGE_ALIGN_COVER);
-            lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
-        } else {
-            lv_obj_t * fb = shelf_icon_create(ic_wrap,
-                app->icon_fallback ? app->icon_fallback : "folder", 12, 12, 24);
-            lv_obj_set_style_image_recolor(fb, lv_color_hex(LIGHT_PRIMARY), 0);
-            lv_obj_set_style_image_recolor_opa(fb, LV_OPA_COVER, 0);
-        }
-
-        lv_obj_t * t = lv_label_create(row);
-        lv_label_set_text(t, shelf_i18n_app_name(app->app_id, app->app_name ? app->app_name : app->app_id));
-        set_font(t, g_font_24 ? g_font_24 : g_font_18);
-        lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(t, 82, 16);
-
-        char sub[80];
-        snprintf(sub, sizeof(sub), TR("%d 项缓存与持久化配置"), app->item_count);
-        lv_obj_t * s = lv_label_create(row);
-        lv_label_set_text(s, sub);
-        set_font(s, g_font_14 ? g_font_14 : g_font_12);
-        lv_obj_set_style_text_color(s, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(s, 82, 50);
-
-        lv_obj_t * ch = shelf_icon_create(row, "chevron_right", 394, 30, 24);
-        lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
-
-        if (i + 1 < n) {
-            lv_obj_t * sep = ui_obj(row, 82, 83, 336, 1);
-            lv_obj_set_style_bg_color(sep, lv_color_hex(LIGHT_BORDER), 0);
-            lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
-        }
+    int y = 216;
+    if (third_n > 0) {
+        build_root_section_label(sc, y, TR("第三方应用"));
+        y += 28;
+        lv_obj_t * b3 = build_main_block(sc, y, third_n);
+        for (int i = 0; i < third_n; i++)
+            appsvc_build_app_row(b3, i * 84, third_idx[i], i + 1 == third_n);
+        y += third_n * 84 + 22;
     }
-
-    lv_obj_t * foot = lv_label_create(sc);
-    lv_label_set_text(foot, TR("已安装的应用可在此统一注册并管理离线缓存、数据上限与清理。"));
-    set_font(foot, g_font_14);
-    lv_label_set_long_mode(foot, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(foot, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_text_opa(foot, 195, 0);
-    lv_obj_set_pos(foot, 28, 227 + n * 84 + 14);
-    lv_obj_set_width(foot, 424);
+    if (sys_n > 0) {
+        build_root_section_label(sc, y, TR("系统应用"));
+        y += 28;
+        lv_obj_t * bs = build_main_block(sc, y, sys_n);
+        for (int i = 0; i < sys_n; i++)
+            appsvc_build_app_row(bs, i * 84, sys_idx[i], i + 1 == sys_n);
+        y += sys_n * 84 + 24;
+    }
+    ui_obj(sc, 0, y, 1, 56);
 }
 
 static void build_persist_app_page(void)
 {
-    const shelf_persist_app_t * app = shelf_persist_app_get(g_persist_app_idx);
-    if (!app) {
-        build_persist_page();
-        return;
-    }
-    lv_obj_t * sc = build_db_scroll_page(shelf_i18n_app_name(app->app_id, app->app_name ? app->app_name : app->app_id));
-    if (app->item_count <= 0) return;
-
-    lv_obj_t * blk = build_main_block(sc, 227, app->item_count);
-    for (int i = 0; i < app->item_count; i++) {
-        const shelf_persist_item_t * it = &app->items[i];
-        int y = i * 84;
-        lv_obj_t * row = ui_obj(blk, 0, y, 436, 84);
-        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(row, 18, LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_add_event_cb(row, persist_open_item_cb, LV_EVENT_SHORT_CLICKED,
-                            (void *) (intptr_t) i);
-
-        lv_obj_t * t = lv_label_create(row);
-        lv_label_set_text(t, TR(it->title ? it->title : it->id));
-        set_font(t, g_font_24 ? g_font_24 : g_font_18);
-        lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
-        lv_obj_set_pos(t, 22, 16);
-
-        bool on = it->get_enabled ? it->get_enabled() : true;
-        int lim = it->get_limit ? it->get_limit() : 0;
-        lv_obj_t * s_row = lv_obj_create(row);
-        lv_obj_remove_style_all(s_row);
-        lv_obj_set_pos(s_row, 22, 50);
-        lv_obj_set_size(s_row, 356, 22);
-        lv_obj_set_flex_flow(s_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(s_row, 12, 0);
-        lv_obj_clear_flag(s_row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(s_row, LV_OBJ_FLAG_SCROLLABLE);
-
-        lv_obj_t * s_st = lv_label_create(s_row);
-        lv_label_set_text(s_st, on ? TR("已开启") : TR("已关闭"));
-        set_font(s_st, g_font_14 ? g_font_14 : g_font_12);
-        lv_obj_set_style_text_color(s_st, lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
-
-        if (on && lim > 0) {
-            char lbuf[64];
-            snprintf(lbuf, sizeof(lbuf), "%s %d %s",
-                     TR("上限"), lim, TR(it->limit_unit ? it->limit_unit : "条"));
-            lv_obj_t * s_lim = lv_label_create(s_row);
-            lv_label_set_text(s_lim, lbuf);
-            set_font(s_lim, g_font_14 ? g_font_14 : g_font_12);
-            lv_obj_set_style_text_color(s_lim, lv_color_hex(LIGHT_MUTED), 0);
-            lv_obj_set_style_text_opa(s_lim, 165, 0);
+    int aidx = shelf_app_find(g_appsvc_app_id);
+    if (aidx < 0) {
+        if (g_app_count > 0) {
+            aidx = 0;
+            snprintf(g_appsvc_app_id, sizeof(g_appsvc_app_id), "%s", g_apps[0].id);
+        } else {
+            build_persist_page();
+            return;
         }
+    }
+    const shelf_app_t * app = &g_apps[aidx];
+    bool is_sys = shelf_app_is_system(app->id);
+    bool running = shelf_ui_is_app_cached(app->id);
+    const char * dname = shelf_i18n_app_name(app->id, app->name);
 
-        lv_obj_t * ch = shelf_icon_create(row, "chevron_right", 394, 30, 24);
-        lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
+    lv_obj_t * sc = build_db_scroll_page(dname);
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 220);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    lv_obj_set_style_pad_bottom(col, 72, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-        if (i + 1 < app->item_count) {
-            lv_obj_t * sep = ui_obj(row, 22, 83, 396, 1);
-            lv_obj_set_style_bg_color(sep, lv_color_hex(LIGHT_BORDER), 0);
-            lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+    /* 1. App header card */
+    lv_obj_t * hdr = lv_obj_create(col);
+    lv_obj_remove_style_all(hdr);
+    lv_obj_set_size(hdr, 436, 92);
+    light_surface(hdr, 0xFAF9FC, 24);
+    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * ic_wrap = ui_obj(hdr, 18, 18, 56, 56);
+    lv_obj_clear_flag(ic_wrap, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(ic_wrap, 28, 0);
+    lv_obj_set_style_clip_corner(ic_wrap, true, 0);
+    lv_obj_set_style_bg_color(ic_wrap, lv_color_hex(LIGHT_SURFACE), 0);
+    lv_obj_set_style_bg_opa(ic_wrap, LV_OPA_COVER, 0);
+    appsvc_bind_app_icon(ic_wrap, app, 56);
+
+    lv_obj_t * nm = lv_label_create(hdr);
+    lv_label_set_text(nm, dname);
+    set_font(nm, g_font_24 ? g_font_24 : g_font_18);
+    lv_label_set_long_mode(nm, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(nm, 228);
+    lv_obj_set_style_text_color(nm, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(nm, 88, 18);
+
+    char kbuf[96];
+    const char * kind_txt = is_sys ? TR("系统应用") :
+        (app->type == SHELF_APP_TYPE_MINIAPP ? TR("轻应用") : TR("原生应用"));
+    if (app->version[0]) snprintf(kbuf, sizeof(kbuf), "%s  v%s", kind_txt, app->version);
+    else snprintf(kbuf, sizeof(kbuf), "%s", kind_txt);
+    lv_obj_t * kl = lv_label_create(hdr);
+    lv_label_set_text(kl, kbuf);
+    set_font(kl, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(kl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(kl, 88, 52);
+
+    lv_obj_t * pill = ui_obj(hdr, 326, 30, 92, 32);
+    lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(pill, running ? LIGHT_SELECTED : LIGHT_SURFACE, 16);
+    lv_obj_t * pl = lv_label_create(pill);
+    lv_label_set_text(pl, running ? TR("运行中") : TR("未运行"));
+    set_font(pl, g_font_14 ? g_font_14 : g_font_12);
+    lv_obj_set_style_text_color(pl, lv_color_hex(running ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+    lv_obj_center(pl);
+
+    /* 2. Action buttons row (Force Stop + optional Uninstall for third-party apps) */
+    lv_obj_t * act = lv_obj_create(col);
+    lv_obj_remove_style_all(act);
+    lv_obj_set_size(act, 436, 52);
+    lv_obj_clear_flag(act, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    int stop_w = is_sys ? 436 : 212;
+    lv_obj_t * b_stop = ui_obj(act, 0, 0, stop_w, 52);
+    light_surface(b_stop, running ? LIGHT_SELECTED : 0xFAF9FC, 24);
+    if (running) {
+        lv_obj_add_flag(b_stop, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(b_stop, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_opa(b_stop, 200, LV_STATE_PRESSED);
+        lv_obj_add_event_cb(b_stop, appsvc_force_stop_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    }
+    lv_obj_t * sl = lv_label_create(b_stop);
+    lv_label_set_text(sl, TR("强行停止"));
+    set_font(sl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(sl, lv_color_hex(running ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+    if (!running) lv_obj_set_style_text_opa(sl, 140, 0);
+    lv_obj_center(sl);
+
+    if (!is_sys) {
+        lv_obj_t * b_un = ui_obj(act, 224, 0, 212, 52);
+        lv_obj_add_flag(b_un, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(b_un, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(b_un, lv_color_hex(shelf_ui_dark_mode() ? 0x3A2130 : 0xFBE9EB), 0);
+        lv_obj_set_style_bg_opa(b_un, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b_un, 24, 0);
+        lv_obj_set_style_opa(b_un, 200, LV_STATE_PRESSED);
+        lv_obj_add_event_cb(b_un, appsvc_uninstall_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * ul = lv_label_create(b_un);
+        lv_label_set_text(ul, TR("卸载应用"));
+        set_font(ul, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(ul, lv_color_hex(shelf_ui_dark_mode() ? 0xFF8A94 : 0xC62828), 0);
+        lv_obj_center(ul);
+    }
+
+    /* 3. Notification & Toast permissions */
+    lv_obj_t * perm_hdr = lv_label_create(col);
+    lv_label_set_text(perm_hdr, TR("通知与提示"));
+    set_font(perm_hdr, g_font_14);
+    lv_obj_set_style_text_color(perm_hdr, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_pad_left(perm_hdr, 6, 0);
+    lv_obj_set_style_pad_top(perm_hdr, 4, 0);
+
+    lv_obj_t * pblk = lv_obj_create(col);
+    lv_obj_remove_style_all(pblk);
+    lv_obj_set_size(pblk, 436, 152);
+    light_surface(pblk, 0xFAF9FC, 24);
+    lv_obj_clear_flag(pblk, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * r_ban = ui_obj(pblk, 0, 0, 436, 76);
+    lv_obj_add_flag(r_ban, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r_ban, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(r_ban, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r_ban, 16, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(r_ban, appsvc_banner_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * bt = lv_label_create(r_ban);
+    lv_label_set_text(bt, TR("横幅通知"));
+    set_font(bt, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(bt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(bt, 22, 22);
+    m3_switch_create(r_ban, 362, 22, &g_appsvc_banner_track, &g_appsvc_banner_knob);
+    m3_switch_set(g_appsvc_banner_track, g_appsvc_banner_knob, shelf_app_perm_banner(app->id));
+
+    lv_obj_t * psep = ui_obj(pblk, 22, 75, 392, 1);
+    lv_obj_set_style_bg_color(psep, lv_color_hex(LIGHT_BORDER), 0);
+    lv_obj_set_style_bg_opa(psep, LV_OPA_COVER, 0);
+
+    lv_obj_t * r_tst = ui_obj(pblk, 0, 76, 436, 76);
+    lv_obj_add_flag(r_tst, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r_tst, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(r_tst, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r_tst, 16, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(r_tst, appsvc_toast_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * tt = lv_label_create(r_tst);
+    lv_label_set_text(tt, TR("气泡提示"));
+    set_font(tt, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(tt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(tt, 22, 22);
+    m3_switch_create(r_tst, 362, 22, &g_appsvc_toast_track, &g_appsvc_toast_knob);
+    m3_switch_set(g_appsvc_toast_track, g_appsvc_toast_knob, shelf_app_perm_toast(app->id));
+
+    /* 4. Registered third-party Desktop Widgets & Control Center Tiles */
+    int w_cnt = shelf_ext_widget_count_for_app(app->id);
+    int t_cnt = shelf_ext_tile_count_for_app(app->id);
+    if (w_cnt > 0 || t_cnt > 0) {
+        lv_obj_t * ehdr = lv_label_create(col);
+        lv_label_set_text(ehdr, TR("系统扩展"));
+        set_font(ehdr, g_font_14);
+        lv_obj_set_style_text_color(ehdr, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_pad_left(ehdr, 6, 0);
+        lv_obj_set_style_pad_top(ehdr, 4, 0);
+
+        lv_obj_t * ecard = lv_obj_create(col);
+        lv_obj_remove_style_all(ecard);
+        lv_obj_set_size(ecard, 436, 78);
+        light_surface(ecard, 0xFAF9FC, 24);
+        lv_obj_clear_flag(ecard, LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_t * et = lv_label_create(ecard);
+        lv_label_set_text(et, TR("小组件与控制块"));
+        set_font(et, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(et, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(et, 22, 14);
+
+        char ebuf[96];
+        snprintf(ebuf, sizeof(ebuf), "%s %d   %s %d",
+                 TR("桌面小组件"), w_cnt, TR("控制中心块"), t_cnt);
+        lv_obj_t * es = lv_label_create(ecard);
+        lv_label_set_text(es, ebuf);
+        set_font(es, g_font_14 ? g_font_14 : g_font_12);
+        lv_obj_set_style_text_color(es, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_pos(es, 22, 44);
+
+        lv_obj_t * eclr = ui_obj(ecard, 310, 20, 106, 38);
+        light_surface(eclr, LIGHT_SURFACE, 19);
+        lv_obj_add_flag(eclr, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(eclr, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(eclr, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_add_event_cb(eclr, appsvc_clear_ext_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * ecl = lv_label_create(eclr);
+        lv_label_set_text(ecl, TR("清除扩展"));
+        set_font(ecl, g_font_14);
+        lv_obj_set_style_text_color(ecl, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_center(ecl);
+    }
+
+    /* 5. Persistence & Offline Cache items for this app */
+    int pidx = find_persist_app_by_id(app->id);
+    g_persist_app_idx = pidx;
+    const shelf_persist_app_t * pa = (pidx >= 0) ? shelf_persist_app_get(pidx) : NULL;
+    if (pa && pa->item_count > 0) {
+        lv_obj_t * chdr = lv_label_create(col);
+        lv_label_set_text(chdr, TR("存储与缓存"));
+        set_font(chdr, g_font_14);
+        lv_obj_set_style_text_color(chdr, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_pad_left(chdr, 6, 0);
+        lv_obj_set_style_pad_top(chdr, 4, 0);
+
+        lv_obj_t * blk = lv_obj_create(col);
+        lv_obj_remove_style_all(blk);
+        lv_obj_set_size(blk, 436, pa->item_count * 84);
+        light_surface(blk, 0xFAF9FC, 24);
+        lv_obj_clear_flag(blk, LV_OBJ_FLAG_SCROLLABLE);
+
+        for (int i = 0; i < pa->item_count; i++) {
+            const shelf_persist_item_t * it = &pa->items[i];
+            int ry = i * 84;
+            lv_obj_t * row = ui_obj(blk, 0, ry, 436, 84);
+            lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_PRIMARY), LV_PART_MAIN | LV_STATE_PRESSED);
+            lv_obj_set_style_bg_opa(row, 18, LV_PART_MAIN | LV_STATE_PRESSED);
+            lv_obj_add_event_cb(row, persist_open_item_cb, LV_EVENT_SHORT_CLICKED,
+                                (void *) (intptr_t) i);
+
+            lv_obj_t * t = lv_label_create(row);
+            lv_label_set_text(t, TR(it->title ? it->title : it->id));
+            set_font(t, g_font_24 ? g_font_24 : g_font_18);
+            lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
+            lv_obj_set_pos(t, 22, 16);
+
+            bool on = it->get_enabled ? it->get_enabled() : true;
+            int lim = it->get_limit ? it->get_limit() : 0;
+            lv_obj_t * s_row = lv_obj_create(row);
+            lv_obj_remove_style_all(s_row);
+            lv_obj_set_pos(s_row, 22, 50);
+            lv_obj_set_size(s_row, 356, 22);
+            lv_obj_set_flex_flow(s_row, LV_FLEX_FLOW_ROW);
+            lv_obj_set_style_pad_column(s_row, 12, 0);
+            lv_obj_clear_flag(s_row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+            lv_obj_t * s_st = lv_label_create(s_row);
+            lv_label_set_text(s_st, on ? TR("已开启") : TR("已关闭"));
+            set_font(s_st, g_font_14 ? g_font_14 : g_font_12);
+            lv_obj_set_style_text_color(s_st, lv_color_hex(on ? LIGHT_PRIMARY : LIGHT_MUTED), 0);
+
+            if (on && lim > 0) {
+                char lbuf[64];
+                snprintf(lbuf, sizeof(lbuf), "%s %d %s",
+                         TR("上限"), lim, TR(it->limit_unit ? it->limit_unit : "条"));
+                lv_obj_t * s_lim = lv_label_create(s_row);
+                lv_label_set_text(s_lim, lbuf);
+                set_font(s_lim, g_font_14 ? g_font_14 : g_font_12);
+                lv_obj_set_style_text_color(s_lim, lv_color_hex(LIGHT_MUTED), 0);
+                lv_obj_set_style_text_opa(s_lim, 165, 0);
+            } else if (it->get_stats) {
+                int cnt = 0;
+                uint64_t bytes = 0;
+                it->get_stats(&cnt, &bytes);
+                if (cnt > 0 || bytes > 0) {
+                    char sbuf[64];
+                    if (bytes >= 1024ull * 1024ull)
+                        snprintf(sbuf, sizeof(sbuf), "%.1f MB", (double) bytes / (1024.0 * 1024.0));
+                    else
+                        snprintf(sbuf, sizeof(sbuf), "%.1f KB", (double) bytes / 1024.0);
+                    lv_obj_t * s_sz = lv_label_create(s_row);
+                    lv_label_set_text(s_sz, sbuf);
+                    set_font(s_sz, g_font_14 ? g_font_14 : g_font_12);
+                    lv_obj_set_style_text_color(s_sz, lv_color_hex(LIGHT_MUTED), 0);
+                    lv_obj_set_style_text_opa(s_sz, 165, 0);
+                }
+            }
+
+            lv_obj_t * ch = shelf_icon_create(row, "chevron_right", 394, 30, 24);
+            lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
+            lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
+
+            if (i + 1 < pa->item_count) {
+                lv_obj_t * sep = ui_obj(row, 22, 83, 396, 1);
+                lv_obj_set_style_bg_color(sep, lv_color_hex(LIGHT_BORDER), 0);
+                lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+            }
         }
     }
 }
@@ -9769,20 +10224,22 @@ static void build_persist_item_page(void)
     lv_obj_set_style_pad_bottom(col, 64, 0);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-    /* Master toggle card */
-    lv_obj_t * swc = lv_obj_create(col);
-    lv_obj_remove_style_all(swc);
-    lv_obj_set_size(swc, 436, 74);
-    light_surface(swc, 0xFAF9FC, 24);
-    lv_obj_add_flag(swc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(swc, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(swc, persist_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
-    lv_obj_t * swt = lv_label_create(swc);
-    lv_label_set_text(swt, TR(it->toggle_title ? it->toggle_title : "开启缓存"));
-    set_font(swt, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(swt, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(swt, 22, 21);
-    m3_switch_create(swc, 362, 21, &g_persist_sw_track, &g_persist_sw_knob);
+    /* Master toggle card (only when item supports toggling) */
+    if (it->set_enabled) {
+        lv_obj_t * swc = lv_obj_create(col);
+        lv_obj_remove_style_all(swc);
+        lv_obj_set_size(swc, 436, 74);
+        light_surface(swc, 0xFAF9FC, 24);
+        lv_obj_add_flag(swc, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(swc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(swc, persist_toggle_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        lv_obj_t * swt = lv_label_create(swc);
+        lv_label_set_text(swt, TR(it->toggle_title ? it->toggle_title : "开启缓存"));
+        set_font(swt, g_font_24 ? g_font_24 : g_font_18);
+        lv_obj_set_style_text_color(swt, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(swt, 22, 21);
+        m3_switch_create(swc, 362, 21, &g_persist_sw_track, &g_persist_sw_knob);
+    }
 
     /* Expandable limit slider card */
     if (it->get_limit && it->set_limit && it->limit_max > it->limit_min) {

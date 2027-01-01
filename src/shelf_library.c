@@ -4,6 +4,7 @@
  * a reboot only reads headers for files that actually changed.
  */
 #include "shelf_library.h"
+#include "shelf_sdb.h"
 #include "shelf.h"
 
 #include <dirent.h>
@@ -20,9 +21,59 @@
 #include <unistd.h>
 
 #define LIBRARY_DB_VERSION 4
-#define LIBRARY_MAX_DEPTH 8
-#define LIBRARY_MAX_TRACKS 12000
+#define LIBRARY_MAX_DEPTH 10
+#define LIBRARY_MAX_TRACKS 100000
 #define LIBRARY_DB_FIELDS 19
+#define LIBRARY_MAJOR_DELTA 100
+
+typedef struct {
+    shelf_sdb_dir_input_t * items;
+    int count;
+    int cap;
+} dir_list_t;
+
+static void dir_list_add(dir_list_t * list, const char * path, int64_t mtime, uint32_t entry_count)
+{
+    if (!list || !path || !path[0]) return;
+    if (list->count == list->cap) {
+        int ncap = list->cap ? list->cap * 2 : 32;
+        shelf_sdb_dir_input_t * g = (shelf_sdb_dir_input_t *) realloc(list->items, (size_t) ncap * sizeof(*g));
+        if (!g) return;
+        list->items = g;
+        list->cap = ncap;
+    }
+    shelf_sdb_dir_input_t * d = &list->items[list->count++];
+    memset(d, 0, sizeof(*d));
+    snprintf(d->path, sizeof(d->path), "%s", path);
+    d->mtime = mtime;
+    d->entry_count = entry_count;
+}
+
+static int dir_input_hash_cmp(const void * a, const void * b)
+{
+    const shelf_sdb_dir_input_t * x = (const shelf_sdb_dir_input_t *) a;
+    const shelf_sdb_dir_input_t * y = (const shelf_sdb_dir_input_t *) b;
+    uint64_t hx = shelf_sdb_hash64(x->path, strlen(x->path));
+    uint64_t hy = shelf_sdb_hash64(y->path, strlen(y->path));
+    if (hx != hy) return hx < hy ? -1 : 1;
+    return strcmp(x->path, y->path);
+}
+
+static bool dirs_match_sdb(const shelf_sdb_t * sdb, const dir_list_t * dirs)
+{
+    if (!sdb || !dirs) return false;
+    int sc = shelf_sdb_dir_count(sdb);
+    if (sc != dirs->count) return false;
+    for (int i = 0; i < sc; i++) {
+        const shelf_sdb_dir_t * sd = shelf_sdb_dir_at(sdb, i);
+        const shelf_sdb_dir_input_t * di = &dirs->items[i];
+        uint64_t h = shelf_sdb_hash64(di->path, strlen(di->path));
+        if (!sd || sd->path_hash != h || sd->mtime != di->mtime ||
+            sd->entry_count != di->entry_count)
+            return false;
+    }
+    return true;
+}
 
 typedef struct {
     char path[SHELF_PATH_LEN];
@@ -107,19 +158,6 @@ static void title_fallback(const char * path, char * out, size_t cap)
     if (dot && dot != out) *dot = '\0';
 }
 
-static void db_field(char * dst, size_t cap, const char * src)
-{
-    if (!dst || cap == 0) return;
-    if (!src) { dst[0] = '\0'; return; }
-    size_t o = 0;
-    for (size_t i = 0; src[i] && o + 1 < cap; i++) {
-        unsigned char c = (unsigned char) src[i];
-        if (c == '\t' || c == '\r' || c == '\n' || c < 0x20) c = ' ';
-        dst[o++] = (char) c;
-    }
-    dst[o] = '\0';
-}
-
 static bool file_list_add(file_list_t * list, const char * path, const struct stat * st)
 {
     if (list->count >= LIBRARY_MAX_TRACKS) return true;
@@ -141,12 +179,19 @@ static bool file_list_add(file_list_t * list, const char * path, const struct st
     return true;
 }
 
-static void scan_root(const char * dir, int depth, file_list_t * list, file_list_t * cues);
+static void scan_root(const char * dir, int depth, file_list_t * list, file_list_t * cues,
+                      dir_list_t * dirs);
 
-static void scan_directory(const char * dir, int depth, file_list_t * list, file_list_t * cues)
+static void scan_directory(const char * dir, int depth, file_list_t * list, file_list_t * cues,
+                           dir_list_t * dirs)
 {
+    struct stat dst;
+    int64_t dmtime = 0;
+    if (stat(dir, &dst) == 0) dmtime = (int64_t) dst.st_mtime;
+
     DIR * d = opendir(dir);
     if (!d) return;
+    uint32_t entries = 0;
     struct dirent * ent;
     while ((ent = readdir(d)) != NULL) {
         if (ent->d_name[0] == '.') continue;
@@ -155,8 +200,9 @@ static void scan_directory(const char * dir, int depth, file_list_t * list, file
             continue;
         struct stat st;
         if (lstat(full, &st) != 0) continue;
+        entries++;
         if (S_ISDIR(st.st_mode)) {
-            if (depth + 1 <= LIBRARY_MAX_DEPTH) scan_directory(full, depth + 1, list, cues);
+            if (depth + 1 <= LIBRARY_MAX_DEPTH) scan_directory(full, depth + 1, list, cues, dirs);
         } else if (S_ISREG(st.st_mode)) {
             char fmt[8];
             const char * name = strrchr(full, '/');
@@ -176,16 +222,18 @@ static void scan_directory(const char * dir, int depth, file_list_t * list, file
         }
     }
     closedir(d);
+    if (dirs) dir_list_add(dirs, dir, dmtime, entries);
 }
 
-static void scan_root(const char * dir, int depth, file_list_t * list, file_list_t * cues)
+static void scan_root(const char * dir, int depth, file_list_t * list, file_list_t * cues,
+                      dir_list_t * dirs)
 {
     struct stat st;
     if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
         shelf_log("library: cannot read %s: %s", dir, strerror(errno));
         return;
     }
-    scan_directory(dir, depth, list, cues);
+    scan_directory(dir, depth, list, cues, dirs);
 }
 
 static int scan_file_path_cmp(const void * a, const void * b)
@@ -615,51 +663,6 @@ static bool cache_load(const char * path, shelf_track_t ** out, int * out_count)
     return true;
 }
 
-static bool cache_write(const char * path, const shelf_track_t * tracks, int count)
-{
-    char tmp[SHELF_PATH_LEN + 32];
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int) sizeof(tmp)) return false;
-    FILE * f = fopen(tmp, "wb");
-    if (!f) return false;
-    fprintf(f, "# shelf music db %d\n", LIBRARY_DB_VERSION);
-    for (int i = 0; i < count; i++) {
-        const shelf_track_t * t = &tracks[i];
-        if (t->cue) continue;
-        char fp[SHELF_PATH_LEN + 1], ft[256], fa[256], fal[256], faa[256], fg[128];
-        db_field(fp, sizeof(fp), t->path);
-        db_field(ft, sizeof(ft), t->tags.title);
-        db_field(fa, sizeof(fa), t->tags.artist);
-        db_field(fal, sizeof(fal), t->tags.album);
-        db_field(faa, sizeof(faa), t->tags.album_artist);
-        db_field(fg, sizeof(fg), t->tags.genre);
-        char rg_track[24] = "", rg_album[24] = "", rg_tpk[24] = "", rg_apk[24] = "";
-        if (t->tags.has_rg_track)
-            snprintf(rg_track, sizeof(rg_track), "%.2f", (double) t->tags.rg_track_gain);
-        if (t->tags.has_rg_album)
-            snprintf(rg_album, sizeof(rg_album), "%.2f", (double) t->tags.rg_album_gain);
-        if (t->tags.has_rg_track_peak)
-            snprintf(rg_tpk, sizeof(rg_tpk), "%.5f", (double) t->tags.rg_track_peak);
-        if (t->tags.has_rg_album_peak)
-            snprintf(rg_apk, sizeof(rg_apk), "%.5f", (double) t->tags.rg_album_peak);
-        fprintf(f, "%s\t%llu\t%lld\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n",
-                fp, (unsigned long long) t->size, (long long) t->mtime,
-                t->format, (unsigned long long) t->tags.duration_ms,
-                t->tags.sample_rate, t->tags.channels,
-                ft, fa, fal, faa, fg,
-                t->tags.track, t->tags.disc, t->tags.year,
-                rg_track, rg_album, rg_tpk, rg_apk);
-    }
-    if (fflush(f) != 0) { fclose(f); unlink(tmp); return false; }
-    int fd = fileno(f);
-    if (fd >= 0) fsync(fd);
-    fclose(f);
-    if (rename(tmp, path) != 0) {
-        unlink(tmp);
-        return false;
-    }
-    return true;
-}
-
 void shelf_library_free(shelf_library_t * library)
 {
     if (!library) return;
@@ -668,8 +671,73 @@ void shelf_library_free(shelf_library_t * library)
     library->count = 0;
 }
 
-bool shelf_library_scan(shelf_library_t * library)
+bool shelf_library_load_fast(shelf_library_t * library, uint32_t * out_rev)
 {
+    if (out_rev) *out_rev = 0;
+    if (!library) return false;
+
+    char sdb_path[SHELF_PATH_LEN];
+    shelf_sdb_default_path(sdb_path, sizeof(sdb_path));
+    shelf_sdb_t db;
+    if (!shelf_sdb_open(&db, sdb_path)) return false;
+
+    int n = shelf_sdb_track_count(&db);
+    uint32_t rev = shelf_sdb_rev(&db);
+    shelf_track_t * list = NULL;
+    if (n > 0) {
+        list = (shelf_track_t *) calloc((size_t) n, sizeof(*list));
+        if (!list) {
+            shelf_sdb_close(&db);
+            return false;
+        }
+        int out_n = 0;
+        for (int i = 0; i < n; i++) {
+            if (shelf_sdb_get_full_track(&db, i, &list[out_n])) out_n++;
+        }
+        n = out_n;
+    }
+    shelf_sdb_close(&db);
+
+    shelf_library_free(library);
+    library->tracks = list;
+    library->count = n;
+    if (out_rev) *out_rev = rev;
+    shelf_log("library: fast-loaded %d tracks from music.sdb (rev=%u)", n, rev);
+    return true;
+}
+
+static bool sdb_load_non_cue_tracks(const shelf_sdb_t * db, shelf_track_t ** out, int * out_count)
+{
+    *out = NULL;
+    *out_count = 0;
+    int n = shelf_sdb_track_count(db);
+    if (n <= 0) return true;
+    shelf_track_t * list = (shelf_track_t *) calloc((size_t) n, sizeof(*list));
+    if (!list) return false;
+    int c = 0;
+    for (int i = 0; i < n; i++) {
+        shelf_track_t tmp;
+        if (!shelf_sdb_get_full_track(db, i, &tmp)) continue;
+        if (tmp.cue) continue;
+        list[c++] = tmp;
+    }
+    *out = list;
+    *out_count = c;
+    return true;
+}
+
+bool shelf_library_scan_ex(shelf_library_t * library,
+                           bool force_deep,
+                           uint32_t prev_rev,
+                           shelf_scan_progress_cb_t cb,
+                           void * user,
+                           bool * out_changed,
+                           bool * out_major,
+                           uint32_t * out_rev)
+{
+    if (out_changed) *out_changed = false;
+    if (out_major) *out_major = false;
+    if (out_rev) *out_rev = prev_rev;
     if (!library) return false;
 
     char shelf_music[SHELF_PATH_LEN];
@@ -677,13 +745,56 @@ bool shelf_library_scan(shelf_library_t * library)
     const char * card_music = getenv("SHELF_CARD_MUSIC");
     if (!card_music || !card_music[0]) card_music = "/card/Music";
 
+    char sdb_path[SHELF_PATH_LEN];
+    shelf_sdb_default_path(sdb_path, sizeof(sdb_path));
+    shelf_sdb_t existing_sdb;
+    bool had_sdb = shelf_sdb_open(&existing_sdb, sdb_path);
+    uint32_t base_rev = had_sdb ? shelf_sdb_rev(&existing_sdb) : prev_rev;
+
     file_list_t files, cues;
+    dir_list_t dirs;
     memset(&files, 0, sizeof(files));
     memset(&cues, 0, sizeof(cues));
+    memset(&dirs, 0, sizeof(dirs));
     path_list_t refs;
     memset(&refs, 0, sizeof(refs));
-    scan_root(card_music, 0, &files, &cues);
-    scan_root(shelf_music, 0, &files, &cues);
+
+    scan_root(card_music, 0, &files, &cues, &dirs);
+    scan_root(shelf_music, 0, &files, &cues, &dirs);
+    if (dirs.count > 1)
+        qsort(dirs.items, (size_t) dirs.count, sizeof(dirs.items[0]), dir_input_hash_cmp);
+
+    /* Fast path: directory fingerprints match 100% -> zero changes, instant exit! */
+    if (!force_deep && had_sdb && dirs_match_sdb(&existing_sdb, &dirs)) {
+        int sdb_n = shelf_sdb_track_count(&existing_sdb);
+        /* Also ensure total non-cue + cue count hasn't diverged grossly. */
+        if (files.count > 0 || sdb_n == 0) {
+            if (library->count == 0 && sdb_n > 0) {
+                shelf_track_t * list = (shelf_track_t *) calloc((size_t) sdb_n, sizeof(*list));
+                if (list) {
+                    int out_n = 0;
+                    for (int i = 0; i < sdb_n; i++) {
+                        if (shelf_sdb_get_full_track(&existing_sdb, i, &list[out_n])) out_n++;
+                    }
+                    shelf_library_free(library);
+                    library->tracks = list;
+                    library->count = out_n;
+                }
+            }
+            shelf_sdb_close(&existing_sdb);
+            free(files.items);
+            free(cues.items);
+            free(dirs.items);
+            path_list_free(&refs);
+            if (out_changed) *out_changed = false;
+            if (out_major) *out_major = false;
+            if (out_rev) *out_rev = base_rev;
+            shelf_log("library: directory fingerprints unchanged (%d dirs, %d tracks) -> skip scan",
+                      dirs.count, sdb_n);
+            return true;
+        }
+    }
+
     if (files.count > 0)
         qsort(files.items, (size_t) files.count, sizeof(files.items[0]), scan_file_path_cmp);
     if (cues.count > 0)
@@ -709,17 +820,51 @@ bool shelf_library_scan(shelf_library_t * library)
     }
     free(cues.items);
 
-    char db_path[SHELF_PATH_LEN];
-    shelf_path(db_path, sizeof(db_path), "/music.db");
     shelf_track_t * cached = NULL;
     int cached_count = 0;
-    bool cache_ok = cache_load(db_path, &cached, &cached_count);
+    bool cache_ok = false;
+    if (had_sdb) {
+        cache_ok = sdb_load_non_cue_tracks(&existing_sdb, &cached, &cached_count);
+        shelf_sdb_close(&existing_sdb);
+    } else {
+        /* One-time seamless migration from legacy music.db if present. */
+        char legacy_path[SHELF_PATH_LEN];
+        shelf_path(legacy_path, sizeof(legacy_path), "/music.db");
+        cache_ok = cache_load(legacy_path, &cached, &cached_count);
+    }
     if (cache_ok && cached_count > 0)
         qsort(cached, (size_t) cached_count, sizeof(cached[0]), track_path_cmp);
+
+    /* Pre-pass: classify delta before reading tags so UI knows immediately
+     * whether this is a silent small update or a major scan with progress bar. */
+    int pre_new = 0, pre_changed = 0, pre_used = 0;
+    {
+        int ci = 0;
+        for (int i = 0; i < files.count; i++) {
+            const scan_file_t * file = &files.items[i];
+            if (path_list_contains(&refs, file->path)) continue;
+            while (ci < cached_count && strcmp(cached[ci].path, file->path) < 0) ci++;
+            if (ci < cached_count && strcmp(cached[ci].path, file->path) == 0) {
+                pre_used++;
+                if (cached[ci].size != file->size || cached[ci].mtime != file->mtime)
+                    pre_changed++;
+                ci++;
+            } else {
+                pre_new++;
+            }
+        }
+    }
+    int pre_removed = cached_count - pre_used;
+    int pre_delta = pre_new + pre_changed + pre_removed;
+    int work_total = pre_new + pre_changed;
+    bool major = (!had_sdb && !cache_ok) || (pre_delta >= LIBRARY_MAJOR_DELTA);
+    if (out_major) *out_major = major;
+    if (cb) cb(0, work_total > 0 ? work_total : files.count, major, user);
 
     shelf_track_t * final = NULL;
     int final_count = 0, final_cap = 0;
     int cache_index = 0, used_cache = 0, new_count = 0, changed_count = 0;
+    int work_done = 0;
     bool oom = false;
 
     for (int i = 0; i < files.count; i++) {
@@ -737,10 +882,14 @@ bool shelf_library_scan(shelf_library_t * library)
             } else {
                 fill_track(&t, file);
                 changed_count++;
+                work_done++;
+                if (cb && (work_done & 7) == 0) cb(work_done, work_total, major, user);
             }
         } else {
             fill_track(&t, file);
             new_count++;
+            work_done++;
+            if (cb && (work_done & 7) == 0) cb(work_done, work_total, major, user);
         }
         if (final_count == final_cap) {
             int ncap = final_cap ? final_cap * 2 : 64;
@@ -753,7 +902,7 @@ bool shelf_library_scan(shelf_library_t * library)
     }
 
     int removed = cached_count - used_cache;
-    bool changed = !cache_ok || new_count > 0 || changed_count > 0 || removed > 0;
+    bool changed = !had_sdb || !cache_ok || new_count > 0 || changed_count > 0 || removed > 0;
     if (!oom) {
         for (int i = 0; i < cue_count; i++) {
             if (final_count == final_cap) {
@@ -777,15 +926,38 @@ bool shelf_library_scan(shelf_library_t * library)
     if (final_count > 0)
         qsort(final, (size_t) final_count, sizeof(final[0]), track_display_cmp);
 
-    if (changed && !oom) {
-        if (!cache_write(db_path, final, final_count))
-            shelf_log("library: cannot write %s: %s", db_path, strerror(errno));
+    uint32_t new_rev = base_rev;
+    if (!oom && (changed || force_deep)) {
+        new_rev = base_rev + 1u;
+        if (new_rev == 0) new_rev = 1u;
+        if (!shelf_sdb_write(sdb_path, new_rev, final, final_count, dirs.items, dirs.count))
+            shelf_log("library: cannot write %s", sdb_path);
+        /* Keep legacy music.db unused once music.sdb is written; remove stale file if migrated. */
+        char legacy_path[SHELF_PATH_LEN];
+        shelf_path(legacy_path, sizeof(legacy_path), "/music.db");
+        if (!had_sdb) unlink(legacy_path);
+    } else if (!oom && had_sdb) {
+        /* Update dir fingerprints even when files matched (e.g. force_deep found 0 delta). */
+        (void) shelf_sdb_write(sdb_path, base_rev ? base_rev : 1u, final, final_count,
+                               dirs.items, dirs.count);
     }
+    free(dirs.items);
+
+    if (cb) cb(work_total > 0 ? work_total : final_count,
+               work_total > 0 ? work_total : final_count, major, user);
 
     shelf_library_free(library);
     library->tracks = final;
     library->count = final_count;
-    shelf_log("library: %d tracks (%d cue, %d new, %d changed, %d removed) from %s and %s",
-              final_count, cue_count, new_count, changed_count, removed, card_music, shelf_music);
+    if (out_changed) *out_changed = changed;
+    if (out_rev) *out_rev = new_rev ? new_rev : 1u;
+    shelf_log("library: %d tracks (%d cue, %d new, %d changed, %d removed, major=%d, rev=%u)",
+              final_count, cue_count, new_count, changed_count, removed,
+              major ? 1 : 0, new_rev);
     return !oom;
+}
+
+bool shelf_library_scan(shelf_library_t * library)
+{
+    return shelf_library_scan_ex(library, false, 0, NULL, NULL, NULL, NULL, NULL);
 }

@@ -5,6 +5,7 @@
 #include "shelf_dlna.h"
 #include "shelf_media.h"
 #include "shelf_cover.h"
+#include "shelf_cover_pak.h"
 #include "shelf_icon.h"
 #include "shelf_ui_config.h"
 #include "shelf_wallpaper.h"
@@ -245,25 +246,18 @@ static void ls_sync_cover(const char * key, bool is_bt_file, const char * path)
     }
 
     if (!path || !path[0]) return;
-    uint8_t * src = NULL;
-    size_t src_sz = 0;
-    bool is_jpg = false;
-    if (!shelf_cover_load_source(path, &src, &src_sz, &is_jpg) || !src) return;
-    if (!is_jpg) { free(src); return; }
     int side = g_ls_mbg_img ? 200 : 88;
-    uint16_t * px = (uint16_t *) malloc((size_t) side * (size_t) side * sizeof(uint16_t));
-    if (!px) { free(src); return; }
-    bool ok = shelf_cover_decode_jpeg_mem(src, src_sz, side, px);
-    free(src);
-    if (!ok) { free(px); return; }
+    uint16_t * px = NULL;
+    int pw = 0, ph = 0;
+    if (!shelf_cover_pak_get_by_path(path, side, &px, &pw, &ph) || !px) return;
     g_ls_cover_px = px;
     memset(&g_ls_cover_dsc, 0, sizeof(g_ls_cover_dsc));
     g_ls_cover_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     g_ls_cover_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    g_ls_cover_dsc.header.w = (uint32_t) side;
-    g_ls_cover_dsc.header.h = (uint32_t) side;
-    g_ls_cover_dsc.header.stride = (uint32_t) side * 2;
-    g_ls_cover_dsc.data_size = (uint32_t) side * (uint32_t) side * 2;
+    g_ls_cover_dsc.header.w = (uint32_t) pw;
+    g_ls_cover_dsc.header.h = (uint32_t) ph;
+    g_ls_cover_dsc.header.stride = (uint32_t) pw * 2;
+    g_ls_cover_dsc.data_size = (uint32_t) pw * (uint32_t) ph * 2;
     g_ls_cover_dsc.data = (const uint8_t *) px;
     if (g_ls_mbg_img) {
         lv_image_set_src(g_ls_mbg_img, &g_ls_cover_dsc);

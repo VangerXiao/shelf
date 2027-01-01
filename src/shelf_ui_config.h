@@ -47,7 +47,8 @@ void shelf_ui_set_icon_pack(const char * pack_id);
 #define SHELF_CC_STYLE_MERGED 0
 #define SHELF_CC_STYLE_SPLIT  1
 
-#define SHELF_DRAWER_TILE_MAX 16
+#define SHELF_DRAWER_BUILTIN_MAX 16
+#define SHELF_DRAWER_TILE_MAX 24
 
 void shelf_ui_drawer_order(int out[8]);
 void shelf_ui_set_drawer_order(const int order[8]);
