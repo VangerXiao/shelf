@@ -1,7 +1,7 @@
 {
   "id": "netsurf",
   "name": "NetSurf",
-  "version": "1.1",
+  "version": "1.2",
   "type": "external",
   "exec": "shelf-netsurf",
   "icon": "icon.png",

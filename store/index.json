@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "updated": "2027-01-01",
+  "updated": "2027-01-02",
   "apps": [
     {
       "id": "netease",
@@ -15,9 +15,9 @@
         "de": "NetEase Music",
         "ru": "NetEase Music"
       },
-      "version": "1.2",
+      "version": "1.3",
       "type": "miniapp",
-      "author": "Shelf Official Demo",
+      "author": "AriaOS Official",
       "category": "音乐流媒体",
       "category_i18n": {
         "zh-CN": "音乐流媒体",
@@ -41,7 +41,7 @@
         "de": "NetEase-Music-Client mit Tagesmix, Radar, FM, Cloud Drive, Suchverlauf, Desktop-Widgets und WPS-Wiedergabe.",
         "ru": "Клиент NetEase Music с рекомендациями, радарами, FM, облаком, историей поиска, виджетами рабочего стола и WPS."
       },
-      "size_kb": 66,
+      "size_kb": 68,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
       "files": [
         {
@@ -52,7 +52,7 @@
         {
           "path": "main.js",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/main.js",
-          "size": 57663
+          "size": 59076
         },
         {
           "path": "icon.png",
@@ -74,9 +74,9 @@
     {
       "id": "netsurf",
       "name": "NetSurf",
-      "version": "1.1",
+      "version": "1.2",
       "type": "external",
-      "author": "NetSurf / Shelf Port",
+      "author": "NetSurf / AriaOS Port",
       "category": "轻量浏览器",
       "category_i18n": {
         "zh-CN": "轻量浏览器",
@@ -100,7 +100,7 @@
         "de": "Schneller nativer HTML/CSS-Browser mit klassischer Symbolleiste und geringem RAM-Bedarf.",
         "ru": "Быстрый нативный HTML/CSS-браузер с классической панелью и низким расходом памяти."
       },
-      "size_kb": 6181,
+      "size_kb": 6655,
       "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/icon.png",
       "files": [
         {
@@ -116,7 +116,7 @@
         {
           "path": "shelf-netsurf",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/shelf-netsurf",
-          "size": 6325624,
+          "size": 6807128,
           "exec": true
         }
       ],
@@ -256,25 +256,25 @@
     {
       "id": "video",
       "name": "视频",
-      "version": "1.1",
+      "version": "1.2",
       "files": [
         {
           "path": "shelf-video",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/video/shelf-video",
-          "size": 599792,
+          "size": 742384,
           "exec": true
         }
       ]
     },
     {
       "id": "web",
-      "name": "Shelf Web",
-      "version": "1.1",
+      "name": "Aria Web",
+      "version": "2.0",
       "files": [
         {
           "path": "shelf-web",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/web/shelf-web",
-          "size": 10022160,
+          "size": 10413336,
           "exec": true
         }
       ]
