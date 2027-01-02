@@ -31,6 +31,7 @@ void shelf_otg_rescan(void);
  * claimed: pause host polling and unmount attached drives, or restore
  * host/DRP behavior when released. */
 void shelf_otg_set_usb_claim(bool active, const char * reason);
+void shelf_otg_set_mtp_drp(bool active);
 void shelf_otg_set_adb_active(bool active);
 bool shelf_otg_usb_claimed(void);
 bool shelf_otg_adb_active(void);

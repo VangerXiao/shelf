@@ -29,6 +29,7 @@
 #include "shelf_wps.h"
 #include "shelf_wps_xml.h"
 #include "shelf_image.h"
+#include "shelf_wallpaper.h"
 #include "shelf_icon.h"
 #include "shelf_lyrics.h"
 #include "shelf_lyrics_view.h"
@@ -86,6 +87,7 @@ enum {
     PAGE_OTG,
     PAGE_MORE_CONN,
     PAGE_LOCK,
+    PAGE_WALLPAPER,
     PAGE_PERSONALIZE,
     PAGE_PERSONALIZE_MORE,
     PAGE_CC_STYLE,
@@ -233,6 +235,30 @@ static uint16_t * g_wps_prev_px[48];
 static lv_image_dsc_t g_wps_prev_dsc[48];
 static uint16_t * g_wps_pers_px;
 static lv_image_dsc_t g_wps_pers_dsc;
+#define MAX_WP_PREV_THUMBS 12
+static uint16_t * g_wp_thumb_px[MAX_WP_PREV_THUMBS];
+static lv_image_dsc_t g_wp_thumb_dsc[MAX_WP_PREV_THUMBS];
+static int g_wp_thumb_count;
+static int g_wp_apply_target = 0; /* 0=home, 1=lock */
+static lv_obj_t * g_wp_seg_btn[2];
+static lv_obj_t * g_wp_seg_lbl[2];
+static lv_obj_t * g_wp_prev_card[2];
+static lv_obj_t * g_wp_prev_img[2];
+static lv_obj_t * g_wp_prev_src[2];
+static lv_obj_t * g_wp_preset_box[10];
+static lv_obj_t * g_wp_preset_chk[10];
+static lv_obj_t * g_wp_preset_lbl[10];
+static int g_wp_preset_count_ui;
+static lv_obj_t * g_wp_busy_overlay;
+static lv_timer_t * g_wp_apply_timer;
+static pthread_mutex_t g_wp_async_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    bool busy;
+    bool done;
+    int kind;
+    char preset_id[64];
+    uint16_t * pixels;
+} g_wp_async;
 static lv_obj_t * g_key_rows[SHELF_KEY_COUNT][3];
 static lv_obj_t * g_key_action_labels[SHELF_KEY_COUNT][3];
 static lv_obj_t * g_search_ta;
@@ -467,6 +493,29 @@ static void wps_previews_free(void)
         g_wps_pers_px = NULL;
         memset(&g_wps_pers_dsc, 0, sizeof(g_wps_pers_dsc));
     }
+    for (int i = 0; i < MAX_WP_PREV_THUMBS; i++) {
+        if (g_wp_thumb_px[i]) {
+            lv_image_cache_drop(&g_wp_thumb_dsc[i]);
+            free(g_wp_thumb_px[i]);
+            g_wp_thumb_px[i] = NULL;
+        }
+        memset(&g_wp_thumb_dsc[i], 0, sizeof(g_wp_thumb_dsc[i]));
+    }
+    g_wp_thumb_count = 0;
+    for (int i = 0; i < 2; i++) {
+        g_wp_seg_btn[i] = NULL;
+        g_wp_seg_lbl[i] = NULL;
+        g_wp_prev_card[i] = NULL;
+        g_wp_prev_img[i] = NULL;
+        g_wp_prev_src[i] = NULL;
+    }
+    for (int i = 0; i < 10; i++) {
+        g_wp_preset_box[i] = NULL;
+        g_wp_preset_chk[i] = NULL;
+        g_wp_preset_lbl[i] = NULL;
+    }
+    g_wp_preset_count_ui = 0;
+    g_wp_busy_overlay = NULL;
 }
 
 static void build_wps_page(void);
@@ -506,6 +555,7 @@ static void mb_poll_tick(void);
 static bool mb_update_active(void);
 static void un_entry_guard_cb(lv_event_t * e);
 static void build_reset_ariaos_page(void);
+static void build_wallpaper_page(void);
 static lv_obj_t * g_upd_modal;
 static lv_obj_t * g_upd_prog_bar;
 static lv_obj_t * g_upd_stage_lbl;
@@ -1474,6 +1524,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_OTG) build_otg_page();
     else if (g_page == PAGE_MORE_CONN) build_more_conn_page();
     else if (g_page == PAGE_LOCK) build_lock_page();
+    else if (g_page == PAGE_WALLPAPER) build_wallpaper_page();
     else if (g_page == PAGE_PERSONALIZE) build_personalize_page();
     else if (g_page == PAGE_PERSONALIZE_MORE) build_personalize_more_page();
     else if (g_page == PAGE_CC_STYLE) build_cc_style_page();
@@ -2033,6 +2084,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "smart_button", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
     {SETTINGS_COLOR_SYSTEM, "calendar_month", "日期与时间", "自动校时 / 时间 / 时区", PAGE_REGION, "日期 时间 地区 时区 ntp 自动校时 手动时间 中国台北 台北 香港 日本 美国 utc"},
     {SETTINGS_COLOR_SYSTEM, "my_location", "选择时区", "全球常用时区", PAGE_TIMEZONE_LIST, "时区 地区 北京 上海 香港 台北 东京 纽约 伦敦 utc"},
+    {SETTINGS_COLOR_MUSIC, "palette", "壁纸", "桌面 / 锁屏壁纸", PAGE_WALLPAPER, "壁纸 桌面 锁屏 背景 wallpaper"},
     {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面模糊 / 隐藏应用名称", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 隐藏 应用名称 标签"},
     {SETTINGS_COLOR_CONNECT, "wifi", "无线网络", "WiFi", PAGE_WIFI, "wifi 无线 网络 wlan 热点 密码"},
     {SETTINGS_COLOR_CONNECT, "wifi", "WLAN 设置", "记住状态 / GitHub 代理", PAGE_WIFI_SETTINGS, "wlan wifi 设置 记住 开机 github 代理 加速 镜像 gh-proxy"},
@@ -4657,12 +4709,28 @@ static void reset_ariaos_wipe_data(void)
         closedir(rd);
     }
 
-    /* 2. Delete caches, installed icon packs, and store downloads. */
-    static const char * const top_dirs[] = { "cache", "icon_packs", "store" };
+    /* 2. Delete caches and store downloads, and wipe only user-installed icon packs
+     *    (always preserve built-in Material 3 icon packs: m3_tonal & m3_vibrant). */
+    static const char * const top_dirs[] = { "cache", "store" };
     for (size_t i = 0; i < sizeof(top_dirs) / sizeof(top_dirs[0]); i++) {
         char p[512];
         snprintf(p, sizeof(p), "%s/%s", root, top_dirs[i]);
         reset_rm_rf(p);
+    }
+    char packs_dir[512];
+    snprintf(packs_dir, sizeof(packs_dir), "%s/icon_packs", root);
+    DIR * pd = opendir(packs_dir);
+    if (pd) {
+        struct dirent * de;
+        while ((de = readdir(pd)) != NULL) {
+            const char * n = de->d_name;
+            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+            if (strcmp(n, "m3_tonal") == 0 || strcmp(n, "m3_vibrant") == 0) continue;
+            char p[640];
+            snprintf(p, sizeof(p), "%s/%s", packs_dir, n);
+            reset_rm_rf(p);
+        }
+        closedir(pd);
     }
 
     /* 3. Remove all non-system third-party apps from <root>/apps/. */
@@ -7952,6 +8020,488 @@ static void personalize_ph_toggle_cb(lv_event_t * e)
     request_page(PAGE_PERSONALIZE);
 }
 
+static const lv_image_dsc_t * wp_make_thumb_at(int idx, const lv_image_dsc_t * src, int tw, int th)
+{
+    if (!src || !src->data || idx < 0 || idx >= MAX_WP_PREV_THUMBS) return NULL;
+    int sw = (int) src->header.w;
+    int sh = (int) src->header.h;
+    if (sw <= 0 || sh <= 0 || tw <= 0 || th <= 0) return NULL;
+    uint16_t * dst = (uint16_t *) malloc((size_t) tw * (size_t) th * sizeof(*dst));
+    if (!dst) return NULL;
+    const uint16_t * sp = (const uint16_t *) src->data;
+    int cw, ch;
+    if ((int64_t) sw * th > (int64_t) sh * tw) {
+        ch = sh;
+        cw = (int) ((int64_t) sh * tw / th);
+    } else {
+        cw = sw;
+        ch = (int) ((int64_t) sw * th / tw);
+    }
+    int ox = (sw - cw) / 2, oy = (sh - ch) / 2;
+    for (int y = 0; y < th; y++) {
+        int sy = oy + (int) ((int64_t) y * ch / th);
+        if (sy < 0) sy = 0; else if (sy >= sh) sy = sh - 1;
+        for (int x = 0; x < tw; x++) {
+            int sx = ox + (int) ((int64_t) x * cw / tw);
+            if (sx < 0) sx = 0; else if (sx >= sw) sx = sw - 1;
+            dst[(size_t) y * tw + x] = sp[(size_t) sy * sw + sx];
+        }
+    }
+    if (g_wp_thumb_px[idx]) {
+        lv_image_cache_drop(&g_wp_thumb_dsc[idx]);
+        free(g_wp_thumb_px[idx]);
+        g_wp_thumb_px[idx] = NULL;
+    }
+    g_wp_thumb_px[idx] = dst;
+    memset(&g_wp_thumb_dsc[idx], 0, sizeof(g_wp_thumb_dsc[idx]));
+    g_wp_thumb_dsc[idx].header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_wp_thumb_dsc[idx].header.cf = LV_COLOR_FORMAT_RGB565;
+    g_wp_thumb_dsc[idx].header.w = (uint32_t) tw;
+    g_wp_thumb_dsc[idx].header.h = (uint32_t) th;
+    g_wp_thumb_dsc[idx].header.stride = (uint32_t) tw * 2;
+    g_wp_thumb_dsc[idx].data_size = (uint32_t) tw * (uint32_t) th * 2;
+    g_wp_thumb_dsc[idx].data = (const uint8_t *) dst;
+    if (idx + 1 > g_wp_thumb_count) g_wp_thumb_count = idx + 1;
+    return &g_wp_thumb_dsc[idx];
+}
+
+static const lv_image_dsc_t * wp_make_thumb_from_dsc(const lv_image_dsc_t * src, int tw, int th)
+{
+    if (g_wp_thumb_count >= MAX_WP_PREV_THUMBS) return NULL;
+    return wp_make_thumb_at(g_wp_thumb_count, src, tw, th);
+}
+
+static const lv_image_dsc_t * wp_make_thumb_from_file_at(int idx, const char * path, int tw, int th)
+{
+    if (!path || !path[0] || idx < 0 || idx >= MAX_WP_PREV_THUMBS) return NULL;
+    uint16_t * px = NULL;
+    int pw = 0, ph = 0;
+    if (!shelf_image_decode_fit(path, tw * 2, th * 2, &px, &pw, &ph) || !px) return NULL;
+    lv_image_dsc_t tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.header.w = (uint32_t) pw;
+    tmp.header.h = (uint32_t) ph;
+    tmp.data = (const uint8_t *) px;
+    const lv_image_dsc_t * out = wp_make_thumb_at(idx, &tmp, tw, th);
+    free(px);
+    return out;
+}
+
+static void wp_source_display(int kind, char * out, size_t cap)
+{
+    const char * src = shelf_wallpaper_source(kind);
+    if (src && strncmp(src, "preset:", 7) == 0) {
+        const char * pid = src + 7;
+        for (int i = 0; i < shelf_wallpaper_preset_count(); i++) {
+            const shelf_wallpaper_preset_t * p = shelf_wallpaper_preset_at(i);
+            if (p && strcmp(p->id, pid) == 0) {
+                snprintf(out, cap, "%s", TR(p->name));
+                return;
+            }
+        }
+    }
+    snprintf(out, cap, "%s", TR("来自图库"));
+}
+
+static void wp_refresh_selection_ui(void)
+{
+    if (g_page != PAGE_WALLPAPER) return;
+    uint32_t on_prim = shelf_ui_dark_mode() ? 0x21005D : 0xFFFFFF;
+    for (int i = 0; i < 2; i++) {
+        bool act = (g_wp_apply_target == i);
+        if (g_wp_seg_btn[i]) {
+            lv_obj_set_style_bg_color(g_wp_seg_btn[i], lv_color_hex(act ? LIGHT_PRIMARY : LIGHT_SURFACE), 0);
+            lv_obj_set_style_bg_opa(g_wp_seg_btn[i], act ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        }
+        if (g_wp_seg_lbl[i]) {
+            lv_obj_set_style_text_color(g_wp_seg_lbl[i], lv_color_hex(act ? on_prim : LIGHT_INK), 0);
+        }
+    }
+    /* Highlight the preview card matching the active target (slot 0 = Home/tgt 0, slot 1 = Lock/tgt 1) */
+    for (int slot = 0; slot < 2; slot++) {
+        if (!g_wp_prev_card[slot]) continue;
+        bool active_card = (slot == g_wp_apply_target);
+        lv_obj_set_style_border_width(g_wp_prev_card[slot], active_card ? 2 : 0, 0);
+        lv_obj_set_style_border_color(g_wp_prev_card[slot], lv_color_hex(LIGHT_PRIMARY), 0);
+    }
+
+    int cur_kind = (g_wp_apply_target == 0) ? SHELF_WALLPAPER_HOME : SHELF_WALLPAPER_LOCK;
+    const char * cur_src = shelf_wallpaper_source(cur_kind);
+    for (int i = 0; i < g_wp_preset_count_ui && i < 10; i++) {
+        const shelf_wallpaper_preset_t * p = shelf_wallpaper_preset_at(i);
+        if (!p) continue;
+        char tag[64];
+        snprintf(tag, sizeof(tag), "preset:%s", p->id);
+        bool selected = (cur_src && strcmp(cur_src, tag) == 0);
+        if (g_wp_preset_box[i]) {
+            lv_obj_set_style_border_width(g_wp_preset_box[i], selected ? 3 : 0, 0);
+            lv_obj_set_style_border_color(g_wp_preset_box[i], lv_color_hex(LIGHT_PRIMARY), 0);
+        }
+        if (g_wp_preset_chk[i]) {
+            if (selected) lv_obj_clear_flag(g_wp_preset_chk[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(g_wp_preset_chk[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        if (g_wp_preset_lbl[i]) {
+            lv_obj_set_style_text_color(g_wp_preset_lbl[i],
+                                        lv_color_hex(selected ? LIGHT_PRIMARY : LIGHT_INK), 0);
+        }
+    }
+}
+
+static void wp_hide_busy_overlay(void)
+{
+    if (g_wp_busy_overlay) {
+        lv_obj_delete(g_wp_busy_overlay);
+        g_wp_busy_overlay = NULL;
+    }
+}
+
+static void wp_show_busy_overlay(void)
+{
+    if (!g_root || g_page != PAGE_WALLPAPER) return;
+    wp_hide_busy_overlay();
+    lv_obj_t * ov = ui_obj(g_root, 0, 0, 480, 800);
+    lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ov, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(ov, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ov, LV_OPA_40, 0);
+    g_wp_busy_overlay = ov;
+
+    lv_obj_t * card = ui_obj(ov, 116, 326, 248, 148);
+    light_surface(card, LIGHT_SURFACE, 26);
+
+    lv_obj_t * sp = lv_spinner_create(card);
+    lv_spinner_set_anim_params(sp, 900, 220);
+    lv_obj_set_size(sp, 44, 44);
+    lv_obj_align(sp, LV_ALIGN_TOP_MID, 0, 28);
+    lv_obj_set_style_arc_width(sp, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(sp, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(LIGHT_PRIMARY), LV_PART_INDICATOR);
+
+    lv_obj_t * lb = lv_label_create(card);
+    lv_label_set_text(lb, TR("正在应用壁纸…"));
+    set_font(lb, g_font_14);
+    lv_obj_set_style_text_color(lb, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_align(lb, LV_ALIGN_BOTTOM_MID, 0, -26);
+}
+
+static void * wp_apply_thread(void * arg)
+{
+    (void) arg;
+    int kind;
+    char pid[64];
+    pthread_mutex_lock(&g_wp_async_mu);
+    kind = g_wp_async.kind;
+    snprintf(pid, sizeof(pid), "%s", g_wp_async.preset_id);
+    pthread_mutex_unlock(&g_wp_async_mu);
+
+    uint16_t * px = shelf_wallpaper_prepare_preset(kind, pid);
+
+    pthread_mutex_lock(&g_wp_async_mu);
+    g_wp_async.pixels = px;
+    g_wp_async.done = true;
+    pthread_mutex_unlock(&g_wp_async_mu);
+    return NULL;
+}
+
+static void wp_apply_poll_cb(lv_timer_t * t)
+{
+    (void) t;
+    pthread_mutex_lock(&g_wp_async_mu);
+    if (!g_wp_async.done) {
+        pthread_mutex_unlock(&g_wp_async_mu);
+        return;
+    }
+    int kind = g_wp_async.kind;
+    char pid[64];
+    snprintf(pid, sizeof(pid), "%s", g_wp_async.preset_id);
+    uint16_t * px = g_wp_async.pixels;
+    g_wp_async.pixels = NULL;
+    g_wp_async.done = false;
+    g_wp_async.busy = false;
+    pthread_mutex_unlock(&g_wp_async_mu);
+
+    if (g_wp_apply_timer) {
+        lv_timer_delete(g_wp_apply_timer);
+        g_wp_apply_timer = NULL;
+    }
+
+    if (px) {
+        shelf_wallpaper_commit_preset(kind, pid, px);
+        if (kind == SHELF_WALLPAPER_HOME) shelf_ui_refresh_wallpaper();
+        else shelf_lockscreen_refresh_wallpaper();
+
+        if (g_page == PAGE_WALLPAPER && g_root) {
+            int slot = (kind == SHELF_WALLPAPER_HOME) ? 0 : 1;
+            const lv_image_dsc_t * cur = shelf_wallpaper_get(kind);
+            if (g_wp_prev_img[slot]) lv_image_set_src(g_wp_prev_img[slot], NULL);
+            const lv_image_dsc_t * th = wp_make_thumb_at(slot, cur, 168, 212);
+            if (g_wp_prev_img[slot] && th) {
+                lv_image_set_src(g_wp_prev_img[slot], th);
+                lv_obj_invalidate(g_wp_prev_img[slot]);
+            }
+            if (g_wp_prev_src[slot]) {
+                char sbuf[64];
+                wp_source_display(kind, sbuf, sizeof(sbuf));
+                lv_label_set_text(g_wp_prev_src[slot], sbuf);
+            }
+            wp_refresh_selection_ui();
+        }
+        wp_hide_busy_overlay();
+        shelf_ui_toast(TR(kind == SHELF_WALLPAPER_HOME ? "已设为桌面壁纸" : "已设为锁屏壁纸"), 1500);
+    } else {
+        wp_hide_busy_overlay();
+        shelf_ui_toast(TR(kind == SHELF_WALLPAPER_HOME ? "设置桌面壁纸失败" : "设置锁屏壁纸失败"), 1600);
+    }
+}
+
+static void wp_target_pick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_wp_async.busy) return;
+    int tgt = (int) (intptr_t) lv_event_get_user_data(e);
+    if (tgt < 0 || tgt > 1 || tgt == g_wp_apply_target) return;
+    g_wp_apply_target = tgt;
+    wp_refresh_selection_ui();
+}
+
+static void wp_preset_pick_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    if (g_wp_async.busy) return;
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    const shelf_wallpaper_preset_t * p = shelf_wallpaper_preset_at(idx);
+    if (!p) return;
+    int kind = (g_wp_apply_target == 0) ? SHELF_WALLPAPER_HOME : SHELF_WALLPAPER_LOCK;
+    const char * cur_src = shelf_wallpaper_source(kind);
+    char tag[64];
+    snprintf(tag, sizeof(tag), "preset:%s", p->id);
+    if (cur_src && strcmp(cur_src, tag) == 0) return;
+
+    pthread_mutex_lock(&g_wp_async_mu);
+    g_wp_async.busy = true;
+    g_wp_async.done = false;
+    g_wp_async.kind = kind;
+    snprintf(g_wp_async.preset_id, sizeof(g_wp_async.preset_id), "%s", p->id);
+    g_wp_async.pixels = NULL;
+    pthread_mutex_unlock(&g_wp_async_mu);
+
+    wp_show_busy_overlay();
+    pthread_t th;
+    if (pthread_create(&th, NULL, wp_apply_thread, NULL) == 0) {
+        pthread_detach(th);
+        if (!g_wp_apply_timer) {
+            g_wp_apply_timer = lv_timer_create(wp_apply_poll_cb, 30, NULL);
+        }
+    } else {
+        pthread_mutex_lock(&g_wp_async_mu);
+        g_wp_async.busy = false;
+        pthread_mutex_unlock(&g_wp_async_mu);
+        wp_hide_busy_overlay();
+        bool ok = shelf_wallpaper_apply_preset(kind, p->id);
+        if (ok) {
+            if (kind == SHELF_WALLPAPER_HOME) shelf_ui_refresh_wallpaper();
+            else shelf_lockscreen_refresh_wallpaper();
+            int slot = (kind == SHELF_WALLPAPER_HOME) ? 0 : 1;
+            if (g_wp_prev_img[slot]) lv_image_set_src(g_wp_prev_img[slot], NULL);
+            const lv_image_dsc_t * thumb = wp_make_thumb_at(slot, shelf_wallpaper_get(kind), 168, 212);
+            if (g_wp_prev_img[slot] && thumb) {
+                lv_image_set_src(g_wp_prev_img[slot], thumb);
+                lv_obj_invalidate(g_wp_prev_img[slot]);
+            }
+            if (g_wp_prev_src[slot]) {
+                char sbuf[64];
+                wp_source_display(kind, sbuf, sizeof(sbuf));
+                lv_label_set_text(g_wp_prev_src[slot], sbuf);
+            }
+            wp_refresh_selection_ui();
+        }
+        shelf_ui_toast(ok ? TR(kind == SHELF_WALLPAPER_HOME ? "已设为桌面壁纸" : "已设为锁屏壁纸")
+                          : TR(kind == SHELF_WALLPAPER_HOME ? "设置桌面壁纸失败" : "设置锁屏壁纸失败"), 1600);
+    }
+}
+
+static void build_wallpaper_page(void)
+{
+    if (g_wp_apply_target < 0 || g_wp_apply_target > 1) g_wp_apply_target = 0;
+    lv_obj_t * sc = build_db_scroll_page("壁纸");
+
+    /* Section 1: Side-by-side live Home (slot 0) & Lock (slot 1) previews */
+    lv_obj_t * sec1 = lv_label_create(sc);
+    lv_label_set_text(sec1, TR("当前壁纸"));
+    set_font(sec1, g_font_14);
+    lv_obj_set_style_text_color(sec1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sec1, 28, 212);
+
+    const int kinds[2] = { SHELF_WALLPAPER_HOME, SHELF_WALLPAPER_LOCK };
+    const char * ktitles[2] = { "桌面壁纸", "锁屏壁纸" };
+    for (int i = 0; i < 2; i++) {
+        int cx = 22 + i * 226;
+        lv_obj_t * card = ui_obj(sc, cx, 240, 210, 286);
+        light_surface(card, LIGHT_SURFACE, 24);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        /* Tapping Home card selects target 0 (home); tapping Lock card selects target 1 (lock) */
+        lv_obj_add_event_cb(card, wp_target_pick_cb, LV_EVENT_SHORT_CLICKED,
+                            (void *) (intptr_t) i);
+        g_wp_prev_card[i] = card;
+
+        lv_obj_t * prev = ui_obj(card, 21, 16, 168, 212);
+        lv_obj_clear_flag(prev, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(prev, lv_color_hex(0x161420), 0);
+        lv_obj_set_style_bg_opa(prev, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(prev, 18, 0);
+        lv_obj_set_style_clip_corner(prev, true, 0);
+        const lv_image_dsc_t * cur_dsc = shelf_wallpaper_get(kinds[i]);
+        const lv_image_dsc_t * th = wp_make_thumb_at(i, cur_dsc, 168, 212);
+        lv_obj_t * im = lv_image_create(prev);
+        if (th) lv_image_set_src(im, th);
+        lv_obj_set_pos(im, 0, 0);
+        lv_obj_set_size(im, 168, 212);
+        lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
+        g_wp_prev_img[i] = im;
+
+        /* Subtle mini overlay (clock on Lock, dock dots on Home) */
+        if (kinds[i] == SHELF_WALLPAPER_LOCK) {
+            lv_obj_t * cl = lv_label_create(prev);
+            lv_label_set_text(cl, "09:41");
+            set_font(cl, g_font_24 ? g_font_24 : g_font_18);
+            lv_obj_set_style_text_color(cl, lv_color_white(), 0);
+            lv_obj_align(cl, LV_ALIGN_TOP_MID, 0, 28);
+        } else {
+            lv_obj_t * dock = ui_obj(prev, 24, 178, 120, 22);
+            lv_obj_clear_flag(dock, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(dock, lv_color_white(), 0);
+            lv_obj_set_style_bg_opa(dock, 52, 0);
+            lv_obj_set_style_radius(dock, 11, 0);
+            for (int d = 0; d < 4; d++) {
+                lv_obj_t * dot = ui_obj(dock, 12 + d * 26, 5, 12, 12);
+                lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_set_style_bg_color(dot, lv_color_white(), 0);
+                lv_obj_set_style_bg_opa(dot, 210, 0);
+                lv_obj_set_style_radius(dot, 4, 0);
+            }
+        }
+
+        lv_obj_t * tl = lv_label_create(card);
+        lv_label_set_text(tl, TR(ktitles[i]));
+        set_font(tl, g_font_14);
+        lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(tl, 20, 236);
+
+        char sbuf[64];
+        wp_source_display(kinds[i], sbuf, sizeof(sbuf));
+        lv_obj_t * sl = lv_label_create(card);
+        lv_label_set_text(sl, sbuf);
+        set_font(sl, g_font_12);
+        lv_label_set_long_mode(sl, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_width(sl, 170);
+        lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_pos(sl, 20, 258);
+        g_wp_prev_src[i] = sl;
+    }
+
+    /* Section 2: 2-option Apply Target Capsule (桌面壁纸 / 锁屏壁纸) — instant O(1) toggle */
+    lv_obj_t * tbar = ui_obj(sc, 22, 544, 436, 48);
+    light_surface(tbar, LIGHT_SURFACE, 24);
+    static const char * const tlabels[2] = { "桌面壁纸", "锁屏壁纸" };
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t * seg = ui_obj(tbar, 6 + i * 214, 5, 210, 38);
+        lv_obj_add_flag(seg, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(seg, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_radius(seg, 19, 0);
+        lv_obj_add_event_cb(seg, wp_target_pick_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+        g_wp_seg_btn[i] = seg;
+        lv_obj_t * lb = lv_label_create(seg);
+        lv_label_set_text(lb, TR(tlabels[i]));
+        set_font(lb, g_font_14);
+        lv_obj_center(lb);
+        g_wp_seg_lbl[i] = lb;
+    }
+
+    /* Section 3: Built-in Preset Wallpaper Grid (3 columns; decoded once into slots 2..N+1) */
+    lv_obj_t * sec2 = lv_label_create(sc);
+    lv_label_set_text(sec2, TR("系统预设壁纸"));
+    set_font(sec2, g_font_14);
+    lv_obj_set_style_text_color(sec2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sec2, 28, 610);
+
+    int n = shelf_wallpaper_preset_count();
+    if (n > 10) n = 10;
+    g_wp_preset_count_ui = n;
+    int grid_y = 638;
+    uint32_t on_prim = shelf_ui_dark_mode() ? 0x21005D : 0xFFFFFF;
+    for (int i = 0; i < n; i++) {
+        const shelf_wallpaper_preset_t * p = shelf_wallpaper_preset_at(i);
+        if (!p) continue;
+        int col = i % 3;
+        int row = i / 3;
+        int px = 22 + col * 150;
+        int py = grid_y + row * 224;
+
+        lv_obj_t * item = ui_obj(sc, px, py, 136, 212);
+        lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(item, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(item, wp_preset_pick_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+
+        lv_obj_t * box = ui_obj(item, 0, 0, 136, 178);
+        lv_obj_clear_flag(box, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(box, lv_color_hex(LIGHT_SURFACE), 0);
+        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(box, 18, 0);
+        lv_obj_set_style_clip_corner(box, true, 0);
+        g_wp_preset_box[i] = box;
+
+        char fpath[640];
+        if (shelf_wallpaper_preset_path(p->id, fpath, sizeof(fpath))) {
+            const lv_image_dsc_t * th = wp_make_thumb_from_file_at(2 + i, fpath, 136, 178);
+            if (th) {
+                lv_obj_t * im = lv_image_create(box);
+                lv_image_set_src(im, th);
+                lv_obj_set_pos(im, 0, 0);
+                lv_obj_set_size(im, 136, 178);
+                lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+
+        lv_obj_t * chk = ui_obj(box, 102, 10, 24, 24);
+        lv_obj_clear_flag(chk, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(chk, lv_color_hex(LIGHT_PRIMARY), 0);
+        lv_obj_set_style_bg_opa(chk, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(chk, 12, 0);
+        lv_obj_t * ck = lv_label_create(chk);
+        lv_label_set_text(ck, LV_SYMBOL_OK);
+        set_font(ck, g_font_12);
+        lv_obj_set_style_text_color(ck, lv_color_hex(on_prim), 0);
+        lv_obj_center(ck);
+        g_wp_preset_chk[i] = chk;
+
+        lv_obj_t * nm = lv_label_create(item);
+        lv_label_set_text(nm, TR(p->name));
+        set_font(nm, g_font_12);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(nm, 0, 184);
+        lv_obj_set_width(nm, 136);
+        g_wp_preset_lbl[i] = nm;
+    }
+
+    wp_refresh_selection_ui();
+    if (g_wp_async.busy) wp_show_busy_overlay();
+
+    int rows = (n + 2) / 3;
+    int note_y = grid_y + rows * 224 + 8;
+    lv_obj_t * tip = lv_label_create(sc);
+    lv_label_set_text(tip, TR("如需将自己的照片设为壁纸，请在「图库」中全屏打开图片，点击右上角更多菜单进行设置。"));
+    set_font(tip, g_font_12);
+    lv_label_set_long_mode(tip, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(tip, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(tip, 28, note_y);
+    lv_obj_set_width(tip, 424);
+    ui_obj(sc, 0, note_y + 64, 1, 48);
+}
+
 static void build_personalize_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("个性化");
@@ -7959,8 +8509,52 @@ static void build_personalize_page(void)
         "中央经典", "中央轻盈", "中央双行", "左下极简"
     };
 
-    /* Left Column (x=22, w=210): Lockscreen (tall) + Default Album Cover (compact) */
-    lv_obj_t * c_lock = ui_obj(sc, 22, 220, 210, 272);
+    /* Top Full-Width Hero Card (x=22, y=220, w=436, h=188): Live Wallpaper Entry */
+    lv_obj_t * c_wp = ui_obj(sc, 22, 220, 436, 188);
+    light_surface(c_wp, 0xFAF9FC, 26);
+    lv_obj_add_flag(c_wp, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(c_wp, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(c_wp, personalize_open_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) PAGE_WALLPAPER);
+    for (int k = 0; k < 2; k++) {
+        int kind = (k == 0) ? SHELF_WALLPAPER_LOCK : SHELF_WALLPAPER_HOME;
+        lv_obj_t * mini = ui_obj(c_wp, 18 + k * 102, 16, 92, 156);
+        lv_obj_clear_flag(mini, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(mini, lv_color_hex(0x181524), 0);
+        lv_obj_set_style_bg_opa(mini, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(mini, 16, 0);
+        lv_obj_set_style_clip_corner(mini, true, 0);
+        const lv_image_dsc_t * th = wp_make_thumb_from_dsc(shelf_wallpaper_get(kind), 92, 156);
+        if (th) {
+            lv_obj_t * im = lv_image_create(mini);
+            lv_image_set_src(im, th);
+            lv_obj_set_pos(im, 0, 0);
+            lv_obj_set_size(im, 92, 156);
+            lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+    lv_obj_t * wpt = lv_label_create(c_wp);
+    lv_label_set_text(wpt, TR("壁纸"));
+    set_font(wpt, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(wpt, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(wpt, 234, 52);
+    char wps_buf[64];
+    wp_source_display(SHELF_WALLPAPER_HOME, wps_buf, sizeof(wps_buf));
+    lv_obj_t * wps = lv_label_create(c_wp);
+    lv_label_set_text(wps, wps_buf);
+    set_font(wps, g_font_14 ? g_font_14 : g_font_12);
+    lv_label_set_long_mode(wps, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(wps, 150);
+    lv_obj_set_style_text_color(wps, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_pos(wps, 234, 92);
+    lv_obj_t * wp_ch = shelf_icon_create(c_wp, "chevron_right", 396, 82, 24);
+    lv_obj_set_style_image_recolor(wp_ch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(wp_ch, LV_OPA_COVER, 0);
+
+    const int y0 = 424;
+
+    /* Left Column (x=22, w=210): Lockscreen (tall) + Control Center Style */
+    lv_obj_t * c_lock = ui_obj(sc, 22, y0, 210, 272);
     light_surface(c_lock, 0xFAF9FC, 26);
     lv_obj_add_flag(c_lock, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_lock, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8013,7 +8607,7 @@ static void build_personalize_page(void)
     lv_obj_set_pos(lsub, 18, 240);
 
     /* Right Top (x=248, w=210, h=222): Icon Pack live rectangular preview card */
-    lv_obj_t * c_ip = ui_obj(sc, 248, 220, 210, 222);
+    lv_obj_t * c_ip = ui_obj(sc, 248, y0, 210, 222);
     light_surface(c_ip, 0xFAF9FC, 26);
     lv_obj_add_flag(c_ip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_ip, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8051,8 +8645,8 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(ips, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(ips, 18, 190);
 
-    /* Right Bottom (x=248, y=458, w=210, h=244): Now Playing (WPS) live preview card */
-    lv_obj_t * c_wps = ui_obj(sc, 248, 458, 210, 244);
+    /* Right Bottom (x=248, y=y0+238, w=210, h=244): Now Playing (WPS) live preview card */
+    lv_obj_t * c_wps = ui_obj(sc, 248, y0 + 238, 210, 244);
     light_surface(c_wps, 0xFAF9FC, 26);
     lv_obj_add_flag(c_wps, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_wps, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8131,8 +8725,8 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(ws, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(ws, 18, 212);
 
-    /* Left Bottom (x=22, y=508, w=210, h=194): Control Center Style live card */
-    lv_obj_t * c_cc = ui_obj(sc, 22, 508, 210, 194);
+    /* Left Bottom (x=22, y=y0+288, w=210, h=194): Control Center Style live card */
+    lv_obj_t * c_cc = ui_obj(sc, 22, y0 + 288, 210, 194);
     light_surface(c_cc, 0xFAF9FC, 26);
     lv_obj_add_flag(c_cc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_cc, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8169,8 +8763,8 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(cc_s, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_set_pos(cc_s, 18, 158);
 
-    /* Full-width bottom waterfall card (x=22, y=718, w=436, h=154): Lyrics settings */
-    lv_obj_t * c_lyr = ui_obj(sc, 22, 718, 436, 154);
+    /* Full-width bottom waterfall card (x=22, y=y0+498, w=436, h=154): Lyrics settings */
+    lv_obj_t * c_lyr = ui_obj(sc, 22, y0 + 498, 436, 154);
     light_surface(c_lyr, 0xFAF9FC, 26);
     lv_obj_add_flag(c_lyr, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_lyr, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8264,7 +8858,7 @@ static void build_personalize_page(void)
     lv_obj_set_style_image_recolor_opa(lyr_ch, LV_OPA_COVER, 0);
 
     /* Full-width "More" entry: desktop blur + hide app names (no leading icon). */
-    lv_obj_t * c_more = ui_obj(sc, 22, 888, 436, 108);
+    lv_obj_t * c_more = ui_obj(sc, 22, y0 + 668, 436, 108);
     light_surface(c_more, 0xFAF9FC, 26);
     lv_obj_add_flag(c_more, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(c_more, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -8284,7 +8878,7 @@ static void build_personalize_page(void)
     lv_obj_set_style_image_recolor(m_ch, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_image_recolor_opa(m_ch, LV_OPA_COVER, 0);
 
-    ui_obj(sc, 0, 1020, 1, 48);
+    ui_obj(sc, 0, y0 + 800, 1, 48);
 }
 
 static void cc_style_pick_cb(lv_event_t * e)
@@ -13572,6 +14166,7 @@ static int settings_page_from_key(const char * name)
 {
     if (!name || !name[0]) return PAGE_ROOT;
     if (strcmp(name, "personalize") == 0) return PAGE_PERSONALIZE;
+    if (strcmp(name, "wallpaper") == 0) return PAGE_WALLPAPER;
     if (strcmp(name, "personalize-more") == 0) return PAGE_PERSONALIZE_MORE;
     if (strcmp(name, "cc-style") == 0) return PAGE_CC_STYLE;
     if (strcmp(name, "lyrics") == 0) return PAGE_LYRICS;

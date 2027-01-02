@@ -67,7 +67,7 @@ void shelf_eq_defaults(shelf_eq_config_t * cfg)
 {
     if (!cfg) return;
     memset(cfg, 0, sizeof(*cfg));
-    cfg->enabled = true;
+    cfg->enabled = false;
     cfg->preset = 0;
     cfg->tone_mode = SHELF_TONE_GRAPHIC;
     cfg->peq_enabled = false;

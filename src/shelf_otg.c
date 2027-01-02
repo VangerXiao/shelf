@@ -43,6 +43,7 @@ static char g_settling[SHELF_OTG_MAX_DRIVES][24];
 static int g_settling_count;
 static bool g_inited;
 static bool g_adb_active;
+static bool g_mtp_drp_active;
 static uint64_t g_last_poll;
 static bool g_poll_thread_started;
 #ifdef HOST_PREVIEW
@@ -509,14 +510,36 @@ static void rebuild_state_locked(void)
     if (changed) g_st.seq++;
 }
 
+static bool otg_udc_pc_attached(void)
+{
+    DIR * d = opendir("/sys/class/udc");
+    if (!d) return false;
+    bool attached = false;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char p[160], st[32] = "";
+        snprintf(p, sizeof(p), "/sys/class/udc/%s/state", ent->d_name);
+        if (shelf_net_read_text(p, st, sizeof(st)) &&
+            (strcmp(st, "configured") == 0 || strcmp(st, "addressed") == 0)) {
+            attached = true;
+            break;
+        }
+    }
+    closedir(d);
+    return attached;
+}
+
 static void otg_poll_once(void)
 {
-    bool enabled, adb_active;
+    bool enabled, adb_active, mtp_drp;
     pthread_mutex_lock(&g_lock);
     enabled = g_st.enabled;
     adb_active = g_adb_active;
+    mtp_drp = g_mtp_drp_active;
     pthread_mutex_unlock(&g_lock);
     if (!enabled || adb_active) return;
+    if (mtp_drp && otg_udc_pc_attached()) return;
 
     static int last_scan_count = -1;
     char present[SHELF_OTG_MAX_DRIVES][24];
@@ -593,8 +616,10 @@ static void otg_unbind_gadgets(void)
 
 static void otg_configure_role(void)
 {
-    /* Release any stale USB gadget bound to the UDC before entering host/DRP. */
-    otg_unbind_gadgets();
+    /* Release any stale USB gadget bound to the UDC before entering host/DRP,
+     * EXCEPT when MTP DRP sharing is active (MTP stays ready for PC attach
+     * while TCS1421 NormalDRP automatically switches to Host for USB drives). */
+    if (!g_mtp_drp_active) otg_unbind_gadgets();
     /* NormalDRP is the role under which the R1 port can act as an OTG host;
      * leave it untouched when the sysfs knob is absent. */
     if (access(OTG_ROLE_PATH, F_OK) != 0 &&
@@ -633,7 +658,7 @@ void shelf_otg_init(void)
     memset(g_slots, 0, sizeof(g_slots));
     g_st.enabled = true;
     char cfg[512], text[64] = "";
-    shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
+    shelf_path(cfg, sizeof(cfg), "/otg.cfg");
     if (shelf_net_read_text(cfg, text, sizeof(text)) && strncmp(text, "enabled=", 8) == 0)
         g_st.enabled = atoi(text + 8) != 0;
     snprintf(g_st.message, sizeof(g_st.message), "%s",
@@ -679,7 +704,7 @@ static void otg_set_enabled_sync(bool enabled)
     otg_publish_locked();
     pthread_mutex_unlock(&g_lock);
     char cfg[512];
-    shelf_net_data_path("otg.cfg", cfg, sizeof(cfg));
+    shelf_path(cfg, sizeof(cfg), "/otg.cfg");
     shelf_net_write_file(cfg, enabled ? "enabled=1\n" : "enabled=0\n");
     if (enabled && !g_adb_active) {
         otg_poll_tick();
@@ -810,6 +835,22 @@ void shelf_otg_set_usb_claim(bool active, const char * reason)
         otg_configure_role();
         otg_poll_tick();
     }
+}
+
+void shelf_otg_set_mtp_drp(bool active)
+{
+    if (!g_inited) shelf_otg_init();
+    pthread_mutex_lock(&g_lock);
+    g_mtp_drp_active = active;
+    if (active && g_adb_active) {
+        g_adb_active = false;
+        g_last_poll = 0;
+        snprintf(g_st.message, sizeof(g_st.message),
+                 g_st.enabled ? "等待 USB 存储设备" : "OTG 外接存储已关闭");
+        g_st.seq++;
+        otg_publish_locked();
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void shelf_otg_set_adb_active(bool active)

@@ -12,10 +12,10 @@ static int g_transition_style = SHELF_UI_TRANSITION_HORIZONTAL_SMOOTH;
 static int g_cover_lazy_ms = 100;
 static int g_cover_prefetch_mode = SHELF_COVER_PREFETCH_VISIBLE_FIRST;
 static int g_cover_prefetch_rows = 4;
-static int g_cover_placeholder = SHELF_COVER_PLACEHOLDER_COLOR_GLYPH;
+static int g_cover_placeholder = SHELF_COVER_PLACEHOLDER_GRAY_MINIMAL;
 static char g_icon_pack[64] = "m3_tonal";
 static int g_drawer_order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-static int g_cc_style = SHELF_CC_STYLE_MERGED;
+static int g_cc_style = SHELF_CC_STYLE_SPLIT;
 static int g_drawer_active[SHELF_DRAWER_TILE_MAX] = {
     0, 1, 2, 14, 3, 4, 5, 6, 8, 9, 10, 11
 };
@@ -50,8 +50,8 @@ static int g_gh_proxy_mode = SHELF_GH_PROXY_JSDELIVR;
 static char g_gh_proxy_custom[192] = "";
 static int g_bg_app_limit = 2;
 static bool g_store_auto_check = true;
-static bool g_dark_mode = false;
-static char g_lang[16] = "zh-CN";
+static bool g_dark_mode = true;
+static char g_lang[16] = "en";
 static unsigned g_ime_mask = (1u << SHELF_IME_EN) | (1u << SHELF_IME_ZH);
 static int g_ime_default = SHELF_IME_EN;
 static bool g_boot_splash = true;

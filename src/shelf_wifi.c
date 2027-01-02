@@ -453,11 +453,89 @@ static bool wpa_ok(const char * cmd)
     return wpa_request(cmd, rep, sizeof(rep)) && strncmp(rep, "OK", 2) == 0;
 }
 
+static bool wifi_same_file(const char * a, const char * b)
+{
+    struct stat sa, sb;
+    if (stat(a, &sa) != 0 || stat(b, &sb) != 0) return false;
+    return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+static bool wifi_copy_file(const char * src, const char * dst)
+{
+    if (!src || !dst || !src[0] || !dst[0]) return false;
+    if (wifi_same_file(src, dst)) return true;
+    FILE * in = fopen(src, "rb");
+    if (!in) return false;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, in);
+    fclose(in);
+    if (n == 0) return false;
+    buf[n] = '\0';
+
+    /* Write directly to dst so bind-mounted targets (which return EBUSY on rename)
+     * and regular files on tmpfs/exfat both update reliably. */
+    FILE * out = fopen(dst, "wb");
+    if (!out) return false;
+    bool ok = (fwrite(buf, 1, n, out) == n);
+    if (ok) ok = (fflush(out) == 0);
+    int fd = fileno(out);
+    if (ok && fd >= 0) (void) fsync(fd);
+    if (fclose(out) != 0) ok = false;
+    return ok;
+}
+
+static void wifi_card_conf_path(char * out, size_t cap)
+{
+    char dir[512];
+    shelf_path(dir, sizeof(dir), "/data");
+    mkdir(dir, 0755);
+    shelf_path(out, cap, "/data/wpa_supplicant.conf");
+}
+
+static void wifi_sync_to_card(void)
+{
+    char card_conf[560], rt_conf[SHELF_NET_DATA_BYTES];
+    wifi_card_conf_path(card_conf, sizeof(card_conf));
+    shelf_net_data_path("wpa_supplicant.conf", rt_conf, sizeof(rt_conf));
+    const char * src = rt_conf;
+    if (access("/data/wpa_supplicant.conf", R_OK) == 0) {
+        struct stat sd, sr;
+        if (stat("/data/wpa_supplicant.conf", &sd) == 0 &&
+            (stat(rt_conf, &sr) != 0 || sd.st_size >= sr.st_size)) {
+            src = "/data/wpa_supplicant.conf";
+        }
+    }
+    if (wifi_copy_file(src, card_conf)) {
+        shelf_log("wifi: synced wpa_supplicant.conf -> %s", card_conf);
+    } else {
+        shelf_log("wifi: failed to sync %s -> %s", src, card_conf);
+    }
+}
+
+static void wifi_save_config_and_sync(void)
+{
+    bool ok = wpa_ok("SAVE_CONFIG");
+    shelf_log("wifi: SAVE_CONFIG %s", ok ? "ok" : "failed");
+    wifi_sync_to_card();
+}
+
 static void ensure_wifi_conf(void)
 {
-    char conf[SHELF_NET_DATA_BYTES];
+    char conf[SHELF_NET_DATA_BYTES], card_conf[560];
     shelf_net_data_path("wpa_supplicant.conf", conf, sizeof(conf));
-    if (access(conf, R_OK) == 0) return;
+    wifi_card_conf_path(card_conf, sizeof(card_conf));
+
+    if (access(card_conf, R_OK) == 0) {
+        /* Always restore persisted TF-card Wi-Fi profiles onto volatile /usr/data tmpfs. */
+        (void) wifi_copy_file(card_conf, conf);
+        if (access("/data", W_OK) == 0)
+            (void) wifi_copy_file(card_conf, "/data/wpa_supplicant.conf");
+        return;
+    }
+    if (access(conf, R_OK) == 0) {
+        (void) wifi_copy_file(conf, card_conf);
+        return;
+    }
     const char * ctrl_dir = access("/var/run/wpa_supplicant", W_OK) == 0
                             ? "/var/run/wpa_supplicant" : "/run/wpa_supplicant";
     char content[256];
@@ -466,7 +544,10 @@ static void ensure_wifi_conf(void)
              "update_config=1\n"
              "country=CN\n",
              ctrl_dir);
+    shelf_net_write_file(card_conf, content);
     shelf_net_write_file(conf, content);
+    if (access("/data", W_OK) == 0 && !wifi_same_file(conf, "/data/wpa_supplicant.conf"))
+        shelf_net_write_file("/data/wpa_supplicant.conf", content);
 }
 
 static void wifi_fallback_enable(void)
@@ -761,7 +842,7 @@ static void wifi_refresh_locked(void)
                 g_pending_save = false;
                 g_pending_net_id = -1;
                 wpa_ok("ENABLE_NETWORK all");
-                wpa_ok("SAVE_CONFIG");
+                wifi_save_config_and_sync();
             }
             /* Start/refresh DHCP on new association or SSID switch, and retry if
              * no IPv4 lease arrives. Always start with unicast (no -B) immediately
@@ -1209,7 +1290,7 @@ static bool wifi_forget_current_sync(void)
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "REMOVE_NETWORK %d", id);
     if (!wpa_ok(cmd)) return false;
-    wpa_ok("SAVE_CONFIG");
+    wifi_save_config_and_sync();
     wifi_dhcp_stop(true);
     pthread_mutex_lock(&g_lock);
     g_st.associated = false;

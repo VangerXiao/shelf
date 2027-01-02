@@ -10579,6 +10579,59 @@ const shelf_license_entry_t g_shelf_license_entries[] = {
         .sponsor_url2 = 0,
         .sponsor_label2 = 0,
     },
+    { /* nasa_wallpapers: NASA / ESA Public Domain Astronomy & ISS Photography */
+        .id = "nasa_wallpapers",
+        .name = "NASA / ESA Wallpapers",
+        .license_short = "Public Domain",
+        .holder = "NASA, ESA, STScI & ISS Crew Earth Observations",
+        .license_text =
+            "NASA Media Usage Guidelines (Public Domain)\n"
+            "\n"
+            "Images included in AriaOS preset wallpapers:\n"
+            "1. Pillars of Creation (Eagle Nebula, M16)\n"
+            "   Credit: NASA, ESA, and the Hubble Heritage Team (STScI/AURA).\n"
+            "   Source: Wikimedia Commons (Public Domain - US Federal Government work).\n"
+            "\n"
+            "2. Aurora Australis from the International Space Station\n"
+            "   Credit: Image Science and Analysis Laboratory, NASA-Johnson Space Center.\n"
+            "   Source: Wikimedia Commons (Public Domain - US Federal Government work).\n"
+            "\n"
+            "NASA content (images, videos, audio) is generally not subject to copyright\n"
+            "in the United States and may be used for educational, informational, and\n"
+            "open-source software purposes with attribution.\n",
+        .readme_text =
+            "Built-in astronomical & orbital photography wallpapers bundled with AriaOS.\n"
+            "Cropped to 480x800 for the HiBy R1 display.\n",
+        .github_url = "https://commons.wikimedia.org/wiki/Category:Files_from_NASA",
+        .sponsor_url = 0,
+        .sponsor_label = 0,
+        .sponsor_url2 = 0,
+        .sponsor_label2 = 0,
+    },
+    { /* yosemite_wallpaper: Wikimedia Commons CC BY-SA 3.0 Photography */
+        .id = "yosemite_wallpaper",
+        .name = "Half Dome, Yosemite Wallpaper",
+        .license_short = "CC BY-SA 3.0",
+        .holder = "David Iliff (Diliff)",
+        .license_text =
+            "Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)\n"
+            "\n"
+            "Work: Half Dome from Glacier Point, Yosemite National Park\n"
+            "Author: David Iliff (Diliff)\n"
+            "Source: https://commons.wikimedia.org/wiki/File:Half_Dome_from_Glacier_Point,_Yosemite_NP_-_Diliff.jpg\n"
+            "License: https://creativecommons.org/licenses/by-sa/3.0/\n"
+            "\n"
+            "You are free to share (copy and redistribute) and adapt (remix, transform,\n"
+            "and build upon) the material for any purpose, under the terms of Attribution\n"
+            "and ShareAlike (cropped to 480x800 for AriaOS).\n",
+        .readme_text =
+            "Natural landscape preset wallpaper bundled with AriaOS under CC BY-SA 3.0.\n",
+        .github_url = "https://commons.wikimedia.org/wiki/File:Half_Dome_from_Glacier_Point,_Yosemite_NP_-_Diliff.jpg",
+        .sponsor_url = 0,
+        .sponsor_label = 0,
+        .sponsor_url2 = 0,
+        .sponsor_label2 = 0,
+    },
 };
 
 const int g_shelf_license_entry_count = (int) (sizeof(g_shelf_license_entries) / sizeof(g_shelf_license_entries[0]));

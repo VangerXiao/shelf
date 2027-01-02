@@ -1,4 +1,5 @@
 #include "shelf_notify_ui.h"
+#include "shelf_oobe.h"
 #include "shelf_notify.h"
 #include "shelf_services.h"
 #include "shelf_drawer.h"
@@ -257,6 +258,7 @@ static bool banner_file_present(void)
 
 static void show_banner(int index)
 {
+    if (shelf_oobe_is_active()) return;
     if (!g_banner || index < 0 || index >= g_count) return;
     const shelf_notification_t * n = &g_items[index];
     const shelf_app_t * app = app_for(n->app_id);

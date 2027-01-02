@@ -1476,6 +1476,7 @@ static void edge_gesture_arm(lv_indev_t * indev, int x, int y)
     g_edge_was_down = true;
     bool blocked = g_closing || g_busy || g_ms_overlay != NULL ||
                    g_pm_root != NULL || g_splash_root != NULL ||
+                   shelf_oobe_is_active() ||
                    shelf_drawer_is_open() || shelf_lockscreen_is_locked();
     if (!blocked) {
         if (y >= SHELF_H - 52 && g_open_app >= 0 && !g_exit_locked &&
@@ -1653,7 +1654,7 @@ static void ui_finish_sleep_blackout(void)
         lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_screen_off_catcher);
     }
-    if (shelf_lockscreen_enabled_get())
+    if (shelf_lockscreen_enabled_get() && !shelf_oobe_is_active())
         shelf_lockscreen_set_locked(true);
     shelf_lockscreen_show(false);
     if (shelf_drawer_is_open()) shelf_drawer_close();
@@ -1683,14 +1684,17 @@ static void ui_screen_set(bool on)
                 lv_obj_remove_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_move_foreground(g_screen_off_catcher);
             }
-            if (was_on && shelf_lockscreen_enabled_get())
+            if (was_on && shelf_lockscreen_enabled_get() && !shelf_oobe_is_active())
                 shelf_lockscreen_set_locked(true);
             shelf_lockscreen_show(false);
             if (shelf_drawer_is_open()) shelf_drawer_close();
         }
     } else {
         g_pending_sleep_blackout = false;
-        shelf_lockscreen_show(shelf_lockscreen_is_locked());
+        if (!shelf_oobe_is_active())
+            shelf_lockscreen_show(shelf_lockscreen_is_locked());
+        else
+            shelf_lockscreen_show(false);
         if (g_screen_off_catcher)
             lv_obj_add_flag(g_screen_off_catcher, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1734,6 +1738,7 @@ static void toast_fade_out_done(lv_anim_t * a)
 
 static void show_toast(const char * text, uint32_t ms)
 {
+    if (shelf_oobe_is_active()) return;
     if (!g_toast || !g_toast_label) return;
     lv_anim_delete(g_toast, toast_opa_exec);
     lv_anim_delete(g_toast, toast_ty_exec);
@@ -2467,6 +2472,29 @@ static void home_layout_load(void)
             }
         }
         fclose(f);
+    } else {
+        /* Curated out-of-box 3-page desktop icon layout (Page 0 widgets, Page 1 main, Page 2 tools). */
+        static const struct { const char * id; int page; int slot; } k_def[] = {
+            { "music",      1, 12 },
+            { "web",        1, 13 },
+            { "settings",   1, 14 },
+            { "store",      1, 15 },
+            { "notes",      2,  0 },
+            { "calculator", 2,  1 },
+            { "files",      2,  4 },
+            { "video",      2,  5 },
+            { "photos",     2, 10 },
+            { "clock",      2, 11 },
+        };
+        g_saved_page_count = 3;
+        for (size_t i = 0; i < sizeof(k_def) / sizeof(k_def[0]); i++) {
+            int idx = shelf_app_find(k_def[i].id);
+            if (idx >= 0 && !home_slot_occupied(k_def[i].page, k_def[i].slot, idx)) {
+                g_app_pos_page[idx] = k_def[i].page;
+                g_app_pos_slot[idx] = k_def[i].slot;
+            }
+        }
+        need_resave = true;
     }
     /* Assign default free slots for any unplaced or widget-conflicting apps */
     for (int i = 0; i < g_app_count; i++) {
@@ -4079,7 +4107,11 @@ static void build_home(void)
     lv_obj_clear_flag(g_bg_glow1, LV_OBJ_FLAG_CLICKABLE);
 
     shelf_widgets_load();
-    rebuild_home_pages(0);
+    home_layout_load();
+    int start_page = 0;
+    int music_idx = shelf_app_find("music");
+    if (music_idx >= 0 && g_app_pos_page[music_idx] == 1) start_page = 1;
+    rebuild_home_pages(start_page);
     build_dock();
 
     g_home_bar = new_obj(g_scr, (SHELF_W - 120) / 2, HOME_BAR_Y, 120, 5);
@@ -4692,10 +4724,11 @@ void shelf_ui_init(lv_display_t * disp)
     shelf_lockscreen_init();
     shelf_lockscreen_update(&bst);
 #ifndef HOST_PREVIEW
-    if (shelf_oobe_needed())
+    if (shelf_oobe_needed()) {
         shelf_oobe_launch();
-    if (shelf_ui_boot_splash())
+    } else if (shelf_ui_boot_splash()) {
         boot_splash_start();
+    }
 #endif
     lv_timer_create(keys_timer_cb, 20, NULL);
 }

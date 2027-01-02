@@ -1790,6 +1790,33 @@ static bool gallery_thumb_cb(int index, const uint16_t ** pixels,
     return true;
 }
 
+static void gallery_render_view(void);
+
+static void gallery_on_photo_deleted(const char * path, void * user)
+{
+    (void) user;
+    if (!path || !path[0]) return;
+    int hit = -1;
+    for (int i = 0; i < g_count; i++) {
+        if (strcmp(g_items[i].path, path) == 0) {
+            hit = i;
+            break;
+        }
+    }
+    if (hit < 0) return;
+    if (g_items[hit].thumb) {
+        lv_image_cache_drop(&g_items[hit].dsc);
+        free(g_items[hit].thumb);
+        g_items[hit].thumb = NULL;
+    }
+    int fidx = g_items[hit].folder;
+    for (int i = hit; i + 1 < g_count; i++) g_items[i] = g_items[i + 1];
+    g_count--;
+    if (fidx >= 0 && fidx < g_folder_count && g_folders[fidx].count > 0)
+        g_folders[fidx].count--;
+    gallery_render_view();
+}
+
 static void gallery_open_item(int display_index)
 {
     if (display_index < 0 || display_index >= g_wall_count) return;
@@ -1803,6 +1830,7 @@ static void gallery_open_item(int display_index)
     if (n <= 0) return;
     int index = display_index < n ? display_index : n - 1;
     gallery_item_t * it = &g_items[g_wall_indices[index]];
+    shelf_gallery_set_delete_cb(gallery_on_photo_deleted, NULL);
     if (!it->img) {
         shelf_gallery_open_viewer(paths, n, index);
         return;

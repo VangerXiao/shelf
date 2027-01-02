@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 static bool g_loaded;
-static bool g_pinyin_sort = true;
+static bool g_pinyin_sort = false;
 static bool g_exact_search;
 static bool g_pinyin_search = true;
 

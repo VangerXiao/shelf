@@ -20,4 +20,7 @@ typedef bool (*shelf_gallery_thumb_cb_t)(int index, const uint16_t ** pixels,
                                          int * w, int * h, void * user);
 void shelf_gallery_set_thumb_cb(shelf_gallery_thumb_cb_t cb, void * user);
 
+typedef void (*shelf_gallery_delete_cb_t)(const char * path, void * user);
+void shelf_gallery_set_delete_cb(shelf_gallery_delete_cb_t cb, void * user);
+
 #endif

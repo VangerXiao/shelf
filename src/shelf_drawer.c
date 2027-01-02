@@ -13,6 +13,7 @@
  *   and floats only the brightness bar at the top to preview real brightness.
  */
 #include "shelf_drawer.h"
+#include "shelf_oobe.h"
 #include "shelf_adb.h"
 #include "shelf_airplay.h"
 #include "shelf_audio.h"
@@ -2932,12 +2933,14 @@ static void open_with_mode(int start_mode)
 
 void shelf_drawer_open(void)
 {
+    if (shelf_oobe_is_active()) return;
     int mode = (shelf_ui_cc_style() == SHELF_CC_STYLE_SPLIT) ? MODE_FULL : MODE_HALF;
     open_with_mode(mode);
 }
 
 void shelf_drawer_open_at_x(int touch_x)
 {
+    if (shelf_oobe_is_active()) return;
     if (shelf_ui_cc_style() == SHELF_CC_STYLE_SPLIT) {
         if (touch_x < SHELF_W / 2) open_with_mode(MODE_NOTIF_ONLY);
         else open_with_mode(MODE_FULL);
@@ -2948,6 +2951,7 @@ void shelf_drawer_open_at_x(int touch_x)
 
 void shelf_drawer_open_notifications(void)
 {
+    if (shelf_oobe_is_active()) return;
     if (shelf_ui_cc_style() == SHELF_CC_STYLE_SPLIT) open_with_mode(MODE_NOTIF_ONLY);
     else open_with_mode(MODE_NOTIF_EXPANDED);
 }

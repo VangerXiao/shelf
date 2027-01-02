@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <unistd.h>
 
 #define VIEW_MAX_IMAGES 240
 #define VIEW_PATH_MAX 768
@@ -103,6 +105,9 @@ static shelf_gallery_return_rect_cb_t g_view_return_cb;
 static void * g_view_return_cb_user;
 static shelf_gallery_thumb_cb_t g_view_thumb_cb;
 static void * g_view_thumb_cb_user;
+static shelf_gallery_delete_cb_t g_view_delete_cb;
+static void * g_view_delete_cb_user;
+static lv_obj_t * g_view_del_modal;
 static int g_view_zoom_x0;
 static int g_view_zoom_y0;
 static int g_view_zoom_w0;
@@ -573,12 +578,142 @@ static void show_info_modal(const char * path, const shelf_image_info_t * info, 
     lv_obj_center(bl);
 }
 
+static void close_view_del_modal(void)
+{
+    if (g_view_del_modal) {
+        lv_obj_delete(g_view_del_modal);
+        g_view_del_modal = NULL;
+    }
+}
+
 static void close_view_menu(void)
 {
     if (g_view_menu) {
         lv_obj_delete(g_view_menu);
         g_view_menu = NULL;
     }
+}
+
+static bool view_is_deletable_image(const char * path)
+{
+    if (!path || !path[0]) return false;
+    if (access(path, W_OK) != 0) return false;
+    const char * dot = strrchr(path, '.');
+    if (dot) {
+        static const char * const audio_exts[] = {
+            ".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".aiff", ".aif", ".ape", ".wv"
+        };
+        for (size_t i = 0; i < sizeof(audio_exts) / sizeof(audio_exts[0]); i++) {
+            if (strcasecmp(dot, audio_exts[i]) == 0) return false;
+        }
+    }
+    return true;
+}
+
+static void view_load_index(int index);
+static void view_close(void);
+static void view_menu_stop_cb(lv_event_t * e);
+
+static void view_del_cancel_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_del_modal();
+}
+
+static void view_del_confirm_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_del_modal();
+    if (g_view_index < 0 || g_view_index >= g_view_count) return;
+    char deleted[VIEW_PATH_MAX];
+    snprintf(deleted, sizeof(deleted), "%s", g_view_paths[g_view_index]);
+    if (!view_is_deletable_image(deleted)) {
+        shelf_ui_toast(TR("无法删除此文件"), 1800);
+        return;
+    }
+    if (unlink(deleted) != 0) {
+        shelf_ui_toast(TR("删除图片失败"), 1800);
+        return;
+    }
+    shelf_ui_toast(TR("已删除图片"), 1600);
+    if (g_view_delete_cb) g_view_delete_cb(deleted, g_view_delete_cb_user);
+
+    for (int i = g_view_index; i + 1 < g_view_count; i++) {
+        memcpy(g_view_paths[i], g_view_paths[i + 1], VIEW_PATH_MAX);
+    }
+    g_view_count--;
+    if (g_view_count <= 0) {
+        view_close();
+        return;
+    }
+    if (g_view_index >= g_view_count) g_view_index = g_view_count - 1;
+    view_load_index(g_view_index);
+}
+
+static void view_menu_delete_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    close_view_menu();
+    close_view_del_modal();
+    if (!g_view_root || g_view_index < 0 || g_view_index >= g_view_count) return;
+    const char * path = g_view_paths[g_view_index];
+    const char * base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+
+    g_view_del_modal = v_obj(g_view_root, 0, 0, SHELF_W, SHELF_H);
+    lv_obj_add_flag(g_view_del_modal, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_view_del_modal, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(g_view_del_modal, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(g_view_del_modal, 150, 0);
+    lv_obj_add_event_cb(g_view_del_modal, view_del_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * card = v_obj(g_view_del_modal, 36, 272, 408, 224);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x1E1B26), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 24, 0);
+    lv_obj_add_event_cb(card, view_menu_stop_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * title = lv_label_create(card);
+    lv_label_set_text(title, TR("删除图片"));
+    set_font(title, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_set_pos(title, 24, 22);
+
+    lv_obj_t * body = lv_label_create(card);
+    lv_label_set_text_fmt(body, "%s\n%s", TR("确认永久删除这张图片吗？"), base);
+    set_font(body, g_font_14);
+    lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_color(body, lv_color_hex(0xB8B2C4), 0);
+    lv_obj_set_pos(body, 24, 66);
+    lv_obj_set_size(body, 360, 62);
+
+    lv_obj_t * bc = v_obj(card, 24, 150, 172, 48);
+    lv_obj_add_flag(bc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(bc, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(bc, lv_color_hex(0x312C3D), 0);
+    lv_obj_set_style_bg_opa(bc, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(bc, 24, 0);
+    lv_obj_add_event_cb(bc, view_del_cancel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * bcl = lv_label_create(bc);
+    lv_label_set_text(bcl, TR("取消"));
+    set_font(bcl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(bcl, lv_color_white(), 0);
+    lv_obj_center(bcl);
+
+    lv_obj_t * bd = v_obj(card, 212, 150, 172, 48);
+    lv_obj_add_flag(bd, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(bd, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(bd, lv_color_hex(0xB3261E), 0);
+    lv_obj_set_style_bg_opa(bd, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(bd, 24, 0);
+    lv_obj_add_event_cb(bd, view_del_confirm_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * bdl = lv_label_create(bd);
+    lv_label_set_text(bdl, TR("删除"));
+    set_font(bdl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(bdl, lv_color_white(), 0);
+    lv_obj_center(bdl);
 }
 
 static void view_show_info(void)
@@ -671,9 +806,11 @@ static void open_view_menu(bool submenu)
     lv_obj_set_style_bg_opa(g_view_menu, 130, 0);
     lv_obj_add_event_cb(g_view_menu, view_menu_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
+    bool can_del = (!submenu && g_view_index >= 0 && g_view_index < g_view_count &&
+                    view_is_deletable_image(g_view_paths[g_view_index]));
     int x = submenu ? 198 : 218;
     int w = submenu ? 252 : 232;
-    int h = submenu ? 252 : 144;
+    int h = submenu ? 252 : (can_del ? 208 : 144);
     lv_obj_t * card = v_obj(g_view_menu, x, 102, w, h);
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -685,6 +822,11 @@ static void open_view_menu(bool submenu)
     if (!submenu) {
         view_menu_row(card, 6, w, "设置", view_menu_set_cb);
         view_menu_row(card, 70, w, "查看图片信息", view_menu_info_cb);
+        if (can_del) {
+            lv_obj_t * dr = view_menu_row(card, 134, w, "删除图片", view_menu_delete_cb);
+            lv_obj_t * dl = lv_obj_get_child(dr, 0);
+            if (dl) lv_obj_set_style_text_color(dl, lv_color_hex(0xF2B8B5), 0);
+        }
     } else {
         lv_obj_t * title = lv_label_create(card);
         lv_label_set_text(title, TR("设置为"));
@@ -836,6 +978,7 @@ static void view_return_zoom_done(lv_anim_t * a)
 
 static void view_close(void)
 {
+    close_view_del_modal();
     if (g_view_poll_timer) {
         lv_timer_delete(g_view_poll_timer);
         g_view_poll_timer = NULL;
@@ -1661,4 +1804,10 @@ void shelf_gallery_set_thumb_cb(shelf_gallery_thumb_cb_t cb, void * user)
 {
     g_view_thumb_cb = cb;
     g_view_thumb_cb_user = user;
+}
+
+void shelf_gallery_set_delete_cb(shelf_gallery_delete_cb_t cb, void * user)
+{
+    g_view_delete_cb = cb;
+    g_view_delete_cb_user = user;
 }

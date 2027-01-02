@@ -342,7 +342,28 @@ void shelf_widgets_load(void)
     char path[640];
     shelf_path(path, sizeof(path), "/home_widgets.cfg");
     FILE * f = fopen(path, "r");
-    if (!f) return;
+    if (!f) {
+        /* Curated out-of-box 3-page desktop widgets (matching HiBy R1 reference layout). */
+        static const struct { int type, page, col, row; } k_def[] = {
+            { SHELF_WIDGET_MUSIC_PILL,        1, 0, 2 },
+            { SHELF_WIDGET_CLOCK_TRANSPARENT, 1, 0, 0 },
+            { SHELF_WIDGET_RANDOM_SONG,       2, 2, 0 },
+            { SHELF_WIDGET_RANDOM_ALBUM,      2, 0, 2 },
+            { SHELF_WIDGET_MUSIC_COVER,       0, 0, 0 },
+            { SHELF_WIDGET_FAV_ARTIST_2X2,    0, 0, 2 },
+            { SHELF_WIDGET_CLOCK_2X2,         0, 2, 2 },
+        };
+        for (size_t i = 0; i < sizeof(k_def) / sizeof(k_def[0]); i++) {
+            memset(&g_widgets[g_widget_count], 0, sizeof(g_widgets[g_widget_count]));
+            g_widgets[g_widget_count].type = k_def[i].type;
+            g_widgets[g_widget_count].page = k_def[i].page;
+            g_widgets[g_widget_count].col  = k_def[i].col;
+            g_widgets[g_widget_count].row  = k_def[i].row;
+            g_widget_count++;
+        }
+        shelf_widgets_save();
+        return;
+    }
     char line[192];
     while (fgets(line, sizeof(line), f) && g_widget_count < SHELF_MAX_WIDGETS) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;

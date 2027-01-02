@@ -96,6 +96,37 @@ static void state_set_message(const char * message)
     g_state.seq++;
 }
 
+static bool mtp_pref_load(void)
+{
+    char path[512], line[64];
+    bool enabled = true; /* Default: MTP ON, USB DAC OFF */
+    shelf_path(path, sizeof(path), "/mtp.cfg");
+    FILE * f = fopen(path, "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            int v = 0;
+            if (sscanf(line, "mtp=%d", &v) == 1) enabled = (v != 0);
+        }
+        fclose(f);
+    }
+    return enabled;
+}
+
+static void mtp_pref_save(bool enabled)
+{
+    char path[512], tmp[540];
+    shelf_path(path, sizeof(path), "/mtp.cfg");
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "# shelf MTP file transfer\nmtp=%d\n", enabled ? 1 : 0);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (rename(tmp, path) != 0) unlink(tmp);
+}
+
 static unsigned int mtp_rate_load(void)
 {
     char path[512], line[64];
@@ -419,12 +450,19 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
     mtp_trace("apply: enter dac=%d mtp=%d active_dac=%d active_mtp=%d",
               with_dac ? 1 : 0, with_mtp ? 1 : 0,
               g_active_dac ? 1 : 0, g_active_mtp ? 1 : 0);
-    /* One USB controller: the other device modes must let go first. */
+    /* One USB controller: the other device modes must let go first.
+     * In MTP-only mode, cooperate with USB OTG via TCS1421 NormalDRP so PC
+     * attachment serves MTP while USB flash drives mount via OTG automatically. */
     shelf_adb_stop_for_other_mode();
     shelf_mass_storage_stop_for_other_mode();
-    const char * reason = with_dac && with_mtp ? "USB 声卡 + 文件传输占用 USB 端口" :
-                          with_dac ? "USB 声卡占用 USB 端口" : "MTP 文件传输占用 USB 端口";
-    shelf_otg_set_usb_claim(true, reason);
+    if (with_dac) {
+        shelf_otg_set_mtp_drp(false);
+        const char * reason = with_mtp ? "USB 声卡 + 文件传输占用 USB 端口" : "USB 声卡占用 USB 端口";
+        shelf_otg_set_usb_claim(true, reason);
+    } else {
+        shelf_otg_set_usb_claim(false, NULL);
+        shelf_otg_set_mtp_drp(true);
+    }
     unsigned int rate = shelf_mtp_get_rate();
     if (mtp_udc_bound() && g_active_dac == with_dac && g_active_mtp == with_mtp) {
         mtp_trace("apply: already active");
@@ -494,6 +532,7 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
               access(MTP_FFS_DIR "/ep0", F_OK) == 0 ? 1 : 0);
     mtp_log_failure();
     (void) mtp_stop_internal();
+    shelf_otg_set_mtp_drp(false);
     shelf_otg_set_usb_claim(false, NULL);
     return false;
 }
@@ -501,7 +540,10 @@ static bool mtp_apply_mode(bool with_dac, bool with_mtp)
 static bool mtp_disable_internal(void)
 {
     bool ok = mtp_stop_internal();
-    if (ok || !mtp_udc_bound()) shelf_otg_set_usb_claim(false, NULL);
+    if (ok || !mtp_udc_bound()) {
+        shelf_otg_set_mtp_drp(false);
+        shelf_otg_set_usb_claim(false, NULL);
+    }
     shelf_log("mtp: disabled stopped=%d bound=%d", ok ? 1 : 0, mtp_udc_bound() ? 1 : 0);
     if (ok) shelf_audio_command("rescan");
     return ok;
@@ -662,6 +704,12 @@ void shelf_mtp_init(void)
     memset(&g_state, 0, sizeof(g_state));
     snprintf(g_state.message, sizeof(g_state.message), "未开启");
     g_state.seq++;
+    bool want_mtp = mtp_pref_load();
+    shelf_adb_state_t ast;
+    shelf_adb_get_state(&ast);
+    if (want_mtp && !ast.enabled && !ast.busy) {
+        mtp_set_desired_locked(false, true, "正在开启 MTP 文件传输…");
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -710,11 +758,43 @@ void shelf_mtp_set_mtp(bool enabled)
     else if (!enabled && !dac) msg = "正在关闭 USB 模式…";
     else if (!enabled) msg = "正在切换 USB 模式…";
     else msg = dac ? "正在开启 USB 声卡 + 文件传输…" : "正在开启 MTP 文件传输…";
+    mtp_pref_save(enabled);
     mtp_set_desired_locked(dac, enabled, msg);
     pthread_mutex_unlock(&g_lock);
 }
 
 #else /* HOST_PREVIEW */
+
+static bool mtp_pref_load(void)
+{
+    char path[512], line[64];
+    bool enabled = true; /* Default: MTP ON, USB DAC OFF */
+    shelf_path(path, sizeof(path), "/mtp.cfg");
+    FILE * f = fopen(path, "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            int v = 0;
+            if (sscanf(line, "mtp=%d", &v) == 1) enabled = (v != 0);
+        }
+        fclose(f);
+    }
+    return enabled;
+}
+
+static void mtp_pref_save(bool enabled)
+{
+    char path[512], tmp[540];
+    shelf_path(path, sizeof(path), "/mtp.cfg");
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE * f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "# shelf MTP file transfer\nmtp=%d\n", enabled ? 1 : 0);
+    fflush(f);
+    int fd = fileno(f);
+    if (fd >= 0) fsync(fd);
+    fclose(f);
+    if (rename(tmp, path) != 0) unlink(tmp);
+}
 
 static unsigned int mtp_rate_load(void)
 {

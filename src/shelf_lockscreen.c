@@ -1,4 +1,5 @@
 #include "shelf_lockscreen.h"
+#include "shelf_oobe.h"
 #include "shelf_audio.h"
 #include "shelf_bt.h"
 #include "shelf_airplay.h"
@@ -889,6 +890,7 @@ void shelf_lockscreen_init(void)
 
 void shelf_lockscreen_set_locked(bool locked)
 {
+    if (locked && shelf_oobe_is_active()) locked = false;
     g_ls_locked = locked && g_ls_master;
     if (!g_ls_locked && g_ls_visible) show_immediate(false);
 }
@@ -901,14 +903,14 @@ bool shelf_lockscreen_is_locked(void)
 void shelf_lockscreen_show(bool show)
 {
     if (!g_ls_inited) return;
-    if (show && !g_ls_master) return;
+    if (show && (!g_ls_master || shelf_oobe_is_active())) return;
     if (show) show_immediate(true);
     else show_immediate(false);
 }
 
 void shelf_lockscreen_lock_now(void)
 {
-    if (!g_ls_inited || !g_ls_master) return;
+    if (!g_ls_inited || !g_ls_master || shelf_oobe_is_active()) return;
     g_ls_locked = true;
     show_immediate(true);
     shelf_log("lockscreen: locked");
