@@ -54,7 +54,14 @@ typedef struct {
     bool anti_enabled;
     int anti_level;                   /* 0..100 */
     bool fade_enabled;
-    int fade_ms;                      /* 0..2000 */
+    int fade_ms;                      /* legacy alias, 0..10000 */
+    int fade_in_ms;                   /* 0..10000 */
+    int fade_out_ms;                  /* 0..10000 */
+    int fade_overlap_ms;              /* 0..10000 (0 = sequential, >0 = crossfade mix) */
+    bool fade_on_auto;                /* trigger on automatic track advance */
+    bool fade_on_manual;              /* trigger on manual next/prev/pick skip */
+    bool fade_on_pause;               /* soft ~240ms fade on pause/resume */
+    bool fade_skip_album;             /* skip crossfade on consecutive same-album auto-next */
 } shelf_eq_config_t;
 
 void shelf_eq_defaults(shelf_eq_config_t * cfg);

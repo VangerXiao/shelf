@@ -12,6 +12,7 @@
 #include "shelf_notify.h"
 #include "shelf_persist.h"
 #include "shelf_services.h"
+#include "shelf_crash.h"
 #include "shelf_storage.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -1719,6 +1720,99 @@ static JSValue js_cc_remove_tile(JSContext * ctx, JSValueConst this_val, int arg
     return JS_NewBool(ctx, ok);
 }
 
+static bool g_open_file_cb_set;
+static JSValue g_open_file_cb;
+
+static bool miniapp_live_open_file_cb(const char * app_id, const char * file_path)
+{
+    if (!g_running || !g_ctx || !app_id || !file_path || !file_path[0]) return false;
+    if (strcmp(g_cur_app.id, app_id) != 0) return false;
+    if (!g_open_file_cb_set || !JS_IsFunction(g_ctx, g_open_file_cb)) return false;
+    JSValue arg = JS_NewString(g_ctx, file_path);
+    JSValue r = JS_Call(g_ctx, g_open_file_cb, JS_UNDEFINED, 1, &arg);
+    JS_FreeValue(g_ctx, arg);
+    if (JS_IsException(r)) js_log_exception(g_ctx);
+    JS_FreeValue(g_ctx, r);
+    return true;
+}
+
+static JSValue js_files_register_handler(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1) return JS_NewBool(ctx, false);
+    char icon[192] = "", label[48] = "";
+    uint32_t color = g_cur_app.color ? g_cur_app.color : shelf_color_for_id(g_cur_app.id);
+    if (argc >= 2 && JS_IsObject(argv[1])) {
+        js_prop_str(ctx, argv[1], "icon", icon, sizeof(icon));
+        js_prop_str(ctx, argv[1], "label", label, sizeof(label));
+        js_prop_color(ctx, argv[1], "color", &color);
+    }
+    if (!label[0]) snprintf(label, sizeof(label), "%s", g_cur_app.name);
+    bool any = false;
+    if (JS_IsString(argv[0])) {
+        const char * ext = JS_ToCString(ctx, argv[0]);
+        if (ext) {
+            any = shelf_file_assoc_register(g_cur_app.id, ext, icon, color, label);
+            JS_FreeCString(ctx, ext);
+        }
+    } else if (JS_IsArray(argv[0])) {
+        JSValue jlen = JS_GetPropertyStr(ctx, argv[0], "length");
+        uint32_t len = 0;
+        JS_ToUint32(ctx, &len, jlen);
+        JS_FreeValue(ctx, jlen);
+        if (len > 32) len = 32;
+        for (uint32_t i = 0; i < len; i++) {
+            JSValue it = JS_GetPropertyUint32(ctx, argv[0], i);
+            if (JS_IsString(it)) {
+                const char * ext = JS_ToCString(ctx, it);
+                if (ext) {
+                    if (shelf_file_assoc_register(g_cur_app.id, ext, icon, color, label)) any = true;
+                    JS_FreeCString(ctx, ext);
+                }
+            }
+            JS_FreeValue(ctx, it);
+        }
+    }
+    return JS_NewBool(ctx, any);
+}
+
+static JSValue js_files_unregister_handler(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (argc < 1) return JS_NewBool(ctx, false);
+    const char * ext = JS_ToCString(ctx, argv[0]);
+    if (!ext) return JS_NewBool(ctx, false);
+    bool ok = shelf_file_assoc_unregister(g_cur_app.id, ext);
+    JS_FreeCString(ctx, ext);
+    return JS_NewBool(ctx, ok);
+}
+
+static JSValue js_files_take_open_file(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val; (void) argc; (void) argv;
+    char path[768] = "";
+    if (!shelf_services_take_open_file(g_cur_app.id, path, sizeof(path)))
+        return JS_NULL;
+    return JS_NewString(ctx, path);
+}
+
+static JSValue js_files_on_open_file(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
+{
+    (void) this_val;
+    if (g_open_file_cb_set) {
+        JS_FreeValue(ctx, g_open_file_cb);
+        g_open_file_cb_set = false;
+    }
+    if (argc >= 1 && JS_IsFunction(ctx, argv[0])) {
+        g_open_file_cb = JS_DupValue(ctx, argv[0]);
+        g_open_file_cb_set = true;
+        shelf_services_set_open_file_live_cb(miniapp_live_open_file_cb);
+        return JS_NewBool(ctx, true);
+    }
+    shelf_services_set_open_file_live_cb(NULL);
+    return JS_NewBool(ctx, false);
+}
+
 static JSValue js_app_get_launch_action(JSContext * ctx, JSValueConst this_val, int argc, JSValueConst * argv)
 {
     (void) this_val; (void) argc; (void) argv;
@@ -1901,6 +1995,11 @@ static void miniapp_destroy(void)
         }
     }
 
+    shelf_services_set_open_file_live_cb(NULL);
+    if (g_ctx && g_open_file_cb_set) {
+        JS_FreeValue(g_ctx, g_open_file_cb);
+        g_open_file_cb_set = false;
+    }
     if (g_ctx) { JS_FreeContext(g_ctx); g_ctx = NULL; }
     if (g_rt) { JS_FreeRuntime(g_rt); g_rt = NULL; }
     shelf_log("miniapp[%s]: destroyed (JS runtime freed)", g_cur_app.id);
@@ -1971,6 +2070,13 @@ static void register_sdk(JSContext * ctx)
     JS_SetPropertyStr(ctx, cc, "setTileState", JS_NewCFunction(ctx, js_cc_set_tile_state, "setTileState", 2));
     JS_SetPropertyStr(ctx, cc, "removeTile", JS_NewCFunction(ctx, js_cc_remove_tile, "removeTile", 1));
     JS_SetPropertyStr(ctx, shelf, "cc", cc);
+
+    JSValue files = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, files, "registerHandler", JS_NewCFunction(ctx, js_files_register_handler, "registerHandler", 2));
+    JS_SetPropertyStr(ctx, files, "unregisterHandler", JS_NewCFunction(ctx, js_files_unregister_handler, "unregisterHandler", 1));
+    JS_SetPropertyStr(ctx, files, "takeOpenFile", JS_NewCFunction(ctx, js_files_take_open_file, "takeOpenFile", 0));
+    JS_SetPropertyStr(ctx, files, "onOpenFile", JS_NewCFunction(ctx, js_files_on_open_file, "onOpenFile", 1));
+    JS_SetPropertyStr(ctx, shelf, "files", files);
 
     JSValue app = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, app, "id", JS_NewString(ctx, g_cur_app.id));
@@ -2184,19 +2290,25 @@ static void ext_launch_async(void * ud)
         shelf_storage_notify_dir(ndir, sizeof(ndir));
         char lact[64] = "";
         shelf_services_take_launch_action(g_ext_app.id, lact, sizeof(lact));
+        char open_file[768] = "";
+        shelf_services_take_open_file(g_ext_app.id, open_file, sizeof(open_file));
         setenv("SHELF_ROOT", shelf_root(), 1);
         setenv("SHELF_APP_ID", g_ext_app.id, 1);
         setenv("SHELF_APP_DIR", appdir, 1);
         setenv("SHELF_MEDIA_SOCK", "/tmp/shelf-media.sock", 1);
         if (ndir[0]) setenv("SHELF_NOTIFY_DIR", ndir, 1);
         if (lact[0]) setenv("SHELF_LAUNCH_ACTION", lact, 1);
+        if (open_file[0]) setenv("SHELF_OPEN_FILE", open_file, 1);
         if (chdir(appdir) != 0) (void) chdir("/");
-        execl(dst, g_ext_app.id, (char *) NULL);
+        if (open_file[0]) execl(dst, g_ext_app.id, open_file, (char *) NULL);
+        else execl(dst, g_ext_app.id, (char *) NULL);
         _exit(127);
     }
     if (pid > 0) {
+        shelf_watchdog_set_paused(true);
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        shelf_watchdog_set_paused(false);
         shelf_log("external[%s]: exited status=0x%x", g_ext_app.id, status);
     }
     unlink(dst);

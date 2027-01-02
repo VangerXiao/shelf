@@ -18,6 +18,7 @@
 #include "shelf_airplay.h"
 #include "shelf_dlna.h"
 #include "shelf_media.h"
+#include "shelf_gallery.h"
 #include "shelf_miniapp.h"
 #include "shelf_mass_storage.h"
 #include "shelf_mtp.h"
@@ -903,7 +904,7 @@ static void start_close(void)
 
 void shelf_ui_app_gesture(lv_dir_t dir)
 {
-    if (g_exit_locked) return;
+    if (g_exit_locked || shelf_gallery_viewer_is_open()) return;
     if (dir == LV_DIR_TOP) start_close();
 }
 
@@ -1477,7 +1478,8 @@ static void edge_gesture_arm(lv_indev_t * indev, int x, int y)
                    g_pm_root != NULL || g_splash_root != NULL ||
                    shelf_drawer_is_open() || shelf_lockscreen_is_locked();
     if (!blocked) {
-        if (y >= SHELF_H - 52 && g_open_app >= 0 && !g_exit_locked) {
+        if (y >= SHELF_H - 52 && g_open_app >= 0 && !g_exit_locked &&
+            !shelf_gallery_viewer_is_open()) {
             g_edge_mode = 1; /* Non-blocking bottom swipe-up to Home */
         } else if (y <= 52 && !g_home_edit_mode && !g_dragging &&
                    !g_picker_root && !g_dock_picker_root) {
@@ -1736,6 +1738,9 @@ static void show_toast(const char * text, uint32_t ms)
     lv_anim_delete(g_toast, toast_opa_exec);
     lv_anim_delete(g_toast, toast_ty_exec);
     g_toast_fading_out = false;
+    lv_obj_set_style_bg_color(g_toast, lv_color_hex(LIGHT_SELECTED), 0);
+    lv_obj_set_style_bg_opa(g_toast, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(g_toast_label, lv_color_hex(LIGHT_INK), 0);
     lv_label_set_text(g_toast_label, text ? text : "");
     lv_obj_align(g_toast, LV_ALIGN_BOTTOM_MID, 0, -168);
     lv_obj_remove_flag(g_toast, LV_OBJ_FLAG_HIDDEN);
@@ -2085,21 +2090,16 @@ static void build_global_status(void)
     lv_obj_set_style_pad_hor(g_toast, 22, 0);
     lv_obj_set_style_pad_ver(g_toast, 11, 0);
     lv_obj_clear_flag(g_toast, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(g_toast, lv_color_hex(0x231F2E), 0);
-    lv_obj_set_style_bg_opa(g_toast, 238, 0);
+    lv_obj_set_style_bg_color(g_toast, lv_color_hex(LIGHT_SELECTED), 0);
+    lv_obj_set_style_bg_opa(g_toast, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(g_toast, 22, 0);
-    lv_obj_set_style_border_width(g_toast, 1, 0);
-    lv_obj_set_style_border_color(g_toast, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(g_toast, 28, 0);
-    lv_obj_set_style_shadow_width(g_toast, 22, 0);
-    lv_obj_set_style_shadow_color(g_toast, lv_color_black(), 0);
-    lv_obj_set_style_shadow_opa(g_toast, 68, 0);
-    lv_obj_set_style_shadow_ofs_y(g_toast, 4, 0);
+    lv_obj_set_style_border_width(g_toast, 0, 0);
+    lv_obj_set_style_shadow_width(g_toast, 0, 0);
     lv_obj_align(g_toast, LV_ALIGN_BOTTOM_MID, 0, -168);
     lv_obj_add_flag(g_toast, LV_OBJ_FLAG_HIDDEN);
     g_toast_label = lv_label_create(g_toast);
     if (g_font_14) lv_obj_set_style_text_font(g_toast_label, g_font_14, 0);
-    lv_obj_set_style_text_color(g_toast_label, lv_color_white(), 0);
+    lv_obj_set_style_text_color(g_toast_label, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_style_text_align(g_toast_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(g_toast_label, "");
 
@@ -3254,7 +3254,7 @@ static void update_connectivity_icons(void)
     static bool s_cover_bake_was_running = false;
     static bool s_cover_bake_notified = false;
     static bool s_dbscan_seen = false;
-    static bool s_dbscan_was_active = false;
+    static uint32_t s_last_db_rev = 0;
 
     if (shelf_oobe_is_active()) {
         s_oobe_was_active = true;
@@ -3280,21 +3280,27 @@ static void update_connectivity_icons(void)
         }
         s_cover_bake_was_running = baking;
 
-        /* Silent background DB update completion (e.g. after PC MTP/MSC transfer). */
+        /* Silent background DB update completion: ONLY notify when db_rev
+         * genuinely advanced (actual tracks added/changed/removed), never on
+         * no-op boot fingerprint verification. */
         if (s_oobe_was_active) {
             s_oobe_was_active = false;
-            s_dbscan_was_active = aud.scanning;
+            if (aud.db_rev != 0) s_last_db_rev = aud.db_rev;
             s_dbscan_seen = true;
         } else if (!s_dbscan_seen) {
             s_dbscan_seen = true;
-            s_dbscan_was_active = aud.scanning;
+            if (aud.db_rev != 0) s_last_db_rev = aud.db_rev;
         } else {
-            if (s_dbscan_was_active && !aud.scanning) {
+            bool rev_changed = (aud.db_rev != 0 && s_last_db_rev != 0 &&
+                                aud.db_rev != s_last_db_rev);
+            if (!aud.scanning && rev_changed) {
                 shelf_notify_post("music", "db_scan_done",
                                   TR("音乐曲库"),
                                   TR("数据库更新完成"), 1);
+                s_last_db_rev = aud.db_rev;
+            } else if (!aud.scanning && aud.db_rev != 0 && s_last_db_rev == 0) {
+                s_last_db_rev = aud.db_rev;
             }
-            s_dbscan_was_active = aud.scanning;
         }
     }
 }

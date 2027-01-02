@@ -1,5 +1,6 @@
 #include "shelf_video.h"
 #include "shelf.h"
+#include "shelf_crash.h"
 #include "shelf_audio.h"
 #include "shelf_keys.h"
 
@@ -131,8 +132,10 @@ bool shelf_video_launch(const char * path)
         execl(run, "shelf-video", path, (char *) NULL);
         _exit(127);
     }
+    shelf_watchdog_set_paused(true);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    shelf_watchdog_set_paused(false);
     /* The tmpfs copy is only needed while the player runs; reclaim the RAM. */
     unlink(run);
     shelf_keys_flush();

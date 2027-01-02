@@ -523,9 +523,11 @@ $(BUILD_TARGET)/shelf-netsurf: $(NS_TARGET_OBJS) $(TARGET_LVGL_OBJS)
 # Shelf Web (LiteHTML 0.9 + QuickJS-NG reusable system WebView / light-app container)
 WEB_SRCS := src/web/shelf_web_reader.cpp src/web/shelf_web_engine.cpp src/web/shelf_web_main.cpp
 WEB_HOST_OBJS := $(patsubst src/%.cpp,$(BUILD_HOST)/%.o,$(WEB_SRCS)) \
-	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ui_config.o $(BUILD_HOST)/shelf_i18n.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o
+	$(BUILD_HOST)/shelf_log.o $(BUILD_HOST)/shelf_ui_config.o $(BUILD_HOST)/shelf_i18n.o $(BUILD_HOST)/shelf_ime.o $(BUILD_HOST)/shelf_icon.o \
+	$(BUILD_HOST)/shelf_keys.o $(BUILD_HOST)/shelf_audioc.o $(BUILD_HOST)/shelf_vol_hud.o
 WEB_TARGET_OBJS := $(patsubst src/%.cpp,$(BUILD_TARGET)/%.o,$(WEB_SRCS)) \
-	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ui_config.o $(BUILD_TARGET)/shelf_i18n.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o
+	$(BUILD_TARGET)/shelf_log.o $(BUILD_TARGET)/shelf_ui_config.o $(BUILD_TARGET)/shelf_i18n.o $(BUILD_TARGET)/shelf_ime.o $(BUILD_TARGET)/shelf_icon.o \
+	$(BUILD_TARGET)/shelf_keys.o $(BUILD_TARGET)/shelf_audioc.o $(BUILD_TARGET)/shelf_vol_hud.o
 WEB_CXXFLAGS_COMMON := -std=c++17 -O2 -g -Wall -Wno-sign-compare -DLV_CONF_INCLUDE_SIMPLE \
 	-I. -Ilvgl -Ilvgl/src -Isrc -Isrc/web
 WEB_LIBS_COMMON := -Wl,--start-group -llitehtml -lgumbo -lqjs -lcurl \

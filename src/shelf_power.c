@@ -1,5 +1,6 @@
 #include "shelf_power.h"
 #include "shelf.h"
+#include "shelf_crash.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -482,6 +483,7 @@ void shelf_power_screen_set(bool on)
         g_last_activity = now;
         g_fade_active = false;
         g_wake_frame_seen = false;
+        shelf_crash_update_session("screen=on");
         if (was_fading_off) {
             /* Interrupted mid-fade before fb0 blanked: smoothly ramp straight
              * back up from current brightness without flashing dark. */
@@ -509,6 +511,7 @@ void shelf_power_screen_set(bool on)
     g_auto_off_requested = false;
     g_wake_pending = false;
     g_wake_frame_seen = false;
+    shelf_crash_update_session("screen=off");
     if (g_smooth_off) {
         start_fade(0, FADE_MS);
     } else {
@@ -526,6 +529,7 @@ void shelf_power_screen_toggle(void)
 void shelf_power_shutdown(void)
 {
     shelf_log("power: shutdown requested");
+    shelf_crash_mark_clean_exit();
     g_fade_active = false;
     write_backlight_raw(0);
     save_brightness_cfg();
@@ -538,6 +542,7 @@ void shelf_power_shutdown(void)
 void shelf_power_reboot(void)
 {
     shelf_log("power: reboot requested");
+    shelf_crash_mark_clean_exit();
     g_fade_active = false;
     write_backlight_raw(0);
     save_brightness_cfg();

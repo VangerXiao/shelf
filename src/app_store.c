@@ -2509,7 +2509,7 @@ static void render_options_tab(const store_entry_t * apps, int n_apps,
     y += 82;
 
     lv_obj_t * sw_note = lv_label_create(g_list);
-    lv_label_set_text(sw_note, TR("开启后，每次进入应用市场时自动联网检查应用与图标包更新。"));
+    lv_label_set_text(sw_note, TR("开启后，每次进入 AriaStore 时自动联网检查应用与图标包更新。"));
     lv_obj_set_style_text_font(sw_note, g_font_12 ? g_font_12 : g_font_14, 0);
     lv_label_set_long_mode(sw_note, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(sw_note, lv_color_hex(ST_MUTED()), 0);
@@ -2698,7 +2698,7 @@ static void render_store_ui(void)
 
     /* Big title per tab — clean whitespace below, matching Gallery/Video/PyMO */
     if (g_title_lbl) {
-        static const char * const k_titles[3] = { "应用市场", "个性化", "选项" };
+        static const char * const k_titles[3] = { "AriaStore", "个性化", "选项" };
         lv_label_set_text(g_title_lbl, TR(k_titles[g_cur_tab]));
     }
 
@@ -2804,10 +2804,10 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
     shelf_path(g_cache_dir, sizeof(g_cache_dir), "/data/store_cache");
     mkdir_p(g_cache_dir);
     if (!g_persist_registered) {
-        shelf_persist_register_dir_cache("store", "应用市场", "store_icons",
+        shelf_persist_register_dir_cache("store", "AriaStore", "store_icons",
                                          "商店图标缓存", g_cache_dir,
                                          20, 200, 80, "张",
-                                         "缓存应用市场中展示的应用与图标包预览图。");
+                                         "缓存 AriaStore 中展示的应用与图标包预览图。");
         g_persist_registered = true;
     }
 
@@ -2828,7 +2828,7 @@ static void store_create(lv_obj_t * parent, const shelf_app_t * app)
 
     g_page = make_obj(g_root, 0, 0, SHELF_W, SHELF_H);
     memset(&g_tab_trans, 0, sizeof(g_tab_trans));
-    g_title_lbl = light_title(g_page, "应用市场", 77);
+    g_title_lbl = light_title(g_page, "AriaStore", 77);
     g_refresh_wrap = make_obj(g_page, 414, 84, 48, 48);
 
     g_filter_row = make_obj(g_page, 0, 150, SHELF_W, 44);

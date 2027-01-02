@@ -67,7 +67,7 @@ typedef struct {
 typedef void (*shelf_update_progress_cb_t)(uint64_t done, uint64_t total,
                                            const char * stage, void * user);
 
-/* Read current installed Shelf OS version/build (from system_version.cfg or defaults). */
+/* Read current installed AriaOS version/build (from system_version.cfg or defaults). */
 void shelf_update_current_version(char * ver_out, size_t ver_cap,
                                   char * build_out, size_t build_cap);
 

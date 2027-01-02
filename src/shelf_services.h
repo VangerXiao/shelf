@@ -15,6 +15,18 @@
 
 #define SHELF_EXT_WIDGET_MAX 16
 #define SHELF_EXT_TILE_MAX   8
+#define SHELF_FILE_ASSOC_MAX 64
+
+typedef struct {
+    bool used;
+    char ext[16];          /* lowercase without dot, e.g. "txt" */
+    char app_id[33];       /* owning installed app id, e.g. "reader" */
+    char label[48];        /* optional short type/app label */
+    char icon[256];        /* absolute PNG path, or Material icon name, or "" */
+    bool icon_is_file;     /* true when icon points to a readable image file */
+    uint32_t accent_color; /* badge accent tint */
+    bool from_manifest;    /* true when declared in /apps/<id>/app.json */
+} shelf_file_assoc_t;
 
 typedef struct {
     bool used;
@@ -119,9 +131,30 @@ uint32_t shelf_ext_tile_global_rev(void);
 void shelf_ext_tile_set_live_handler(shelf_ext_tile_tap_cb cb);
 bool shelf_ext_tile_trigger(int slot, bool * out_open_app, char * out_app_id, size_t app_cap);
 
-/* ---------------- Launch Action Handoff ---------------- */
+/* ---------------- Third-Party File Associations ---------------- */
+
+void shelf_file_assoc_reload(void);
+bool shelf_file_assoc_register(const char * app_id, const char * ext,
+                               const char * icon, uint32_t accent_color,
+                               const char * label);
+bool shelf_file_assoc_unregister(const char * app_id, const char * ext);
+void shelf_file_assoc_remove_app(const char * app_id);
+const shelf_file_assoc_t * shelf_file_assoc_find(const char * ext_or_name);
+int shelf_file_assoc_count(void);
+const shelf_file_assoc_t * shelf_file_assoc_get(int index);
+uint32_t shelf_file_assoc_global_rev(void);
+
+/* Open a file using its registered third-party handler app (if installed).
+ * Sets the open-file handoff path and launches/switches to the owning app. */
+bool shelf_file_assoc_open_file(const char * file_path);
+
+/* ---------------- Launch Action & Open-File Handoff ---------------- */
 
 void shelf_services_set_launch_action(const char * app_id, const char * action);
 bool shelf_services_take_launch_action(const char * app_id, char * out_action, size_t cap);
+
+void shelf_services_set_open_file(const char * app_id, const char * file_path);
+bool shelf_services_take_open_file(const char * app_id, char * out_path, size_t cap);
+void shelf_services_set_open_file_live_cb(bool (*cb)(const char * app_id, const char * file_path));
 
 #endif

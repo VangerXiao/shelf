@@ -92,7 +92,14 @@ void shelf_eq_defaults(shelf_eq_config_t * cfg)
     cfg->anti_enabled = false;
     cfg->anti_level = 50;
     cfg->fade_enabled = false;
-    cfg->fade_ms = 400;
+    cfg->fade_ms = 3000;
+    cfg->fade_in_ms = 2000;
+    cfg->fade_out_ms = 3000;
+    cfg->fade_overlap_ms = 3000;
+    cfg->fade_on_auto = true;
+    cfg->fade_on_manual = true;
+    cfg->fade_on_pause = true;
+    cfg->fade_skip_album = true;
 }
 
 bool shelf_eq_set_preset(shelf_eq_config_t * cfg, int preset)
@@ -216,7 +223,21 @@ bool shelf_eq_load(const char * path, shelf_eq_config_t * cfg)
         } else if (strcmp(key, "fade_enabled") == 0) {
             cfg->fade_enabled = atoi(val) != 0;
         } else if (strcmp(key, "fade_ms") == 0) {
-            cfg->fade_ms = clamp_int(atoi(val), 0, 2000);
+            cfg->fade_ms = clamp_int(atoi(val), 0, 10000);
+        } else if (strcmp(key, "fade_in_ms") == 0) {
+            cfg->fade_in_ms = clamp_int(atoi(val), 0, 10000);
+        } else if (strcmp(key, "fade_out_ms") == 0) {
+            cfg->fade_out_ms = clamp_int(atoi(val), 0, 10000);
+        } else if (strcmp(key, "fade_overlap_ms") == 0) {
+            cfg->fade_overlap_ms = clamp_int(atoi(val), 0, 10000);
+        } else if (strcmp(key, "fade_on_auto") == 0) {
+            cfg->fade_on_auto = atoi(val) != 0;
+        } else if (strcmp(key, "fade_on_manual") == 0) {
+            cfg->fade_on_manual = atoi(val) != 0;
+        } else if (strcmp(key, "fade_on_pause") == 0) {
+            cfg->fade_on_pause = atoi(val) != 0;
+        } else if (strcmp(key, "fade_skip_album") == 0) {
+            cfg->fade_skip_album = atoi(val) != 0;
         }
     }
     fclose(f);
@@ -268,7 +289,14 @@ bool shelf_eq_save(const char * path, const shelf_eq_config_t * cfg)
     fprintf(f, "anti_enabled=%d\n", cfg->anti_enabled ? 1 : 0);
     fprintf(f, "anti_level=%d\n", clamp_int(cfg->anti_level, 0, 100));
     fprintf(f, "fade_enabled=%d\n", cfg->fade_enabled ? 1 : 0);
-    fprintf(f, "fade_ms=%d\n", clamp_int(cfg->fade_ms, 0, 2000));
+    fprintf(f, "fade_ms=%d\n", clamp_int(cfg->fade_ms, 0, 10000));
+    fprintf(f, "fade_in_ms=%d\n", clamp_int(cfg->fade_in_ms, 0, 10000));
+    fprintf(f, "fade_out_ms=%d\n", clamp_int(cfg->fade_out_ms, 0, 10000));
+    fprintf(f, "fade_overlap_ms=%d\n", clamp_int(cfg->fade_overlap_ms, 0, 10000));
+    fprintf(f, "fade_on_auto=%d\n", cfg->fade_on_auto ? 1 : 0);
+    fprintf(f, "fade_on_manual=%d\n", cfg->fade_on_manual ? 1 : 0);
+    fprintf(f, "fade_on_pause=%d\n", cfg->fade_on_pause ? 1 : 0);
+    fprintf(f, "fade_skip_album=%d\n", cfg->fade_skip_album ? 1 : 0);
     if (fflush(f) != 0) { fclose(f); unlink(tmp); return false; }
     int fd = fileno(f);
     if (fd >= 0) fsync(fd);

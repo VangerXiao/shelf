@@ -3,6 +3,8 @@
 
 extern "C" {
 #include "shelf.h"
+#include "shelf_i18n.h"
+#include "shelf_ui_config.h"
 #include <curl/curl.h>
 #include <gumbo.h>
 #include <jpeglib.h>
@@ -292,7 +294,8 @@ static bool decode_jpeg_mem(const uint8_t * data, size_t len, decoded_image & ou
 
         int dw = (int) cinfo.output_width;
         int dh = (int) cinfo.output_height;
-        if (dw <= 0 || dh <= 0 || dw > 2400 || dh > 2400) {
+        if (dw <= 0 || dh <= 0 || dw > 1600 || dh > 1600 ||
+            (uint64_t) dw * dh > 1400ULL * 1400ULL) {
             jpeg_destroy_decompress(&cinfo);
             return false;
         }
@@ -335,7 +338,7 @@ static bool decode_png_mem(const uint8_t * data, size_t len, decoded_image & out
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&image, data, len)) return false;
     if (image.width == 0 || image.height == 0 ||
-        (uint64_t) image.width * image.height > 2048ULL * 2048ULL) {
+        (uint64_t) image.width * image.height > 1400ULL * 1400ULL) {
         png_image_free(&image);
         return false;
     }
@@ -369,6 +372,122 @@ static bool decode_png_mem(const uint8_t * data, size_t len, decoded_image & out
     return true;
 }
 
+static bool decode_ico_mem(const uint8_t * data, size_t len, decoded_image & out)
+{
+    if (!data || len < 22) return false;
+    auto rd16 = [&](size_t o) -> uint16_t { return (uint16_t)(data[o] | ((uint16_t) data[o + 1] << 8)); };
+    auto rd32 = [&](size_t o) -> uint32_t {
+        return (uint32_t) data[o] | ((uint32_t) data[o + 1] << 8) |
+               ((uint32_t) data[o + 2] << 16) | ((uint32_t) data[o + 3] << 24);
+    };
+    if (rd16(0) != 0 || rd16(2) != 1) return false;
+    uint16_t cnt = rd16(4);
+    if (cnt == 0 || cnt > 32 || 6u + (size_t) cnt * 16u > len) return false;
+
+    int best_idx = -1;
+    int best_score = -1;
+    for (int i = 0; i < (int) cnt; ++i) {
+        size_t eo = 6u + (size_t) i * 16u;
+        int w = data[eo] ? (int) data[eo] : 256;
+        int h = data[eo + 1] ? (int) data[eo + 1] : 256;
+        int bpp = (int) rd16(eo + 6);
+        uint32_t esz = rd32(eo + 8);
+        uint32_t eoff = rd32(eo + 12);
+        if (esz < 16 || eoff >= len || esz > len - eoff) continue;
+        if (w > 256 || h > 256) continue;
+        int sz_score = (w >= 32 && w <= 128) ? (1000 - std::abs(w - 64)) : w;
+        int sc = sz_score * 10 + (bpp >= 32 ? 50 : bpp);
+        if (sc > best_score) { best_score = sc; best_idx = i; }
+    }
+    if (best_idx < 0) return false;
+
+    size_t eo = 6u + (size_t) best_idx * 16u;
+    uint32_t esz = rd32(eo + 8);
+    uint32_t eoff = rd32(eo + 12);
+    const uint8_t * p = data + eoff;
+
+    /* Embedded PNG inside ICO (very common on modern sites) */
+    if (esz >= 8 && p[0] == 0x89 && p[1] == 'P' && p[2] == 'N' && p[3] == 'G') {
+        return decode_png_mem(p, esz, out);
+    }
+
+    /* Classic BMP DIB inside ICO */
+    if (esz < 40) return false;
+    auto drd32 = [&](size_t o) -> uint32_t {
+        return (uint32_t) p[o] | ((uint32_t) p[o + 1] << 8) |
+               ((uint32_t) p[o + 2] << 16) | ((uint32_t) p[o + 3] << 24);
+    };
+    auto drd16 = [&](size_t o) -> uint16_t { return (uint16_t)(p[o] | ((uint16_t) p[o + 1] << 8)); };
+    uint32_t hdr_sz = drd32(0);
+    if (hdr_sz < 40 || hdr_sz > esz) return false;
+    int32_t bw = (int32_t) drd32(4);
+    int32_t bh_raw = (int32_t) drd32(8);
+    int bh = std::abs(bh_raw) / 2;
+    uint16_t bpp = drd16(14);
+    uint32_t comp = drd32(16);
+    if (bw <= 0 || bh <= 0 || bw > 256 || bh > 256 || comp != 0) return false;
+    if (bpp != 32 && bpp != 24 && bpp != 8 && bpp != 4) return false;
+
+    uint32_t clr_used = drd32(32);
+    size_t pal_entries = (bpp <= 8) ? (clr_used ? clr_used : (1u << bpp)) : 0;
+    size_t pal_bytes = pal_entries * 4u;
+    if (hdr_sz + pal_bytes > esz) return false;
+    const uint8_t * pal = p + hdr_sz;
+    const uint8_t * xor_bits = pal + pal_bytes;
+    size_t xor_stride = (((size_t) bw * bpp + 31u) / 32u) * 4u;
+    size_t and_stride = (((size_t) bw + 31u) / 32u) * 4u;
+    if (hdr_sz + pal_bytes + xor_stride * (size_t) bh > esz) return false;
+    const uint8_t * and_bits = nullptr;
+    if (hdr_sz + pal_bytes + xor_stride * (size_t) bh + and_stride * (size_t) bh <= esz) {
+        and_bits = xor_bits + xor_stride * (size_t) bh;
+    }
+
+    out.orig_w = out.width = bw;
+    out.orig_h = out.height = bh;
+    out.opaque = false;
+    out.rgba.assign((size_t) bw * bh * 4u, 0);
+
+    bool any_alpha = false;
+    for (int y = 0; y < bh; ++y) {
+        int sy = (bh_raw > 0) ? (bh - 1 - y) : y;
+        const uint8_t * row = xor_bits + (size_t) sy * xor_stride;
+        const uint8_t * arow = and_bits ? (and_bits + (size_t) sy * and_stride) : nullptr;
+        for (int x = 0; x < bw; ++x) {
+            uint8_t r = 0, g = 0, b = 0, a = 255;
+            if (bpp == 32) {
+                b = row[x * 4 + 0]; g = row[x * 4 + 1]; r = row[x * 4 + 2]; a = row[x * 4 + 3];
+                if (a > 0) any_alpha = true;
+            } else if (bpp == 24) {
+                b = row[x * 3 + 0]; g = row[x * 3 + 1]; r = row[x * 3 + 2];
+            } else if (bpp == 8) {
+                uint8_t idx = row[x];
+                if (idx < pal_entries) { b = pal[idx * 4 + 0]; g = pal[idx * 4 + 1]; r = pal[idx * 4 + 2]; }
+            } else if (bpp == 4) {
+                uint8_t byte = row[x >> 1];
+                uint8_t idx = (x & 1) ? (byte & 0x0F) : (byte >> 4);
+                if (idx < pal_entries) { b = pal[idx * 4 + 0]; g = pal[idx * 4 + 1]; r = pal[idx * 4 + 2]; }
+            }
+            if (bpp < 32 && arow) {
+                bool masked = ((arow[x >> 3] >> (7 - (x & 7))) & 1) != 0;
+                if (masked) a = 0;
+            }
+            uint8_t * dp = &out.rgba[((size_t) y * bw + x) * 4u];
+            dp[0] = r; dp[1] = g; dp[2] = b; dp[3] = a;
+        }
+    }
+    if (bpp == 32 && !any_alpha) {
+        for (int y = 0; y < bh; ++y) {
+            int sy = (bh_raw > 0) ? (bh - 1 - y) : y;
+            const uint8_t * arow = and_bits ? (and_bits + (size_t) sy * and_stride) : nullptr;
+            for (int x = 0; x < bw; ++x) {
+                bool masked = arow ? (((arow[x >> 3] >> (7 - (x & 7))) & 1) != 0) : false;
+                out.rgba[((size_t) y * bw + x) * 4u + 3] = masked ? 0 : 255;
+            }
+        }
+    }
+    return true;
+}
+
 static bool decode_image_bytes(const uint8_t * data, size_t len, decoded_image & out)
 {
     if (!data || len < 8) return false;
@@ -376,7 +495,103 @@ static bool decode_image_bytes(const uint8_t * data, size_t len, decoded_image &
         return decode_png_mem(data, len, out);
     if (data[0] == 0xFF && data[1] == 0xD8)
         return decode_jpeg_mem(data, len, out);
+    if (data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00)
+        return decode_ico_mem(data, len, out);
     return false;
+}
+
+static uint64_t web_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
+}
+
+static std::string extract_host_only(const std::string & url)
+{
+    size_t p = url.find("://");
+    if (p == std::string::npos) return {};
+    auto to_low = [](std::string s) {
+        for (char & c : s) c = (char) std::tolower((unsigned char) c);
+        return s;
+    };
+    std::string scheme = to_low(url.substr(0, p));
+    if (scheme != "http" && scheme != "https") return {};
+    size_t s = p + 3;
+    size_t e = url.find_first_of("/?#:@", s);
+    /* Handle userinfo if '@' appeared before '/' */
+    if (e != std::string::npos && url[e] == '@') {
+        s = e + 1;
+        e = url.find_first_of("/?:#", s);
+    }
+    std::string host = (e == std::string::npos) ? url.substr(s) : url.substr(s, e - s);
+    return to_low(host);
+}
+
+static std::string favicon_cache_path_for_host(const std::string & host)
+{
+    if (host.empty()) return {};
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : host) {
+        h ^= (uint64_t) c;
+        h *= 1099511628211ULL;
+    }
+    char hex[32];
+    std::snprintf(hex, sizeof(hex), "%016llx.png", (unsigned long long) h);
+    return shelf_root_dir() + "/data/web/favicons/" + hex;
+}
+
+static bool save_favicon_png48(const decoded_image & src, const std::string & dst_path)
+{
+    if (src.width <= 0 || src.height <= 0 || src.rgba.empty() || dst_path.empty()) return false;
+    const int kSz = 48;
+    std::vector<uint8_t> out(kSz * kSz * 4u, 0);
+    /* Bilinear resample to 48x48 */
+    for (int y = 0; y < kSz; ++y) {
+        float fy = ((float) y + 0.5f) * (float) src.height / (float) kSz - 0.5f;
+        int y0 = std::clamp((int) std::floor(fy), 0, src.height - 1);
+        int y1 = std::min(src.height - 1, y0 + 1);
+        float wy = std::clamp(fy - (float) y0, 0.0f, 1.0f);
+        for (int x = 0; x < kSz; ++x) {
+            float fx = ((float) x + 0.5f) * (float) src.width / (float) kSz - 0.5f;
+            int x0 = std::clamp((int) std::floor(fx), 0, src.width - 1);
+            int x1 = std::min(src.width - 1, x0 + 1);
+            float wx = std::clamp(fx - (float) x0, 0.0f, 1.0f);
+            const uint8_t * p00 = &src.rgba[((size_t) y0 * src.width + x0) * 4u];
+            const uint8_t * p10 = &src.rgba[((size_t) y0 * src.width + x1) * 4u];
+            const uint8_t * p01 = &src.rgba[((size_t) y1 * src.width + x0) * 4u];
+            const uint8_t * p11 = &src.rgba[((size_t) y1 * src.width + x1) * 4u];
+            uint8_t * dp = &out[((size_t) y * kSz + x) * 4u];
+            for (int c = 0; c < 4; ++c) {
+                float v0 = p00[c] * (1.0f - wx) + p10[c] * wx;
+                float v1 = p01[c] * (1.0f - wx) + p11[c] * wx;
+                int v = (int) std::lround(v0 * (1.0f - wy) + v1 * wy);
+                dp[c] = (uint8_t) std::clamp(v, 0, 255);
+            }
+        }
+    }
+
+    std::string root = shelf_root_dir();
+    mkdir((root + "/data").c_str(), 0755);
+    mkdir((root + "/data/web").c_str(), 0755);
+    mkdir((root + "/data/web/favicons").c_str(), 0755);
+
+    std::string tmp = dst_path + ".tmp";
+    png_image pi;
+    std::memset(&pi, 0, sizeof(pi));
+    pi.version = PNG_IMAGE_VERSION;
+    pi.width = kSz;
+    pi.height = kSz;
+    pi.format = PNG_FORMAT_RGBA;
+    if (!png_image_write_to_file(&pi, tmp.c_str(), 0, out.data(), kSz * 4, nullptr)) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    if (rename(tmp.c_str(), dst_path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
 }
 
 /* ==================== HTTP/HTTPS Fetcher (Keep-Alive libcurl + mbedTLS) ==================== */
@@ -427,6 +642,41 @@ static int curl_xfer_cb(void * ud, curl_off_t dltotal, curl_off_t dlnow,
     return 0;
 }
 
+static const char * build_accept_language_hdr()
+{
+    const char * l = shelf_ui_lang();
+    if (!l || !l[0] || std::strncmp(l, "zh-CN", 5) == 0)
+        return "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "zh-TW", 5) == 0 || std::strncmp(l, "zh-HK", 5) == 0)
+        return "Accept-Language: zh-TW,zh;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "ja", 2) == 0)
+        return "Accept-Language: ja-JP,ja;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "ko", 2) == 0)
+        return "Accept-Language: ko-KR,ko;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "fr", 2) == 0)
+        return "Accept-Language: fr-FR,fr;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "de", 2) == 0)
+        return "Accept-Language: de-DE,de;q=0.9,en;q=0.8";
+    if (std::strncmp(l, "ru", 2) == 0)
+        return "Accept-Language: ru-RU,ru;q=0.9,en;q=0.8";
+    return "Accept-Language: en-US,en;q=0.9";
+}
+
+static bool is_baike_desktop_url(const std::string & url, std::string & wap_out)
+{
+    const std::string p1 = "https://baike.baidu.com/";
+    const std::string p2 = "http://baike.baidu.com/";
+    if (url.rfind(p1, 0) == 0) {
+        wap_out = "https://wapbaike.baidu.com/" + url.substr(p1.size());
+        return true;
+    }
+    if (url.rfind(p2, 0) == 0) {
+        wap_out = "https://wapbaike.baidu.com/" + url.substr(p2.size());
+        return true;
+    }
+    return false;
+}
+
 static http_response http_fetch_with_handle(CURL * reuse_handle,
                                             const std::string & url,
                                             size_t max_bytes,
@@ -464,15 +714,16 @@ static http_response http_fetch_with_handle(CURL * reuse_handle,
 
     static const std::string kCaBundle = find_ca_bundle();
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT,
-                     "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 "
-                     "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+    /* Clean lightweight mobile UA so search engines (e.g. Bing) return full SSR HTML
+     * with complete results, related searches & pagination instead of JS infinite-scroll. */
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Linux; Mobile) AriaWeb/1.0");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 6L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_sec);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(curl, CURLOPT_COOKIEFILE, "");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, (cancel || progress) ? 0L : 1L);
@@ -488,7 +739,8 @@ static http_response http_fetch_with_handle(CURL * reuse_handle,
     }
 
     struct curl_slist * hdrs = nullptr;
-    hdrs = curl_slist_append(hdrs, "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8");
+    hdrs = curl_slist_append(hdrs, "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+    hdrs = curl_slist_append(hdrs, build_accept_language_hdr());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
 
     CURLcode rc = curl_easy_perform(curl);
@@ -1063,8 +1315,12 @@ public:
     /* Settings */
     bool js_enabled = true;
     bool reader_mode = false;
+    bool lite_mode = false;
     bool reader_recommended = false;
+    bool dark_mode = false;
+    bool showing_error = false;
     int zoom_pct = 100;
+    uint64_t css_deadline_ms = 0;
 
     /* Current document state */
     std::string cur_url;
@@ -1085,7 +1341,7 @@ public:
     std::vector<std::unique_ptr<web_font_handle>> font_pool;
 
     /* Image registry (image_id -> URL) & 4 MB LRU cache */
-    static constexpr size_t kMaxImgCacheBytes = 4u * 1024u * 1024u;
+    static constexpr size_t kMaxImgCacheBytes = 3u * 1024u * 1024u;
     std::vector<std::string> id_to_img_url; /* index 0 unused; id = 1..N */
     std::unordered_map<std::string, litehtml::uint_ptr> img_url_to_id;
     std::list<std::string> img_lru;
@@ -1121,10 +1377,19 @@ public:
     std::string pending_nav_url;
     uint64_t pending_nav_id = 0;
     std::deque<std::string> pending_img_urls;
+    struct favicon_job {
+        std::string host;
+        std::string url_primary;
+        std::string url_fallback;
+        std::string cache_path;
+    };
+    std::deque<favicon_job> pending_favicon_jobs;
+    std::set<std::string> favicon_tried_hosts;
 
     std::mutex done_mtx;
     std::vector<fetch_job_result> done_fetches;
     std::vector<image_job_result> done_images;
+    std::vector<std::string> done_favicons;
 
     /* QuickJS runtime (per-document sandbox) */
     JSRuntime * js_rt = nullptr;
@@ -1191,11 +1456,14 @@ public:
             std::string nav_u;
             uint64_t nav_i = 0;
             std::string img_u;
+            favicon_job fav_j;
+            bool has_fav = false;
 
             {
                 std::unique_lock<std::mutex> lk(net_mtx);
                 net_cv.wait(lk, [this]() {
-                    return net_quit || !pending_nav_url.empty() || !pending_img_urls.empty();
+                    return net_quit || !pending_nav_url.empty() || !pending_img_urls.empty() ||
+                           !pending_favicon_jobs.empty();
                 });
                 if (net_quit) break;
                 if (!pending_nav_url.empty()) {
@@ -1205,12 +1473,23 @@ public:
                 } else if (!pending_img_urls.empty()) {
                     img_u = std::move(pending_img_urls.front());
                     pending_img_urls.pop_front();
+                } else if (!pending_favicon_jobs.empty()) {
+                    fav_j = std::move(pending_favicon_jobs.front());
+                    pending_favicon_jobs.pop_front();
+                    has_fav = true;
                 }
             }
 
             if (!nav_u.empty()) {
                 load_progress.store(15);
-                http_response r = http_fetch_with_handle(worker_curl, nav_u, 768 * 1024, 18,
+                /* Baidu Baike desktop URL (baike.baidu.com/item/...) returns a JS-only React SPA shell
+                 * or 403 WAF; wapbaike.baidu.com/item/... serves full SSR HTML for the exact same entry! */
+                std::string fetch_u = nav_u;
+                std::string wap_u;
+                if (is_baike_desktop_url(nav_u, wap_u)) {
+                    fetch_u = wap_u;
+                }
+                http_response r = http_fetch_with_handle(worker_curl, fetch_u, 768 * 1024, 18,
                                                          &nav_cancel, &load_progress);
                 if (nav_i == nav_gen.load() && !nav_cancel.load()) {
                     fetch_job_result fr;
@@ -1231,6 +1510,25 @@ public:
                 }
                 std::lock_guard<std::mutex> dlk(done_mtx);
                 done_images.push_back(std::move(ir));
+            } else if (has_fav) {
+                decoded_image di;
+                bool ok = false;
+                if (!fav_j.url_primary.empty()) {
+                    http_response r = http_fetch_with_handle(worker_curl, fav_j.url_primary, 256 * 1024, 5);
+                    if (r.ok && !r.body.empty()) {
+                        ok = decode_image_bytes((const uint8_t *) r.body.data(), r.body.size(), di);
+                    }
+                }
+                if (!ok && !fav_j.url_fallback.empty() && fav_j.url_fallback != fav_j.url_primary) {
+                    http_response r = http_fetch_with_handle(worker_curl, fav_j.url_fallback, 256 * 1024, 5);
+                    if (r.ok && !r.body.empty()) {
+                        ok = decode_image_bytes((const uint8_t *) r.body.data(), r.body.size(), di);
+                    }
+                }
+                if (ok && save_favicon_png48(di, fav_j.cache_path)) {
+                    std::lock_guard<std::mutex> dlk(done_mtx);
+                    done_favicons.push_back(std::move(fav_j.host));
+                }
             }
         }
         if (worker_curl) curl_easy_cleanup(worker_curl);
@@ -1472,19 +1770,102 @@ public:
 
     void create_litehtml_doc(const std::string & html_str, bool reset_scroll)
     {
+        /* CRITICAL for 64MB RAM: destroy previous LiteHTML DOM + CSS tree BEFORE
+         * parsing the new document so two full DOM trees NEVER coexist in RAM! */
+        doc.reset();
         font_pool.clear();
         sid_to_el.clear();
         css_fetch_count = 0;
         css_page_bytes = 0;
+        css_deadline_ms = web_mono_ms() + 2500ull;
+        /* Trim decoded image cache before heavy CSS/DOM allocation */
+        while (img_cache_bytes > 1024u * 1024u && !img_lru.empty()) {
+            std::string oldest = img_lru.back();
+            img_lru.pop_back();
+            auto oit = img_cache.find(oldest);
+            if (oit != img_cache.end()) {
+                img_cache_bytes -= oit->second.bytes;
+                img_cache.erase(oit);
+            }
+        }
 
-        /* Keep user CSS minimal so webpage stylesheets (Bing/Google/Wikipedia) win! */
-        static const char * kNormalUserCss =
-            "img{max-width:100%;height:auto;}"
-            "script,style,noscript,template{display:none;}";
-        const char * ucss = reader_mode ? "script,style,noscript,template{display:none;}" : kNormalUserCss;
+        /* Keep user CSS minimal so webpage stylesheets win.
+         * Also polyfill mobile rem root font-size (e.g. Baidu Baike / flexible.js)
+         * when the page bootstraps documentElement.style.fontSize in JS! */
+        std::string ucss_str;
+        if (reader_mode || lite_mode || showing_error) {
+            ucss_str = "script,style,noscript,template{display:none;}";
+        } else {
+            ucss_str = "img,svg{max-width:100%;height:auto;}"
+                       "script,style,noscript,template{display:none;}";
+            if (html_str.find("documentElement.style.fontSize") != std::string::npos ||
+                html_str.find("setRootFontSize") != std::string::npos) {
+                int root_px = 100;
+                size_t dw_pos = html_str.find("designWidth");
+                size_t bf_pos = html_str.find("baseFontSize");
+                if (dw_pos != std::string::npos && bf_pos != std::string::npos) {
+                    int dw = 0, bf = 0;
+                    const char * p1 = html_str.c_str() + dw_pos;
+                    while (*p1 && !std::isdigit((unsigned char) *p1)) p1++;
+                    if (*p1) dw = std::atoi(p1);
+                    const char * p2 = html_str.c_str() + bf_pos;
+                    while (*p2 && !std::isdigit((unsigned char) *p2)) p2++;
+                    if (*p2) bf = std::atoi(p2);
+                    if (dw >= 300 && dw <= 1080 && bf >= 10 && bf <= 200) {
+                        root_px = std::clamp((view_w * bf) / dw, 36, 120);
+                    }
+                } else if (html_str.find("/ 10") != std::string::npos ||
+                           html_str.find("/10") != std::string::npos) {
+                    root_px = view_w / 10; /* classic lib-flexible (48px on 480w) */
+                }
+                char rem_css[64];
+                std::snprintf(rem_css, sizeof(rem_css), "html{font-size:%dpx;}", root_px);
+                ucss_str = std::string(rem_css) + ucss_str;
+            }
+            /* Fit Bing SSR search pages cleanly into 480px mobile viewport without right clipping */
+            if (cur_url.find("bing.com/search") != std::string::npos) {
+                ucss_str +=
+                    "html,body{max-width:480px!important;overflow-x:hidden!important;margin:0!important;}"
+                    "#b_header{max-width:480px!important;padding:6px 8px!important;}"
+                    "#b_header .b_searchboxForm{max-width:448px!important;width:auto!important;margin-left:0!important;}"
+                    "#b_header .b_searchbox{width:330px!important;max-width:330px!important;}"
+                    "#b_content{width:480px!important;max-width:480px!important;min-width:0!important;padding:8px 12px!important;margin:0!important;}"
+                    "#b_results{width:456px!important;max-width:456px!important;margin:0!important;padding:0!important;}"
+                    "#b_results>li,#b_results .b_algo,#b_results .b_ans,#b_results .b_rs{width:456px!important;max-width:456px!important;box-sizing:border-box!important;}"
+                    "#b_context,.b_ad,.sb_feedback,.b_scopebar li:nth-child(n+6){display:none!important;}"
+                    ".b_pag ul{display:flex!important;flex-wrap:wrap!important;padding:8px 0!important;}"
+                    ".b_pag li{margin-right:10px!important;}"
+                    ".b_pag a{padding:6px 12px!important;font-size:16px!important;}";
+            }
+        }
 
-        doc = litehtml::document::createFromString(
-            html_str, this, litehtml::master_css, ucss);
+        try {
+            doc = litehtml::document::createFromString(
+                html_str, this, litehtml::master_css, ucss_str.c_str());
+        } catch (const std::bad_alloc &) {
+            doc.reset();
+            font_pool.clear();
+            sid_to_el.clear();
+            css_cache.clear();
+            css_cache_bytes = 0;
+            shelf_log("shelf-web: OOM during DOM parse (len=%zu, reader=%d)",
+                      html_str.size(), (int) reader_mode);
+            if (!reader_mode && !raw_html.empty()) {
+                reader_mode = true;
+                shelf_reader_result rr = shelf_web_reader_extract(
+                    raw_html, cur_url, true, dark_mode,
+                    TR("页面占用内存过高，已自动切换为阅读模式。"));
+                if (!rr.html.empty()) {
+                    try {
+                        doc = litehtml::document::createFromString(
+                            rr.html, this, litehtml::master_css,
+                            "script,style,noscript,template{display:none;}");
+                    } catch (const std::bad_alloc &) {
+                        doc.reset();
+                    }
+                }
+            }
+        }
         if (doc && doc->root() && dom_tree_active) index_sids(doc->root(), 0);
         if (reset_scroll) { scroll_x = 0; scroll_y = 0; }
         relayout_and_render();
@@ -2203,8 +2584,75 @@ public:
 
     /* -------- Document Loading & Layout -------- */
 
+    void queue_favicon_fetch(const std::string & page_url, const std::string & href)
+    {
+        std::string host = extract_host_only(page_url);
+        if (host.empty()) return;
+        std::string path = favicon_cache_path_for_host(host);
+        if (path.empty() || access(path.c_str(), R_OK) == 0) return;
+        if (favicon_tried_hosts.count(host)) return;
+        favicon_tried_hosts.insert(host);
+
+        size_t sp = page_url.find("://");
+        std::string scheme = (sp != std::string::npos) ? page_url.substr(0, sp) : "https";
+        favicon_job j;
+        j.host = host;
+        j.url_fallback = scheme + "://" + host + "/favicon.ico";
+        j.url_primary = href.empty() ? j.url_fallback : resolve_url(page_url, href);
+        j.cache_path = path;
+
+        {
+            std::lock_guard<std::mutex> lk(net_mtx);
+            if (pending_favicon_jobs.size() < 12) {
+                pending_favicon_jobs.push_back(std::move(j));
+            }
+        }
+        net_cv.notify_all();
+    }
+
+    std::string build_oversized_guard_html(int total_nodes, size_t html_bytes)
+    {
+        const char * c_bg   = dark_mode ? "#141218" : "#FFFFFF";
+        const char * c_card = dark_mode ? "#24212B" : "#F3EDF7";
+        const char * c_ink  = dark_mode ? "#E8E2EC" : "#1D1B20";
+        const char * c_mut  = dark_mode ? "#AEA7B8" : "#49454F";
+        const char * c_pri  = dark_mode ? "#8E74D1" : "#67508C";
+        const char * c_sec  = dark_mode ? "#2D2938" : "#E8DEF8";
+
+        char detail[320];
+        std::snprintf(detail, sizeof(detail),
+                      TR("检测到约 %d 个页面元素（%.0f KB），超出设备完整排版限制，已主动拦截以防止卡顿或影响后台播放。"),
+                      total_nodes, (double) html_bytes / 1024.0);
+
+        std::ostringstream h;
+        h << "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+          << "<style>"
+          << "html,body{margin:0;padding:0;background:" << c_bg << ";color:" << c_ink << ";font-size:16px;}"
+          << ".wrap{padding:36px 22px 44px 22px;}"
+          << ".card{background:" << c_card << ";border-radius:24px;padding:24px 22px;}"
+          << "h2{margin:0 0 12px 0;font-size:22px;line-height:1.35;color:" << c_ink << ";}"
+          << "p{margin:0 0 14px 0;font-size:15px;line-height:1.62;color:" << c_mut << ";}"
+          << ".url{font-size:12px;color:" << c_mut << ";margin:0 0 22px 0;word-break:break-all;}"
+          << ".btn-pri{display:block;text-align:center;padding:14px 18px;border-radius:24px;"
+             "background:" << c_pri << ";color:#FFFFFF;text-decoration:none;font-size:17px;margin-bottom:12px;}"
+          << ".btn-sec{display:block;text-align:center;padding:14px 18px;border-radius:24px;"
+             "background:" << c_sec << ";color:" << c_ink << ";text-decoration:none;font-size:17px;}"
+          << "</style></head><body><div class=\"wrap\"><div class=\"card\">"
+          << "<h2>" << TR("该网页过大，Aria Web 无法完整加载") << "</h2>"
+          << "<p>" << detail << "</p>"
+          << "<div class=\"url\">" << cur_url << "</div>"
+          << "<a class=\"btn-pri\" href=\"ariaweb://lite\">" << TR("极简文字模式浏览") << "</a>"
+          << "<a class=\"btn-sec\" href=\"ariaweb://back\">" << TR("返回上一页") << "</a>"
+          << "</div></div></body></html>";
+        return h.str();
+    }
+
     void build_document_from_raw(bool reset_scroll)
     {
+        /* Free previous LiteHTML DOM BEFORE Gumbo parses the new page so both
+         * trees never coexist in 64MB RAM. */
+        doc.reset();
+        sid_to_el.clear();
         destroy_js();
         font_pool.clear();
         dom_patches.clear();
@@ -2213,9 +2661,44 @@ public:
         dom_tree_active = false;
         next_sid = 1;
 
-        shelf_reader_result rr = shelf_web_reader_extract(raw_html, cur_url, reader_mode);
+        if (lite_mode) {
+            showing_error = false;
+            std::string lite_html = shelf_web_extract_lite_html(
+                raw_html, cur_url, dark_mode, TR("极简文字模式"), TR("返回上一页"));
+            create_litehtml_doc(lite_html, reset_scroll);
+            if (cbs.on_state_change) cbs.on_state_change(cbs.user_data);
+            return;
+        }
+
+        shelf_reader_result rr = shelf_web_reader_extract(
+            raw_html, cur_url, reader_mode || raw_html.size() > 140 * 1024, dark_mode,
+            TR("未在此页面检测到长正文内容，可点击顶部阅读按钮切回原网页。"));
         reader_recommended = rr.recommended;
         if (!rr.title.empty()) cur_title = rr.title;
+        if (!showing_error) {
+            queue_favicon_fetch(cur_url, rr.favicon_href);
+        }
+
+        /* Pre-parse DOM complexity gate: protect 64MB RAM & background audio from
+         * heavy PC portals (e.g. 4000+ DOM nodes) BEFORE LiteHTML allocates. */
+        if (!reader_mode && !showing_error) {
+            bool ultra_heavy = (rr.total_nodes > 3600 || raw_html.size() > 420 * 1024);
+            bool medium_article = (!ultra_heavy && rr.total_nodes > 2200 &&
+                                   rr.recommended && rr.extracted && !rr.html.empty());
+            if (medium_article) {
+                shelf_log("shelf-web: auto reader mode (nodes=%d len=%zu)",
+                          rr.total_nodes, raw_html.size());
+                reader_mode = true;
+            } else if (ultra_heavy) {
+                shelf_log("shelf-web: blocked oversized page (nodes=%d len=%zu url=%s)",
+                          rr.total_nodes, raw_html.size(), cur_url.c_str());
+                showing_error = true;
+                std::string guard = build_oversized_guard_html(rr.total_nodes, raw_html.size());
+                create_litehtml_doc(guard, reset_scroll);
+                if (cbs.on_state_change) cbs.on_state_change(cbs.user_data);
+                return;
+            }
+        }
 
         const std::string & html_to_use = (reader_mode && !rr.html.empty()) ? rr.html : raw_html;
 
@@ -2252,9 +2735,11 @@ public:
             fb_dirty = true;
             return;
         }
-        int layout_w = (view_w * 100) / std::max(50, zoom_pct);
-        if (layout_w < 240) layout_w = 240;
-        doc->render(litehtml::pixel_t(layout_w));
+        /* Font sizes are already scaled by zoom_pct in create_font() while the
+         * rasterizer draws 1:1 in viewport pixels, so always lay out to full
+         * view_w (480px) to reflow text across the entire screen without leaving
+         * empty space on the right when zoomed in. */
+        doc->render(litehtml::pixel_t(view_w));
         content_w = std::max(view_w, (int) doc->width());
         content_h = std::max(view_h, (int) doc->height());
         if (content_w > view_w + 180) reader_recommended = true;
@@ -2273,7 +2758,8 @@ public:
     void render_now()
     {
         rast.reset_clip();
-        rast.clear(0xFF, 0xFF, 0xFF);
+        if (dark_mode && (reader_mode || lite_mode || showing_error)) rast.clear(0x14, 0x12, 0x18);
+        else rast.clear(0xFF, 0xFF, 0xFF);
         if (doc) {
             litehtml::position clip(0, 0, view_w, view_h);
             doc->draw(0, litehtml::pixel_t(-scroll_x), litehtml::pixel_t(-scroll_y), &clip);
@@ -2290,6 +2776,7 @@ public:
             return;
         }
 
+        lite_mode = false;
         cur_url = url;
         status_text = "正在连接...";
         is_loading.store(true);
@@ -2324,6 +2811,7 @@ public:
         ++nav_gen;
         is_loading.store(false);
         load_progress.store(100);
+        showing_error = false;
         cur_url = base_url;
         cur_title.clear();
         raw_html = html;
@@ -2333,10 +2821,20 @@ public:
 
     void set_reader_mode(bool on)
     {
-        if (reader_mode == on) return;
+        if (reader_mode == on && !lite_mode) return;
+        lite_mode = false;
+        showing_error = false;
         reader_mode = on;
         if (!raw_html.empty()) build_document_from_raw(true);
         else if (cbs.on_state_change) cbs.on_state_change(cbs.user_data);
+    }
+
+    void set_dark_mode(bool on)
+    {
+        if (dark_mode == on) return;
+        dark_mode = on;
+        if ((reader_mode || lite_mode || showing_error) && !raw_html.empty())
+            build_document_from_raw(false);
     }
 
     bool poll()
@@ -2344,10 +2842,12 @@ public:
         bool changed = false;
         std::vector<fetch_job_result> fetches;
         std::vector<image_job_result> images;
+        std::vector<std::string> favs;
         {
             std::lock_guard<std::mutex> lk(done_mtx);
             fetches.swap(done_fetches);
             images.swap(done_images);
+            favs.swap(done_favicons);
         }
 
         for (auto & fr : fetches) {
@@ -2356,25 +2856,38 @@ public:
             load_progress.store(100);
             cur_url = fr.url;
             if (fr.ok) {
+                showing_error = false;
                 raw_html = std::move(fr.html);
                 status_text.clear();
                 cur_title.clear();
                 build_document_from_raw(true);
             } else {
+                showing_error = true;
                 status_text = fr.error;
+                const char * ebg   = dark_mode ? "#141318" : "#FAF8FF";
+                const char * ecard = dark_mode ? "#1E1C26" : "#FFFFFF";
+                const char * ebdr  = dark_mode ? "#312D3C" : "#E7E0EC";
+                const char * eerr  = dark_mode ? "#F2B8B5" : "#B3261E";
+                const char * eink  = dark_mode ? "#E6E1E5" : "#49454F";
+                const char * emut  = dark_mode ? "#A69FB2" : "#79747E";
                 std::ostringstream err_html;
                 err_html << "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-                         << "<style>body{margin:0;padding:28px 20px;background:#FAF8FF;color:#1D1B20;font-size:16px;}"
-                         << ".card{background:#FFFFFF;border-radius:20px;padding:22px;border:1px solid #E7E0EC;}"
-                         << "h2{color:#B3261E;margin:0 0 10px 0;font-size:20px;}"
-                         << "p{color:#49454F;line-height:1.6;margin:6px 0;}</style></head><body>"
-                         << "<div class=\"card\"><h2>页面加载失败</h2><p>" << fr.error
-                         << "</p><p style=\"font-size:13px;color:#79747E;\">" << cur_url
+                         << "<style>body{margin:0;padding:28px 20px;background:" << ebg << ";color:" << eink << ";font-size:16px;}"
+                         << ".card{background:" << ecard << ";border-radius:20px;padding:22px;border:1px solid " << ebdr << ";}"
+                         << "h2{color:" << eerr << ";margin:0 0 10px 0;font-size:20px;}"
+                         << "p{color:" << eink << ";line-height:1.6;margin:6px 0;}</style></head><body>"
+                         << "<div class=\"card\"><h2>" << TR("页面加载失败") << "</h2><p>" << fr.error
+                         << "</p><p style=\"font-size:13px;color:" << emut << ";\">" << cur_url
                          << "</p></div></body></html>";
                 raw_html = err_html.str();
-                cur_title = "加载失败";
+                cur_title = TR("加载失败");
                 build_document_from_raw(true);
             }
+            changed = true;
+        }
+
+        for (auto & fh : favs) {
+            if (cbs.on_favicon_ready) cbs.on_favicon_ready(fh.c_str(), cbs.user_data);
             changed = true;
         }
 
@@ -2834,7 +3347,32 @@ public:
 
     void on_anchor_click(const char * url, const litehtml::element::ptr &) override
     {
-        if (url && url[0]) load_url(resolve_url(cur_url, url));
+        if (!url || !url[0]) return;
+        if (std::strcmp(url, "ariaweb://lite") == 0) {
+            lite_mode = true;
+            showing_error = false;
+            if (!raw_html.empty()) build_document_from_raw(true);
+            return;
+        }
+        if (std::strcmp(url, "ariaweb://back") == 0) {
+            if (history_idx > 0) {
+                history_idx--;
+                load_url(history[(size_t) history_idx], false);
+            } else {
+                lite_mode = false;
+                showing_error = false;
+                history.clear();
+                history_idx = -1;
+                cur_url.clear();
+                cur_title.clear();
+                raw_html.clear();
+                doc.reset();
+                render_now();
+                if (cbs.on_state_change) cbs.on_state_change(cbs.user_data);
+            }
+            return;
+        }
+        load_url(resolve_url(cur_url, url));
     }
 
     void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
@@ -2882,10 +3420,12 @@ public:
         }
     }
 
-    /* Full external CSS loader with Keep-Alive connection reuse & 280 KB page budget! */
+    /* Full external CSS loader with Keep-Alive connection reuse, 200 KB budget & 2.5 s total cap! */
     void import_css(std::string & text, const std::string & url, std::string & baseurl) override
     {
-        if (reader_mode || css_fetch_count >= 60 || css_page_bytes >= 280 * 1024) return;
+        if (reader_mode || lite_mode || showing_error ||
+            css_fetch_count >= 20 || css_page_bytes >= 200 * 1024) return;
+        if (css_deadline_ms && web_mono_ms() >= css_deadline_ms) return;
         std::string b = baseurl.empty() ? cur_url : baseurl;
         std::string full = resolve_url(b, url);
         if (full.rfind("http://", 0) != 0 && full.rfind("https://", 0) != 0 &&
@@ -2902,11 +3442,11 @@ public:
             return;
         }
 
-        http_response r = http_fetch_with_handle(css_curl, full, 96 * 1024, 5);
+        http_response r = http_fetch_with_handle(css_curl, full, 160 * 1024, 2);
         if (r.ok && !r.body.empty()) {
             css_page_bytes += r.body.size();
-            /* Keep CSS cache bounded under 512 KB total across session */
-            if (css_cache_bytes + r.body.size() > 512 * 1024) {
+            /* Keep CSS cache bounded under 384 KB total across session */
+            if (css_cache_bytes + r.body.size() > 384 * 1024) {
                 css_cache.clear();
                 css_cache_bytes = 0;
             }
@@ -3035,6 +3575,69 @@ bool shelf_webview_get_reader_mode(const shelf_webview_t * wv)
 bool shelf_webview_reader_recommended(const shelf_webview_t * wv)
 {
     return (wv && wv->eng) ? wv->eng->reader_recommended : false;
+}
+
+void shelf_webview_set_dark_mode(shelf_webview_t * wv, bool dark)
+{
+    if (wv && wv->eng) wv->eng->set_dark_mode(dark);
+}
+
+void shelf_webview_prefetch_favicon(shelf_webview_t * wv, const char * url)
+{
+    if (!wv || !wv->eng || !url || !url[0]) return;
+    wv->eng->queue_favicon_fetch(url, "");
+}
+
+bool shelf_webview_load_favicon_bgra(const char * url, uint8_t * out_bgra, int size)
+{
+    if (!url || !url[0] || !out_bgra || size <= 0 || size > 96) return false;
+    std::string host = extract_host_only(url);
+    if (host.empty()) return false;
+    std::string path = favicon_cache_path_for_host(host);
+    if (path.empty() || access(path.c_str(), R_OK) != 0) return false;
+
+    png_image pi;
+    std::memset(&pi, 0, sizeof(pi));
+    pi.version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_file(&pi, path.c_str())) return false;
+    if (pi.width == 0 || pi.height == 0 || pi.width > 256 || pi.height > 256) {
+        png_image_free(&pi);
+        return false;
+    }
+    pi.format = PNG_FORMAT_BGRA;
+    std::vector<uint8_t> buf(PNG_IMAGE_SIZE(pi));
+    if (!png_image_finish_read(&pi, nullptr, buf.data(), 0, nullptr)) {
+        png_image_free(&pi);
+        return false;
+    }
+    int sw = (int) pi.width, sh = (int) pi.height;
+    if (sw == size && sh == size) {
+        std::memcpy(out_bgra, buf.data(), (size_t) size * size * 4u);
+        return true;
+    }
+    for (int y = 0; y < size; ++y) {
+        float fy = ((float) y + 0.5f) * (float) sh / (float) size - 0.5f;
+        int y0 = std::clamp((int) std::floor(fy), 0, sh - 1);
+        int y1 = std::min(sh - 1, y0 + 1);
+        float wy = std::clamp(fy - (float) y0, 0.0f, 1.0f);
+        for (int x = 0; x < size; ++x) {
+            float fx = ((float) x + 0.5f) * (float) sw / (float) size - 0.5f;
+            int x0 = std::clamp((int) std::floor(fx), 0, sw - 1);
+            int x1 = std::min(sw - 1, x0 + 1);
+            float wx = std::clamp(fx - (float) x0, 0.0f, 1.0f);
+            const uint8_t * p00 = &buf[((size_t) y0 * sw + x0) * 4u];
+            const uint8_t * p10 = &buf[((size_t) y0 * sw + x1) * 4u];
+            const uint8_t * p01 = &buf[((size_t) y1 * sw + x0) * 4u];
+            const uint8_t * p11 = &buf[((size_t) y1 * sw + x1) * 4u];
+            uint8_t * dp = &out_bgra[((size_t) y * size + x) * 4u];
+            for (int c = 0; c < 4; ++c) {
+                float v0 = p00[c] * (1.0f - wx) + p10[c] * wx;
+                float v1 = p01[c] * (1.0f - wx) + p11[c] * wx;
+                dp[c] = (uint8_t) std::clamp((int) std::lround(v0 * (1.0f - wy) + v1 * wy), 0, 255);
+            }
+        }
+    }
+    return true;
 }
 
 void shelf_webview_set_zoom(shelf_webview_t * wv, int pct)

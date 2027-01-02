@@ -2351,15 +2351,14 @@ static void gallery_fill_wall_indices(void)
 static void gallery_build_wall(void)
 {
     g_title = NULL;
-    int grid_y = 0;
+    int tile_y0 = 0;
+    gallery_fill_wall_indices();
+    gallery_create_grid(0);
+
     if (g_view == GALLERY_VIEW_FOLDER) {
-        lv_obj_t * back = g_obj(g_content, 8, 84, 48, 48);
-        lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        light_surface(back, LIGHT_SURFACE, 24);
-        lv_obj_add_event_cb(back, gallery_back_cb, LV_EVENT_SHORT_CLICKED, NULL);
-        light_icon(back, "arrow_back", 12, 12, 24);
-        lv_obj_t * t = lv_label_create(g_content);
+        /* Keep folder title inside g_grid so it scrolls naturally with the photos;
+         * only the floating circular back button stays pinned on g_content. */
+        lv_obj_t * t = lv_label_create(g_grid);
         const char * name = (g_view_folder >= 0 && g_view_folder < g_folder_count)
                                 ? g_folders[g_view_folder].name : "";
         lv_label_set_text(t, name);
@@ -2369,33 +2368,42 @@ static void gallery_build_wall(void)
         lv_obj_set_pos(t, 72, 78);
         lv_obj_set_size(t, 392, 64);
         g_title = t;
-        grid_y = 180;
+        tile_y0 = 180;
     }
-    gallery_fill_wall_indices();
-    gallery_create_grid(grid_y);
+
     if (g_wall_count == 0) {
         gallery_add_empty("这里还没有图片");
-        return;
+    } else {
+        for (int i = 0; i < g_wall_count; i++) {
+            int item_index = g_wall_indices[i];
+            gallery_item_t * it = &g_items[item_index];
+            int col = i % WALL_COLS;
+            int row = i / WALL_COLS;
+            lv_obj_t * tile = g_obj(g_grid, WALL_X + col * (WALL_TILE + WALL_GAP),
+                                    tile_y0 + row * (WALL_TILE + WALL_GAP),
+                                    WALL_TILE, WALL_TILE);
+            lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_clear_flag(tile, LV_OBJ_FLAG_GESTURE_BUBBLE);
+            light_surface(tile, LIGHT_SURFACE, 0);
+            lv_obj_add_event_cb(tile, tile_clicked_cb, LV_EVENT_SHORT_CLICKED,
+                                (void *) (intptr_t) i);
+            gallery_bind_item(it, tile, 0, 0, WALL_TILE, WALL_TILE);
+        }
+        int rows = (g_wall_count + WALL_COLS - 1) / WALL_COLS;
+        lv_obj_t * spacer = g_obj(g_grid, 0,
+                                  tile_y0 + rows * (WALL_TILE + WALL_GAP) + 4, 1, 120);
+        lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
     }
-    for (int i = 0; i < g_wall_count; i++) {
-        int item_index = g_wall_indices[i];
-        gallery_item_t * it = &g_items[item_index];
-        int col = i % WALL_COLS;
-        int row = i / WALL_COLS;
-        lv_obj_t * tile = g_obj(g_grid, WALL_X + col * (WALL_TILE + WALL_GAP),
-                                row * (WALL_TILE + WALL_GAP),
-                                WALL_TILE, WALL_TILE);
-        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(tile, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        light_surface(tile, LIGHT_SURFACE, 0);
-        lv_obj_add_event_cb(tile, tile_clicked_cb, LV_EVENT_SHORT_CLICKED,
-                            (void *) (intptr_t) i);
-        gallery_bind_item(it, tile, 0, 0, WALL_TILE, WALL_TILE);
+
+    if (g_view == GALLERY_VIEW_FOLDER) {
+        lv_obj_t * back = g_obj(g_content, 8, 84, 48, 48);
+        lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(back, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        light_surface(back, LIGHT_SURFACE, 24);
+        lv_obj_set_style_bg_color(back, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+        lv_obj_add_event_cb(back, gallery_back_cb, LV_EVENT_SHORT_CLICKED, NULL);
+        light_icon(back, "arrow_back", 12, 12, 24);
     }
-    int rows = (g_wall_count + WALL_COLS - 1) / WALL_COLS;
-    lv_obj_t * spacer = g_obj(g_grid, 0,
-                              rows * (WALL_TILE + WALL_GAP) + 4, 1, 120);
-    lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
 }
 
 static void gallery_build_settings(void)

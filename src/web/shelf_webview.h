@@ -19,6 +19,7 @@ typedef struct {
     void (*on_input_focus)(const char * initial_val, const char * placeholder,
                            bool is_password, void * ud);
     void (*on_state_change)(void * ud);
+    void (*on_favicon_ready)(const char * host, void * ud);
     void * user_data;
 } shelf_webview_callbacks_t;
 
@@ -32,6 +33,9 @@ bool shelf_webview_get_js_enabled(const shelf_webview_t * wv);
 void shelf_webview_set_reader_mode(shelf_webview_t * wv, bool enabled);
 bool shelf_webview_get_reader_mode(const shelf_webview_t * wv);
 bool shelf_webview_reader_recommended(const shelf_webview_t * wv);
+void shelf_webview_set_dark_mode(shelf_webview_t * wv, bool dark);
+void shelf_webview_prefetch_favicon(shelf_webview_t * wv, const char * url);
+bool shelf_webview_load_favicon_bgra(const char * url, uint8_t * out_bgra, int size);
 
 void shelf_webview_set_zoom(shelf_webview_t * wv, int pct);
 int  shelf_webview_get_zoom(const shelf_webview_t * wv);

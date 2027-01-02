@@ -17,6 +17,7 @@
  */
 #define _GNU_SOURCE
 #include "shelf.h"
+#include "shelf_crash.h"
 #include "shelf_aout.h"
 #include "shelf_audioc.h"
 #include "shelf_dsp.h"
@@ -306,6 +307,13 @@ static void write_state(void)
     fprintf(f, "anti_level=%d\n", g.eq.anti_level);
     fprintf(f, "fade_enabled=%d\n", g.eq.fade_enabled ? 1 : 0);
     fprintf(f, "fade_ms=%d\n", g.eq.fade_ms);
+    fprintf(f, "fade_in_ms=%d\n", g.eq.fade_in_ms);
+    fprintf(f, "fade_out_ms=%d\n", g.eq.fade_out_ms);
+    fprintf(f, "fade_overlap_ms=%d\n", g.eq.fade_overlap_ms);
+    fprintf(f, "fade_on_auto=%d\n", g.eq.fade_on_auto ? 1 : 0);
+    fprintf(f, "fade_on_manual=%d\n", g.eq.fade_on_manual ? 1 : 0);
+    fprintf(f, "fade_on_pause=%d\n", g.eq.fade_on_pause ? 1 : 0);
+    fprintf(f, "fade_skip_album=%d\n", g.eq.fade_skip_album ? 1 : 0);
     fprintf(f, "streaming=%d\n", streaming ? 1 : 0);
     fprintf(f, "source=%s\n", streaming ? g.client_app : "");
     fprintf(f, "rate=%u\n", streaming ? g.rate : 0u);
@@ -991,15 +999,62 @@ static void handle_ctl_line(int fd, char * line)
         }
     } else if (strncmp(cmd, "fade ", 5) == 0) {
         const char * arg = cmd + 5;
-        int oo = parse_on_off(arg);
-        if (oo >= 0) {
-            g.eq.fade_enabled = oo != 0;
+        if (strncmp(arg, "in ", 3) == 0) {
+            g.eq.fade_in_ms = clamp_int_range(atoi(arg + 3), 0, 10000);
+            g.eq.fade_ms = g.eq.fade_in_ms;
             eq_changed();
-            reply_line(fd, "ok fade_enabled=%d", oo);
+            reply_line(fd, "ok fade_in_ms=%d", g.eq.fade_in_ms);
+        } else if (strncmp(arg, "out ", 4) == 0) {
+            g.eq.fade_out_ms = clamp_int_range(atoi(arg + 4), 0, 10000);
+            eq_changed();
+            reply_line(fd, "ok fade_out_ms=%d", g.eq.fade_out_ms);
+        } else if (strncmp(arg, "overlap ", 8) == 0) {
+            g.eq.fade_overlap_ms = clamp_int_range(atoi(arg + 8), 0, 10000);
+            eq_changed();
+            reply_line(fd, "ok fade_overlap_ms=%d", g.eq.fade_overlap_ms);
+        } else if (strncmp(arg, "auto ", 5) == 0) {
+            int oo = parse_on_off(arg + 5);
+            if (oo >= 0) {
+                g.eq.fade_on_auto = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok fade_on_auto=%d", oo);
+            } else reply_line(fd, "err bad_arg");
+        } else if (strncmp(arg, "manual ", 7) == 0) {
+            int oo = parse_on_off(arg + 7);
+            if (oo >= 0) {
+                g.eq.fade_on_manual = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok fade_on_manual=%d", oo);
+            } else reply_line(fd, "err bad_arg");
+        } else if (strncmp(arg, "pause ", 6) == 0) {
+            int oo = parse_on_off(arg + 6);
+            if (oo >= 0) {
+                g.eq.fade_on_pause = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok fade_on_pause=%d", oo);
+            } else reply_line(fd, "err bad_arg");
+        } else if (strncmp(arg, "skip_album ", 11) == 0) {
+            int oo = parse_on_off(arg + 11);
+            if (oo >= 0) {
+                g.eq.fade_skip_album = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok fade_skip_album=%d", oo);
+            } else reply_line(fd, "err bad_arg");
         } else {
-            g.eq.fade_ms = clamp_int_range(atoi(arg), 0, 2000);
-            eq_changed();
-            reply_line(fd, "ok fade_ms=%d", g.eq.fade_ms);
+            int oo = parse_on_off(arg);
+            if (oo >= 0) {
+                g.eq.fade_enabled = oo != 0;
+                eq_changed();
+                reply_line(fd, "ok fade_enabled=%d", oo);
+            } else {
+                int ms = clamp_int_range(atoi(arg), 0, 10000);
+                g.eq.fade_ms = ms;
+                g.eq.fade_in_ms = ms;
+                g.eq.fade_out_ms = ms;
+                g.eq.fade_overlap_ms = ms;
+                eq_changed();
+                reply_line(fd, "ok fade_ms=%d", g.eq.fade_ms);
+            }
         }
     } else if (strcmp(cmd, "stream_abort") == 0) {
         if (g.client_fd >= 0) stream_reset("aborted");
@@ -1151,6 +1206,7 @@ static void handle_pcm_accept(int pcm_fd)
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
+    shelf_crash_install("shelf-audiod");
 
     memset(&g, 0, sizeof(g));
     g.client_fd = -1;

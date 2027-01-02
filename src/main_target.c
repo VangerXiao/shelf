@@ -6,6 +6,7 @@
  * 4.4.94 kernel and its drivers.
  */
 #include "shelf.h"
+#include "shelf_crash.h"
 
 #include "src/drivers/display/fb/lv_linux_fbdev.h"
 #include "src/drivers/evdev/lv_evdev.h"
@@ -148,6 +149,8 @@ static bool shelf_scroll_blit_gate(lv_display_t * disp, lv_obj_t * obj, const vo
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
+    shelf_crash_install("shelf");
+    shelf_crash_boot_check();
     lv_init();
     lv_tick_set_cb(tick_get_cb);
 
@@ -185,9 +188,12 @@ int main(void)
     }
 
     shelf_ui_init(disp);
+    shelf_watchdog_start(6000);
 
     for (;;) {
+        shelf_watchdog_kick("lv_timer");
         lv_timer_handler();
+        shelf_watchdog_kick("idle");
         usleep(2000);
     }
     return 0;

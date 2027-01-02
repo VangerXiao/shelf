@@ -49,7 +49,7 @@ static bool g_poll_thread_started;
 static bool g_preview_mode;
 #endif
 static const char * const g_mounts[SHELF_OTG_MAX_DRIVES] = {
-    "/card/USB1", "/card/USB2", "/card/USB3", "/card/USB4"
+    "/tmp/mnt/usb1", "/tmp/mnt/usb2", "/tmp/mnt/usb3", "/tmp/mnt/usb4"
 };
 static const char * const g_mounts_fallback[SHELF_OTG_MAX_DRIVES] = {
     "/tmp/mnt/usb0", "/tmp/mnt/usb1", "/tmp/mnt/usb2", "/tmp/mnt/usb3"
@@ -278,11 +278,10 @@ static bool mount_drive(const char * devname, shelf_otg_drive_t * out)
     if (slot < 0) return false;
 
     const char * mnt = g_mounts[slot];
-    mkdir("/card", 0755);
+    mkdir("/tmp", 0777);
+    mkdir("/tmp/mnt", 0755);
     if (mkdir(mnt, 0755) != 0 && errno != EEXIST) {
         mnt = g_mounts_fallback[slot];
-        mkdir("/tmp", 0777);
-        mkdir("/tmp/mnt", 0755);
         mkdir(mnt, 0755);
     }
     if (mount_point_busy(mnt)) {

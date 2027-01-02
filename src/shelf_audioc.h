@@ -49,6 +49,13 @@ typedef struct {
     int anti_level;    /* 0..100 */
     bool fade_enabled;
     int fade_ms;
+    int fade_in_ms;
+    int fade_out_ms;
+    int fade_overlap_ms;
+    bool fade_on_auto;
+    bool fade_on_manual;
+    bool fade_on_pause;
+    bool fade_skip_album;
     bool streaming;
     char source[33];   /* app id of the active PCM client, or empty */
     unsigned int rate;

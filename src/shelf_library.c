@@ -858,8 +858,9 @@ bool shelf_library_scan_ex(shelf_library_t * library,
     int pre_delta = pre_new + pre_changed + pre_removed;
     int work_total = pre_new + pre_changed;
     bool major = (!had_sdb && !cache_ok) || (pre_delta >= LIBRARY_MAJOR_DELTA);
+    bool has_work = (!had_sdb || !cache_ok || pre_delta > 0);
     if (out_major) *out_major = major;
-    if (cb) cb(0, work_total > 0 ? work_total : files.count, major, user);
+    if (cb && has_work) cb(0, work_total > 0 ? work_total : files.count, major, user);
 
     shelf_track_t * final = NULL;
     int final_count = 0, final_cap = 0;
@@ -927,7 +928,7 @@ bool shelf_library_scan_ex(shelf_library_t * library,
         qsort(final, (size_t) final_count, sizeof(final[0]), track_display_cmp);
 
     uint32_t new_rev = base_rev;
-    if (!oom && (changed || force_deep)) {
+    if (!oom && changed) {
         new_rev = base_rev + 1u;
         if (new_rev == 0) new_rev = 1u;
         if (!shelf_sdb_write(sdb_path, new_rev, final, final_count, dirs.items, dirs.count))
@@ -943,8 +944,9 @@ bool shelf_library_scan_ex(shelf_library_t * library,
     }
     free(dirs.items);
 
-    if (cb) cb(work_total > 0 ? work_total : final_count,
-               work_total > 0 ? work_total : final_count, major, user);
+    if (cb && (changed || !had_sdb))
+        cb(work_total > 0 ? work_total : final_count,
+           work_total > 0 ? work_total : final_count, major, user);
 
     shelf_library_free(library);
     library->tracks = final;

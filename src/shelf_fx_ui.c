@@ -59,6 +59,13 @@ static lv_obj_t * g_mseb_parent;
 static lv_obj_t * g_mseb_sliders[SHELF_MSEB_CONTROLS];
 static lv_obj_t * g_mseb_values[SHELF_MSEB_CONTROLS];
 
+static lv_obj_t * g_fade_parent;
+static lv_obj_t * g_fade_lower;
+static lv_obj_t * g_fade_sw_track[4];
+static lv_obj_t * g_fade_sw_knob[4];
+static lv_obj_t * g_fade_sliders[3];
+static lv_obj_t * g_fade_vals[3];
+
 static const char * const mseb_names[SHELF_MSEB_CONTROLS] = {
     "温度", "低音下潜", "低音质感", "厚度", "人声位置",
     "女声泛音", "低频齿音", "高频齿音", "瞬态冲击", "空气感",
@@ -199,7 +206,7 @@ static void update_fx_value(int id)
     char buf[24];
     switch (id) {
     case FX_FADE:
-        snprintf(buf, sizeof(buf), "%d ms", g_cfg.fade_ms);
+        snprintf(buf, sizeof(buf), "%.1f s", (double) g_cfg.fade_in_ms / 1000.0);
         break;
     case FX_CF:
         snprintf(buf, sizeof(buf), "%d%%", (int) lroundf(g_cfg.crossfeed * 100.0f));
@@ -266,6 +273,93 @@ static void fx_detail_animate(int id, bool show)
     lv_anim_start(&a);
 }
 
+static void fade_refresh_ui(void)
+{
+    bool flags[4] = {
+        g_cfg.fade_on_auto,
+        g_cfg.fade_on_manual,
+        g_cfg.fade_on_pause,
+        g_cfg.fade_skip_album,
+    };
+    for (int i = 0; i < 4; i++) {
+        if (g_fade_sw_track[i]) {
+            lv_obj_set_style_bg_color(g_fade_sw_track[i],
+                lv_color_hex(flags[i] ? LIGHT_PRIMARY : LIGHT_SWITCH_OFF), 0);
+            lv_obj_set_style_bg_opa(g_fade_sw_track[i], LV_OPA_COVER, 0);
+        }
+        if (g_fade_sw_knob[i]) lv_obj_set_x(g_fade_sw_knob[i], flags[i] ? 23 : 3);
+    }
+    int vals[3] = { g_cfg.fade_in_ms, g_cfg.fade_out_ms, g_cfg.fade_overlap_ms };
+    for (int i = 0; i < 3; i++) {
+        if (g_fade_vals[i]) {
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%.1f s", (double) vals[i] / 1000.0);
+            lv_label_set_text(g_fade_vals[i], buf);
+        }
+        if (g_fade_sliders[i]) {
+            g_syncing = true;
+            lv_slider_set_value(g_fade_sliders[i], vals[i] / 500, LV_ANIM_OFF);
+            g_syncing = false;
+        }
+    }
+    if (g_fade_lower) {
+        if (g_cfg.fade_enabled) lv_obj_remove_flag(g_fade_lower, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_fade_lower, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_fade_parent) {
+        lv_obj_set_height(g_fade_parent, g_cfg.fade_enabled ? 780 : 180);
+        lv_obj_t * sc = lv_obj_get_parent(g_fade_parent);
+        if (sc) lv_obj_update_layout(sc);
+    }
+}
+
+static void fade_flag_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx == 0) {
+        g_cfg.fade_on_auto = !g_cfg.fade_on_auto;
+        shelf_audioc_command("fade auto %s", g_cfg.fade_on_auto ? "on" : "off");
+    } else if (idx == 1) {
+        g_cfg.fade_on_manual = !g_cfg.fade_on_manual;
+        shelf_audioc_command("fade manual %s", g_cfg.fade_on_manual ? "on" : "off");
+    } else if (idx == 2) {
+        g_cfg.fade_on_pause = !g_cfg.fade_on_pause;
+        shelf_audioc_command("fade pause %s", g_cfg.fade_on_pause ? "on" : "off");
+    } else if (idx == 3) {
+        g_cfg.fade_skip_album = !g_cfg.fade_skip_album;
+        shelf_audioc_command("fade skip_album %s", g_cfg.fade_skip_album ? "on" : "off");
+    }
+    fade_refresh_ui();
+}
+
+static void fade_dur_slider_cb(lv_event_t * e)
+{
+    if (g_syncing) return;
+    int idx = (int) (intptr_t) lv_event_get_user_data(e);
+    if (idx < 0 || idx >= 3 || !g_fade_sliders[idx]) return;
+    int steps = (int) lv_slider_get_value(g_fade_sliders[idx]);
+    int ms = steps * 500;
+    if (ms < 0) ms = 0;
+    if (ms > 10000) ms = 10000;
+    if (idx == 0) {
+        g_cfg.fade_in_ms = ms;
+        g_cfg.fade_ms = ms;
+        shelf_audioc_command("fade in %d", ms);
+    } else if (idx == 1) {
+        g_cfg.fade_out_ms = ms;
+        shelf_audioc_command("fade out %d", ms);
+    } else {
+        g_cfg.fade_overlap_ms = ms;
+        shelf_audioc_command("fade overlap %d", ms);
+    }
+    if (g_fade_vals[idx]) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%.1f s", (double) ms / 1000.0);
+        lv_label_set_text(g_fade_vals[idx], buf);
+    }
+}
+
 static void fx_header_cb(lv_event_t * e)
 {
     lv_event_stop_bubbling(e);
@@ -282,7 +376,11 @@ static void fx_header_cb(lv_event_t * e)
     }
     fx_send_enable(id, on);
     update_fx_state(id);
-    fx_detail_animate(id, on);
+    if (id == FX_FADE && g_fade_lower) {
+        fade_refresh_ui();
+    } else {
+        fx_detail_animate(id, on);
+    }
 }
 
 static int slider_to_fx_value(int id, int raw)
@@ -301,7 +399,7 @@ static int slider_to_fx_value(int id, int raw)
 static int fx_cfg_slider_value(int id)
 {
     switch (id) {
-    case FX_FADE: return g_cfg.fade_ms;
+    case FX_FADE: return g_cfg.fade_in_ms;
     case FX_CF: return (int) lroundf(g_cfg.crossfeed * 100.0f);
     case FX_WIDTH: return (int) lroundf(g_cfg.width * 100.0f);
     case FX_HAAS: return g_cfg.haas_level;
@@ -320,6 +418,9 @@ static void fx_slider_cb(lv_event_t * e)
     switch (id) {
     case FX_FADE:
         g_cfg.fade_ms = v;
+        g_cfg.fade_in_ms = v;
+        g_cfg.fade_out_ms = v;
+        g_cfg.fade_overlap_ms = v;
         shelf_audioc_command("fade %d", v);
         if (!g_cfg.fade_enabled) {
             g_cfg.fade_enabled = true;
@@ -472,7 +573,7 @@ void shelf_fx_ui_build_master(lv_obj_t * parent)
     }
     update_mode_pills();
 
-    build_fx_block(parent, 86, FX_FADE, "淡入淡出", "曲目开始/结束与暂停恢复平滑过渡", 0, 2000, 112);
+    build_fx_block(parent, 86, FX_FADE, "淡入淡出", "曲目开始/结束与暂停恢复平滑过渡", 0, 10000, 112);
     build_fx_block(parent, 206, FX_CF, "交叉馈送", "近似音箱串扰，减轻耳机听感疲劳", 0, 100, 158);
     build_fx_block(parent, 372, FX_WIDTH, "立体声宽度", "0% 单声道 · 100% 原始 · 200% 加宽", 0, 200, 112);
     build_fx_block(parent, 492, FX_HAAS, "哈斯环绕", "延时对侧信号扩展声场", 0, 100, 112);
@@ -533,9 +634,132 @@ static void fx_effect_detail_build(lv_obj_t * card, int id,
     if (!fx_enabled(id)) lv_obj_add_flag(detail, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void build_fade_effect_page(lv_obj_t * parent)
+{
+    g_fade_parent = parent;
+    lv_obj_t * card = new_card(parent, 0, 77);
+    lv_obj_t * header = ui_obj(card, 0, 0, 436, 77);
+    lv_obj_add_flag(header, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(header, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(header, fx_header_cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) FX_FADE);
+    char title[96];
+    const char * lc = shelf_i18n_lang();
+    bool cjk = lc && (strncmp(lc, "zh", 2) == 0 || strcmp(lc, "ja") == 0);
+    snprintf(title, sizeof(title), cjk ? "%s%s" : "%s %s", TR("启用"), TR("淡入淡出"));
+    add_label(header, 18, 22, 326, 36, title,
+              g_font_24 ? g_font_24 : g_font_18, LIGHT_INK);
+    g_fx_state[FX_FADE] = ui_obj(header, 360, 22, 52, 32);
+    lv_obj_clear_flag(g_fx_state[FX_FADE], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_fx_state[FX_FADE], 16, 0);
+    lv_obj_set_style_bg_opa(g_fx_state[FX_FADE], LV_OPA_COVER, 0);
+    g_fx_knob[FX_FADE] = ui_obj(g_fx_state[FX_FADE], 3, 3, 26, 26);
+    lv_obj_clear_flag(g_fx_knob[FX_FADE], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(g_fx_knob[FX_FADE], 13, 0);
+    lv_obj_set_style_bg_color(g_fx_knob[FX_FADE], lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(g_fx_knob[FX_FADE], LV_OPA_COVER, 0);
+
+    lv_obj_t * lower = ui_obj(parent, 0, 96, SHELF_W, 680);
+    g_fade_lower = lower;
+
+    /* Section 1: Trigger scenarios */
+    add_label(lower, 28, 0, 300, 26, "触发场景", g_font_18 ? g_font_18 : g_font_14, LIGHT_MUTED);
+    lv_obj_t * trig = new_card(lower, 34, 256);
+    static const char * const trig_names[4] = {
+        "自动切歌时触发",
+        "手动切歌时触发",
+        "暂停与恢复柔和淡化",
+        "同专辑连续播放跳过",
+    };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t * row = ui_obj(trig, 0, i * 64, 436, 64);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(row, 110, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_add_event_cb(row, fade_flag_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) i);
+
+        lv_obj_t * lbl = lv_label_create(row);
+        lv_label_set_text(lbl, TR(trig_names[i]));
+        set_font(lbl, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_INK), 0);
+        lv_obj_set_pos(lbl, 20, 20);
+        lv_obj_set_width(lbl, 326);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
+
+        g_fade_sw_track[i] = ui_obj(row, 362, 16, 52, 32);
+        lv_obj_clear_flag(g_fade_sw_track[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_radius(g_fade_sw_track[i], 16, 0);
+        lv_obj_set_style_bg_opa(g_fade_sw_track[i], LV_OPA_COVER, 0);
+        g_fade_sw_knob[i] = ui_obj(g_fade_sw_track[i], 3, 3, 26, 26);
+        lv_obj_clear_flag(g_fade_sw_knob[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_radius(g_fade_sw_knob[i], 13, 0);
+        lv_obj_set_style_bg_color(g_fade_sw_knob[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(g_fade_sw_knob[i], LV_OPA_COVER, 0);
+
+        if (i < 3) {
+            lv_obj_t * line = ui_obj(row, 20, 63, 396, 1);
+            lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(line, lv_color_hex(LIGHT_MUTED), 0);
+            lv_obj_set_style_bg_opa(line, 24, 0);
+        }
+    }
+
+    /* Section 2: Duration sliders (0.0 s ~ 10.0 s, 0.5 s step) */
+    add_label(lower, 28, 308, 300, 26, "时长调节", g_font_18 ? g_font_18 : g_font_14, LIGHT_MUTED);
+    lv_obj_t * durs = new_card(lower, 342, 252);
+    static const char * const dur_names[3] = {
+        "淡入时长",
+        "淡出时长",
+        "交叉重叠时长",
+    };
+    for (int i = 0; i < 3; i++) {
+        int ry = i * 84;
+        add_label(durs, 20, ry + 14, 290, 24, dur_names[i],
+                  g_font_18 ? g_font_18 : g_font_14, LIGHT_INK);
+        g_fade_vals[i] = add_label(durs, 326, ry + 16, 90, 22, "",
+                                   g_font_14, LIGHT_PRIMARY);
+        lv_obj_set_style_text_align(g_fade_vals[i], LV_TEXT_ALIGN_RIGHT, 0);
+
+        lv_obj_t * s = lv_slider_create(durs);
+        lv_obj_remove_style_all(s);
+        lv_obj_set_pos(s, 20, ry + 48);
+        lv_obj_set_size(s, 396, 24);
+        style_slider(s, 0, 20, 0, LIGHT_PRIMARY);
+        lv_obj_add_event_cb(s, fade_dur_slider_cb, LV_EVENT_VALUE_CHANGED,
+                            (void *) (intptr_t) i);
+        g_fade_sliders[i] = s;
+
+        if (i < 2) {
+            lv_obj_t * line = ui_obj(durs, 20, ry + 83, 396, 1);
+            lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(line, lv_color_hex(LIGHT_MUTED), 0);
+            lv_obj_set_style_bg_opa(line, 24, 0);
+        }
+    }
+
+    lv_obj_t * note = lv_label_create(lower);
+    lv_label_set_text(note, TR("交叉重叠为 0 秒时依次淡出再淡入；大于 0 秒时采用等功率曲线双轨混音叠加，切换无缝不掉响度。"));
+    set_font(note, g_font_12);
+    lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_color(note, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_line_space(note, 4, 0);
+    lv_obj_set_pos(note, 28, 608);
+    lv_obj_set_width(note, 424);
+
+    update_fx_state(FX_FADE);
+    fade_refresh_ui();
+}
+
 void shelf_fx_ui_build_effect(lv_obj_t * parent, int id)
 {
     if (id < 0 || id >= FX_COUNT || !parent) return;
+    if (id == FX_FADE) {
+        shelf_fx_ui_reset();
+        load_cfg();
+        build_fade_effect_page(parent);
+        return;
+    }
     static const char * const titles[FX_COUNT] = {
         "淡入淡出", "交叉馈送", "立体声宽度", "哈斯环绕",
         "感知型低音增强", "声学抗疲劳",
@@ -1146,5 +1370,11 @@ void shelf_fx_ui_reset(void)
     g_mseb_parent = NULL;
     memset(g_mseb_sliders, 0, sizeof(g_mseb_sliders));
     memset(g_mseb_values, 0, sizeof(g_mseb_values));
+    g_fade_parent = NULL;
+    g_fade_lower = NULL;
+    memset(g_fade_sw_track, 0, sizeof(g_fade_sw_track));
+    memset(g_fade_sw_knob, 0, sizeof(g_fade_sw_knob));
+    memset(g_fade_sliders, 0, sizeof(g_fade_sliders));
+    memset(g_fade_vals, 0, sizeof(g_fade_vals));
     g_syncing = false;
 }

@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
 #include "shelf_app_api.h"
+#include "shelf_i18n.h"
 #include "shelf_keys.h"
 #include "shelf_light.h"
+#include "shelf_crash.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -14,20 +16,26 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static bool ns_swap_is_active(void)
+static bool ns_swapfile_is_active(void)
 {
     FILE * f = fopen("/proc/swaps", "r");
     if (!f) return false;
     char line[256];
-    int n = 0;
-    while (fgets(line, sizeof(line), f)) n++;
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (strstr(line, "swapfile") || strstr(line, "/dev/loop")) {
+            found = true;
+            break;
+        }
+    }
     fclose(f);
-    return n >= 2;
+    return found;
 }
 
-static void ns_ensure_swap(void)
+static bool ns_ensure_swap(char * out_path, size_t out_sz)
 {
-    if (ns_swap_is_active()) return;
+    if (out_path && out_sz > 0) out_path[0] = '\0';
+    if (ns_swapfile_is_active()) return false;
     char dir[512], path[560];
     shelf_path(dir, sizeof(dir), "/data");
     mkdir(dir, 0755);
@@ -35,10 +43,11 @@ static void ns_ensure_swap(void)
 
     struct stat st;
     const off_t target_sz = 64LL * 1024LL * 1024LL;
-    if (stat(path, &st) != 0 || st.st_size < target_sz) {
+    bool need_create = (stat(path, &st) != 0 || st.st_size < target_sz);
+    if (need_create) {
         shelf_log("swap: creating 64MB %s", path);
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        if (fd < 0) return;
+        if (fd < 0) return false;
         static unsigned char zeros[65536];
         bool ok = true;
         for (int i = 0; i < 1024; i++) {
@@ -46,16 +55,36 @@ static void ns_ensure_swap(void)
         }
         fsync(fd);
         close(fd);
-        if (!ok) { unlink(path); return; }
+        if (!ok) { unlink(path); return false; }
     }
 
     char cmd[2048];
-    snprintf(cmd, sizeof(cmd),
-             "mkswap '%s' >/dev/null 2>&1; swapon '%s' >/dev/null 2>&1 || "
-             "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && swapon \"$L\" >/dev/null 2>&1)",
-             path, path, path);
+    if (need_create) {
+        snprintf(cmd, sizeof(cmd),
+                 "mkswap '%s' >/dev/null 2>&1; swapon '%s' >/dev/null 2>&1 || "
+                 "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && swapon \"$L\" >/dev/null 2>&1)",
+                 path, path, path);
+    } else {
+        snprintf(cmd, sizeof(cmd),
+                 "swapon '%s' >/dev/null 2>&1 || "
+                 "(mkswap '%s' >/dev/null 2>&1 && swapon '%s' >/dev/null 2>&1) || "
+                 "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && swapon \"$L\" >/dev/null 2>&1)",
+                 path, path, path, path);
+    }
     int rc = system(cmd);
-    shelf_log("swap: enable rc=%d active=%d", rc, (int) ns_swap_is_active());
+    bool active = ns_swapfile_is_active();
+    shelf_log("swap: enable rc=%d active=%d (%s)", rc, (int) active, path);
+    if (active && out_path && out_sz > 0) snprintf(out_path, out_sz, "%s", path);
+    return active;
+}
+
+static void ns_release_swap(const char * path)
+{
+    if (!path || !path[0]) return;
+    char cmd[768];
+    snprintf(cmd, sizeof(cmd), "swapoff '%s' >/dev/null 2>&1", path);
+    int rc = system(cmd);
+    shelf_log("swap: disable rc=%d (%s)", rc, path);
 }
 
 static bool copy_exec(const char * src, const char * dst)
@@ -116,26 +145,31 @@ static void launch_netsurf_async(void * ud)
     if (access(src, R_OK) != 0)
         shelf_path(src, sizeof(src), "/shelf-netsurf");
     if (access(src, R_OK) == 0) {
-        /* Reclaim any previous browser tmpfs binaries before copying */
+        /* Reclaim any previous browser tmpfs binaries */
         unlink("/tmp/shelf-netsurf");
         unlink("/tmp/shelf-web");
-        run = "/tmp/shelf-netsurf";
-        if (!copy_exec(src, run)) {
-            shelf_log("netsurf: cannot copy %s: %s", src, strerror(errno));
-            shelf_ui_toast("无法启动 NetSurf", 2200);
-            shelf_ui_app_gesture(LV_DIR_TOP);
-            return;
+        if (access(src, X_OK) == 0) {
+            run = src;
+        } else {
+            run = "/tmp/shelf-netsurf";
+            if (!copy_exec(src, run)) {
+                shelf_log("netsurf: cannot copy %s: %s", src, strerror(errno));
+                shelf_ui_toast(TR("无法启动 NetSurf"), 2200);
+                shelf_ui_app_gesture(LV_DIR_TOP);
+                return;
+            }
         }
     } else if (access("/usr/bin/shelf-netsurf", X_OK) == 0) {
         run = "/usr/bin/shelf-netsurf";
     } else {
         shelf_log("netsurf: %s not installed", src);
-        shelf_ui_toast("未找到 NetSurf 程序，请在应用市场重新安装", 2200);
+        shelf_ui_toast(TR("未找到 NetSurf 程序，请在 AriaStore 重新安装"), 2200);
         shelf_ui_app_gesture(LV_DIR_TOP);
         return;
     }
 
-    ns_ensure_swap();
+    char swap_mounted[560] = "";
+    bool mounted_swap = ns_ensure_swap(swap_mounted, sizeof(swap_mounted));
 
     /* Intentionally keep shelf-audiod running so background music continues! */
     shelf_log("netsurf: launching %s", run);
@@ -143,6 +177,7 @@ static void launch_netsurf_async(void * ud)
     if (pid < 0) {
         shelf_log("netsurf: fork failed: %s", strerror(errno));
         if (strcmp(run, "/tmp/shelf-netsurf") == 0) unlink(run);
+        if (mounted_swap) ns_release_swap(swap_mounted);
         shelf_ui_app_gesture(LV_DIR_TOP);
         return;
     }
@@ -153,9 +188,12 @@ static void launch_netsurf_async(void * ud)
         _exit(127);
     }
 
+    shelf_watchdog_set_paused(true);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    shelf_watchdog_set_paused(false);
     if (strcmp(run, "/tmp/shelf-netsurf") == 0) unlink(run);
+    if (mounted_swap) ns_release_swap(swap_mounted);
     shelf_keys_flush();
     shelf_log("netsurf: exited status=0x%x", status);
 
@@ -179,7 +217,7 @@ static void app_netsurf_create(lv_obj_t * parent, const shelf_app_t * app)
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
     lv_obj_t * lbl = lv_label_create(parent);
-    lv_label_set_text(lbl, "正在启动 NetSurf 3.11…");
+    lv_label_set_text(lbl, TR("正在启动 NetSurf 3.11…"));
     if (g_font_18) lv_obj_set_style_text_font(lbl, g_font_18, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0x1F5B99), 0);
     lv_obj_center(lbl);

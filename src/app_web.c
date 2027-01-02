@@ -1,33 +1,42 @@
 #define _GNU_SOURCE
 #include "shelf_app_api.h"
+#include "shelf_i18n.h"
 #include "shelf_keys.h"
 #include "shelf_light.h"
+#include "shelf_crash.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/swap.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-static bool swap_is_active(void)
+static bool swapfile_is_active(void)
 {
     FILE * f = fopen("/proc/swaps", "r");
     if (!f) return false;
     char line[256];
-    int n = 0;
-    while (fgets(line, sizeof(line), f)) n++;
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (strstr(line, "swapfile") || strstr(line, "/dev/loop")) {
+            found = true;
+            break;
+        }
+    }
     fclose(f);
-    return n >= 2;
+    return found;
 }
 
-static void ensure_browser_swap(void)
+static bool ensure_browser_swap(char * out_path, size_t out_sz)
 {
-    if (swap_is_active()) return;
+    if (out_path && out_sz > 0) out_path[0] = '\0';
+    if (swapfile_is_active()) return false;
     char dir[512], path[560];
     shelf_path(dir, sizeof(dir), "/data");
     mkdir(dir, 0755);
@@ -41,7 +50,7 @@ static void ensure_browser_swap(void)
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd < 0) {
             shelf_log("swap: open failed: %s", strerror(errno));
-            return;
+            return false;
         }
         static unsigned char zeros[65536];
         bool ok = true;
@@ -54,17 +63,40 @@ static void ensure_browser_swap(void)
         if (!ok) {
             unlink(path);
             shelf_log("swap: write failed");
-            return;
+            return false;
         }
     }
 
     char cmd[2048];
-    snprintf(cmd, sizeof(cmd),
-             "mkswap '%s' >/dev/null 2>&1; swapon '%s' >/dev/null 2>&1 || "
-             "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && swapon \"$L\" >/dev/null 2>&1)",
-             path, path, path);
+    if (need_create) {
+        snprintf(cmd, sizeof(cmd),
+                 "mkswap '%s' >/dev/null 2>&1; "
+                 "swapon -p 1 '%s' >/dev/null 2>&1 || swapon '%s' >/dev/null 2>&1 || "
+                 "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && "
+                 "(swapon -p 1 \"$L\" >/dev/null 2>&1 || swapon \"$L\" >/dev/null 2>&1))",
+                 path, path, path, path);
+    } else {
+        snprintf(cmd, sizeof(cmd),
+                 "swapon -p 1 '%s' >/dev/null 2>&1 || swapon '%s' >/dev/null 2>&1 || "
+                 "(mkswap '%s' >/dev/null 2>&1 && (swapon -p 1 '%s' >/dev/null 2>&1 || swapon '%s' >/dev/null 2>&1)) || "
+                 "(L=$(losetup -f 2>/dev/null) && [ -n \"$L\" ] && losetup \"$L\" '%s' && "
+                 "(swapon -p 1 \"$L\" >/dev/null 2>&1 || swapon \"$L\" >/dev/null 2>&1))",
+                 path, path, path, path, path, path);
+    }
     int rc = system(cmd);
-    shelf_log("swap: enable rc=%d active=%d", rc, (int) swap_is_active());
+    bool active = swapfile_is_active();
+    shelf_log("swap: enable rc=%d active=%d (%s)", rc, (int) active, path);
+    if (active && out_path && out_sz > 0) snprintf(out_path, out_sz, "%s", path);
+    return active;
+}
+
+static void release_browser_swap(const char * path)
+{
+    if (!path || !path[0]) return;
+    char cmd[768];
+    snprintf(cmd, sizeof(cmd), "swapoff '%s' >/dev/null 2>&1", path);
+    int rc = system(cmd);
+    shelf_log("swap: disable rc=%d (%s)", rc, path);
 }
 
 static bool copy_exec(const char * src, const char * dst)
@@ -127,23 +159,30 @@ static void launch_web_async(void * ud)
         shelf_path(src, sizeof(src), "/shelf-web");
         if (access(src, R_OK) != 0) {
             shelf_log("shelf-web: %s not installed", src);
-            shelf_ui_toast("未找到 Shelf Web 组件", 2200);
+            shelf_ui_toast(TR("未找到 Aria Web 组件"), 2200);
             shelf_ui_app_gesture(LV_DIR_TOP);
             return;
         }
-        /* Reclaim any previous browser tmpfs binaries before copying */
+        /* Reclaim any previous browser tmpfs binaries */
         unlink("/tmp/shelf-netsurf");
         unlink("/tmp/shelf-web");
-        run = "/tmp/shelf-web";
-        if (!copy_exec(src, run)) {
-            shelf_log("shelf-web: cannot copy %s: %s", src, strerror(errno));
-            shelf_ui_toast("无法启动 Shelf Web", 2200);
-            shelf_ui_app_gesture(LV_DIR_TOP);
-            return;
+        /* Execute directly from TF card when executable (saves ~10 MB tmpfs RAM!).
+         * Fall back to /tmp copy only if the card mount is noexec. */
+        if (access(src, X_OK) == 0) {
+            run = src;
+        } else {
+            run = "/tmp/shelf-web";
+            if (!copy_exec(src, run)) {
+                shelf_log("shelf-web: cannot copy %s: %s", src, strerror(errno));
+                shelf_ui_toast(TR("无法启动 Aria Web"), 2200);
+                shelf_ui_app_gesture(LV_DIR_TOP);
+                return;
+            }
         }
     }
 
-    ensure_browser_swap();
+    char swap_mounted[560] = "";
+    bool mounted_swap = ensure_browser_swap(swap_mounted, sizeof(swap_mounted));
 
     /* Intentionally keep shelf-audiod running so background music continues! */
     shelf_log("shelf-web: launching %s", run);
@@ -151,19 +190,41 @@ static void launch_web_async(void * ud)
     if (pid < 0) {
         shelf_log("shelf-web: fork failed: %s", strerror(errno));
         if (strcmp(run, "/tmp/shelf-web") == 0) unlink(run);
+        if (mounted_swap) release_browser_swap(swap_mounted);
         shelf_ui_app_gesture(LV_DIR_TOP);
         return;
     }
     if (pid == 0) {
+        /* Guard the system against browser swap-thrashing / OOM freezes:
+         * 1) Mark shelf-web as the first OOM candidate (oom_score_adj=950) so
+         *    background audio (shelf-audiod/shelf-musicd) and launcher stay safe.
+         * 2) Lower CPU priority (nice +10) so audio decoding never starves.
+         * 3) Cap virtual address space at 68 MiB so active working set stays in
+         *    RAM + fast ZRAM while TF-card swap handles cold background pages. */
+        int ofd = open("/proc/self/oom_score_adj", O_WRONLY);
+        if (ofd >= 0) {
+            ssize_t _w = write(ofd, "950\n", 4);
+            (void) _w;
+            close(ofd);
+        }
+        setpriority(PRIO_PROCESS, 0, 10);
+        struct rlimit rl;
+        rl.rlim_cur = 68u * 1024u * 1024u;
+        rl.rlim_max = 68u * 1024u * 1024u;
+        setrlimit(RLIMIT_AS, &rl);
+
         const char * root = shelf_root();
         setenv("SHELF_ROOT", root, 1);
         execl(run, "shelf-web", (char *) NULL);
         _exit(127);
     }
 
+    shelf_watchdog_set_paused(true);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    shelf_watchdog_set_paused(false);
     if (strcmp(run, "/tmp/shelf-web") == 0) unlink(run);
+    if (mounted_swap) release_browser_swap(swap_mounted);
     shelf_keys_flush();
     shelf_log("shelf-web: exited status=0x%x", status);
 
@@ -183,13 +244,13 @@ static void launch_web_async(void * ud)
 static void app_web_create(lv_obj_t * parent, const shelf_app_t * app)
 {
     (void) app;
-    lv_obj_set_style_bg_color(parent, lv_color_hex(0xF5F1FA), 0);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(LIGHT_BG), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
     lv_obj_t * lbl = lv_label_create(parent);
-    lv_label_set_text(lbl, "正在启动 Shelf Web 容器…");
+    lv_label_set_text(lbl, TR("正在启动 Aria Web…"));
     if (g_font_18) lv_obj_set_style_text_font(lbl, g_font_18, 0);
-    lv_obj_set_style_text_color(lbl, lv_color_hex(0x6750A4), 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_obj_center(lbl);
 
     lv_async_call(launch_web_async, NULL);

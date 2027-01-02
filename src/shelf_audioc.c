@@ -118,6 +118,13 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
     out->boot_volume = 60;
     out->gain_mode = SHELF_GAIN_STANDARD;
     out->volume_step = 5;
+    out->fade_in_ms = 2000;
+    out->fade_out_ms = 3000;
+    out->fade_overlap_ms = 3000;
+    out->fade_on_auto = true;
+    out->fade_on_manual = true;
+    out->fade_on_pause = true;
+    out->fade_skip_album = true;
     FILE * f = fopen(SHELF_AUDIOD_STATE, "r");
     if (!f) return false;
 
@@ -164,6 +171,13 @@ bool shelf_audioc_read_state(shelf_audioc_state_t * out)
         else if (strcmp(key, "anti_level") == 0) out->anti_level = atoi(val);
         else if (strcmp(key, "fade_enabled") == 0) out->fade_enabled = atoi(val) != 0;
         else if (strcmp(key, "fade_ms") == 0) out->fade_ms = atoi(val);
+        else if (strcmp(key, "fade_in_ms") == 0) out->fade_in_ms = atoi(val);
+        else if (strcmp(key, "fade_out_ms") == 0) out->fade_out_ms = atoi(val);
+        else if (strcmp(key, "fade_overlap_ms") == 0) out->fade_overlap_ms = atoi(val);
+        else if (strcmp(key, "fade_on_auto") == 0) out->fade_on_auto = atoi(val) != 0;
+        else if (strcmp(key, "fade_on_manual") == 0) out->fade_on_manual = atoi(val) != 0;
+        else if (strcmp(key, "fade_on_pause") == 0) out->fade_on_pause = atoi(val) != 0;
+        else if (strcmp(key, "fade_skip_album") == 0) out->fade_skip_album = atoi(val) != 0;
         else if (strcmp(key, "streaming") == 0) out->streaming = atoi(val) != 0;
         else if (strcmp(key, "source") == 0)
             snprintf(out->source, sizeof(out->source), "%s", val);

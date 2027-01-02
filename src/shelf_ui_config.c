@@ -55,6 +55,9 @@ static char g_lang[16] = "zh-CN";
 static unsigned g_ime_mask = (1u << SHELF_IME_EN) | (1u << SHELF_IME_ZH);
 static int g_ime_default = SHELF_IME_EN;
 static bool g_boot_splash = true;
+static int g_files_sort = 0;
+static bool g_files_show_hidden = false;
+static bool g_files_show_system = false;
 
 static bool is_valid_order(const int order[8])
 {
@@ -134,6 +137,9 @@ static void save_config(void)
     fprintf(f, "ime_mask=%u\n", g_ime_mask);
     fprintf(f, "ime_default=%d\n", g_ime_default);
     fprintf(f, "boot_splash=%d\n", g_boot_splash ? 1 : 0);
+    fprintf(f, "files_sort=%d\n", g_files_sort);
+    fprintf(f, "files_show_hidden=%d\n", g_files_show_hidden ? 1 : 0);
+    fprintf(f, "files_show_system=%d\n", g_files_show_system ? 1 : 0);
     if (fflush(f) != 0) {
         fclose(f);
         unlink(tmp);
@@ -232,6 +238,13 @@ void shelf_ui_config_load(void)
             g_perf_overlay = atoi(line + 13) != 0;
         } else if (strncmp(line, "boot_splash=", 12) == 0) {
             g_boot_splash = atoi(line + 12) != 0;
+        } else if (strncmp(line, "files_sort=", 11) == 0) {
+            int v = atoi(line + 11);
+            if (v >= 0 && v <= 2) g_files_sort = v;
+        } else if (strncmp(line, "files_show_hidden=", 18) == 0) {
+            g_files_show_hidden = atoi(line + 18) != 0;
+        } else if (strncmp(line, "files_show_system=", 18) == 0) {
+            g_files_show_system = atoi(line + 18) != 0;
         } else if (strncmp(line, "cover_lazy_enabled=", 19) == 0) {
             g_cover_lazy_enabled = atoi(line + 19) != 0;
         } else if (strncmp(line, "cover_prefetch_enabled=", 23) == 0) {
@@ -1096,5 +1109,53 @@ void shelf_ui_set_boot_splash(bool on)
     shelf_ui_config_load();
     if (g_boot_splash == on) return;
     g_boot_splash = on;
+    save_config();
+}
+
+int shelf_ui_files_sort(void)
+{
+    shelf_ui_config_load();
+    return g_files_sort;
+}
+
+void shelf_ui_set_files_sort(int mode)
+{
+    shelf_ui_config_load();
+    if (mode < 0 || mode > 2) mode = 0;
+    if (g_files_sort == mode) return;
+    g_files_sort = mode;
+    save_config();
+}
+
+bool shelf_ui_files_show_hidden(void)
+{
+    shelf_ui_config_load();
+    return g_files_show_hidden;
+}
+
+void shelf_ui_set_files_show_hidden(bool on)
+{
+    shelf_ui_config_load();
+    bool changed = (g_files_show_hidden != on);
+    g_files_show_hidden = on;
+    if (!on && g_files_show_system) {
+        g_files_show_system = false;
+        changed = true;
+    }
+    if (changed) save_config();
+}
+
+bool shelf_ui_files_show_system(void)
+{
+    shelf_ui_config_load();
+    return g_files_show_hidden && g_files_show_system;
+}
+
+void shelf_ui_set_files_show_system(bool on)
+{
+    shelf_ui_config_load();
+    bool v = on && g_files_show_hidden;
+    if (g_files_show_system == v) return;
+    g_files_show_system = v;
     save_config();
 }

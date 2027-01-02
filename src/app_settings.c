@@ -35,6 +35,7 @@
 #include "shelf_persist.h"
 #include "shelf_services.h"
 #include "shelf_power.h"
+#include "shelf_crash.h"
 #include "shelf_update.h"
 #include "shelf_uninstall.h"
 #include "shelf_multiboot.h"
@@ -95,6 +96,7 @@ enum {
     PAGE_IME,
     PAGE_SYSTEM_UPDATE_MENU,
     PAGE_SYSTEM_UPDATE,
+    PAGE_RESET_ARIAOS,
     PAGE_UNINSTALL,
     PAGE_UNINSTALL_PREPARE,
     PAGE_UNINSTALL_DENIED,
@@ -503,6 +505,7 @@ static void un_cancel_job(void);
 static void mb_poll_tick(void);
 static bool mb_update_active(void);
 static void un_entry_guard_cb(lv_event_t * e);
+static void build_reset_ariaos_page(void);
 static lv_obj_t * g_upd_modal;
 static lv_obj_t * g_upd_prog_bar;
 static lv_obj_t * g_upd_stage_lbl;
@@ -1481,6 +1484,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_IME) build_ime_page();
     else if (g_page == PAGE_SYSTEM_UPDATE_MENU) build_system_update_menu_page();
     else if (g_page == PAGE_SYSTEM_UPDATE) build_system_update_page();
+    else if (g_page == PAGE_RESET_ARIAOS) build_reset_ariaos_page();
     else if (g_page == PAGE_UNINSTALL) build_uninstall_page();
     else if (g_page == PAGE_UNINSTALL_PREPARE) build_uninstall_prepare_page();
     else if (g_page == PAGE_UNINSTALL_DENIED) build_uninstall_denied_page();
@@ -2026,7 +2030,7 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_MUSIC, "palette", "控制中心样式", "合并式 / 分离式", PAGE_CC_STYLE, "控制中心 样式 合并 分离 下拉 通知"},
     {SETTINGS_COLOR_MUSIC, "description", "歌词", "大小 / 分行 / 亮屏", PAGE_LYRICS, "歌词 翻译 分行 智能分行 字体 大小 主语言 副语言 界面 始终亮屏 常亮 电源键"},
     {SETTINGS_COLOR_MUSIC, "queue_music", "正在播放界面", "WPS 布局", PAGE_WPS, "wps 封面 歌词 播放器 布局"},
-    {SETTINGS_COLOR_SYSTEM, "keyboard", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
+    {SETTINGS_COLOR_SYSTEM, "smart_button", "按键设置", "物理按键", PAGE_KEYS, "按键 手势 电源 音量 双击 长按"},
     {SETTINGS_COLOR_SYSTEM, "calendar_month", "日期与时间", "自动校时 / 时间 / 时区", PAGE_REGION, "日期 时间 地区 时区 ntp 自动校时 手动时间 中国台北 台北 香港 日本 美国 utc"},
     {SETTINGS_COLOR_SYSTEM, "my_location", "选择时区", "全球常用时区", PAGE_TIMEZONE_LIST, "时区 地区 北京 上海 香港 台北 东京 纽约 伦敦 utc"},
     {SETTINGS_COLOR_MUSIC, "palette", "更多", "桌面模糊 / 隐藏应用名称", PAGE_PERSONALIZE_MORE, "更多 桌面 不透明 模糊 隐藏 应用名称 标签"},
@@ -2035,11 +2039,11 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_CONNECT, "bluetooth", "蓝牙", "蓝牙 / DAC", PAGE_BT, "bt 蓝牙 耳机 音箱 dac 配对"},
     {SETTINGS_COLOR_CONNECT, "usb", "USB OTG", "外接存储", PAGE_MTP, "otg usb u盘 移动硬盘 外接 存储"},
     {SETTINGS_COLOR_SYSTEM, "lock", "锁屏", "上滑解锁", PAGE_LOCK, "锁屏 解锁 息屏 电源键 时钟"},
-    {SETTINGS_COLOR_DB, "speaker", "声音与播放", "系统音量 / 输出设备 / 回放增益", PAGE_VOLUME, "声音 播放 音频设置 输出设备 回放增益 音量 增益"},
+    {SETTINGS_COLOR_DB, "volume_up", "声音与播放", "系统音量 / 输出设备 / 回放增益", PAGE_VOLUME, "声音 播放 音频设置 输出设备 回放增益 音量 增益"},
     {SETTINGS_COLOR_DB, "graphic_eq", "音效与调音", "均衡器 / PEQ / MSEB", PAGE_EQ_MENU, "声音调节 音效 均衡器 equalizer peq 参数均衡 mseb"},
     {SETTINGS_COLOR_DB, "database", "数据库", "排序 / 搜索 / 分词", PAGE_DATABASE, "数据库 排序 搜索 分词 拼音"},
-    {SETTINGS_COLOR_SYSTEM, "inventory_2", "应用与服务", "管理应用、权限与缓存", PAGE_PERSIST, "应用 服务 数据 持久化 缓存 卸载 通知 气泡 停止 蓝牙 歌词 存储 清理"},
-    {SETTINGS_COLOR_SYSTEM, "settings", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 懒加载 预加载 帧率 内存"},
+    {SETTINGS_COLOR_SYSTEM, "apps", "应用与服务", "管理应用、权限与缓存", PAGE_PERSIST, "应用 服务 数据 持久化 缓存 卸载 通知 气泡 停止 蓝牙 歌词 存储 清理"},
+    {SETTINGS_COLOR_SYSTEM, "code", "开发者选项", "", PAGE_DEVELOPER, "开发者 developer 调试 动画 过渡 懒加载 预加载 帧率 内存"},
     {SETTINGS_COLOR_SYSTEM, "swap_horiz", "界面动画过渡", "", PAGE_UI_TRANSITION, "界面 动画 过渡 纵向 横向 页面"},
     {SETTINGS_COLOR_SYSTEM, "image", "曲库封面加载", "懒加载 / 预加载 / 名称封面可视化", PAGE_DEV_COVER_LOAD, "封面 懒加载 预加载 延迟 默认 名称 可视化"},
     {SETTINGS_COLOR_SYSTEM, "tune", "资源占用调试", "帧率与内存", PAGE_DEV_PERF, "帧率 fps 内存 资源占用 调试"},
@@ -2047,16 +2051,16 @@ static const setting_item_t g_setting_items[] = {
     {SETTINGS_COLOR_SYSTEM, "usb", "ADB 调试", "USB 调试", PAGE_DEV_ADB, "adb usb 调试 开发者 android 电脑 命令行"},
     {SETTINGS_COLOR_SYSTEM, "usb", "大容量存储", "U 盘模式（开发者）", PAGE_STORAGE, "大容量存储 u盘 电脑 存储卡 卸载 开发者"},
     {SETTINGS_COLOR_MUSIC, "palette", "图标包", "桌面图标风格", PAGE_ICON_PACKS, "图标 icon pack 桌面 风格 导入"},
-    {SETTINGS_COLOR_CONNECT, "devices", "更多连接", "AirPlay / DLNA", PAGE_MORE_CONN, "更多连接 airplay dlna 接收 投送 投放 无线 音乐 推送"},
+    {SETTINGS_COLOR_CONNECT, "cast", "更多连接", "AirPlay / DLNA", PAGE_MORE_CONN, "更多连接 airplay dlna 接收 投送 投放 无线 音乐 推送"},
     {SETTINGS_COLOR_CONNECT, "spatial_audio", "AirPlay 接收", "无线投送", PAGE_MORE_CONN, "airplay 隔空投送 投送"},
     {SETTINGS_COLOR_CONNECT, "surround_sound", "DLNA 接收", "无线投送", PAGE_MORE_CONN, "dlna upnp 投送 无线"},
     {SETTINGS_COLOR_SYSTEM, "usb", "USB 行为", "USB 声卡 / MTP / OTG", PAGE_MTP, "usb 行为 dac 声卡 uac 文件传输 mtp otg 电脑 存储卡 采样率 384"},
     {SETTINGS_COLOR_SYSTEM, "brightness_6", "显示和亮度", "亮度 / 深色模式 / 熄屏", PAGE_DISPLAY, "显示 亮度 屏幕 熄屏 常亮 平滑 深色 暗黑 dark mode"},
-    {SETTINGS_COLOR_SYSTEM, "explore", "语言", "多语言 / Language", PAGE_LANGUAGE, "语言 language 中文 english 日本語 한국어 français deutsch русский"},
+    {SETTINGS_COLOR_SYSTEM, "translate", "语言", "多语言 / Language", PAGE_LANGUAGE, "语言 language 中文 english 日本語 한국어 français deutsch русский"},
     {SETTINGS_COLOR_SYSTEM, "keyboard", "输入法", "键盘布局 / 中文拼音", PAGE_IME, "输入法 键盘 keyboard ime 拼音 qwerty azerty qwertz йцукен 法语 德语 俄语"},
     {SETTINGS_COLOR_SYSTEM, "system_update", "系统与更新", "系统更新", PAGE_SYSTEM_UPDATE_MENU, "系统 更新 固件 升级 system update ota upt sup 恢复模式"},
     {SETTINGS_COLOR_SYSTEM, "system_update", "系统更新", "在线 / 本地升级", PAGE_SYSTEM_UPDATE, "系统更新 在线 本地 upt sup 固件 升级 恢复模式 recovery"},
-    {SETTINGS_COLOR_SYSTEM, "description", "关于", "许可证与开源组件", PAGE_ABOUT, "关于 许可证 license 开源 致谢"},
+    {SETTINGS_COLOR_SYSTEM, "info", "关于", "许可证与开源组件", PAGE_ABOUT, "关于 许可证 license 开源 致谢"},
 };
 #define SETTING_ITEM_COUNT ((int) (sizeof(g_setting_items) / sizeof(g_setting_items[0])))
 
@@ -2359,13 +2363,13 @@ static void build_root_page(void)
                    PAGE_WIFI, false);
     build_main_row(b1, 84, "蓝牙", "", "bluetooth", SETTINGS_COLOR_DB,
                    PAGE_BT, false);
-    build_main_row(b1, 168, "更多连接", "", "devices", SETTINGS_COLOR_DB,
+    build_main_row(b1, 168, "更多连接", "", "cast", SETTINGS_COLOR_DB,
                    PAGE_MORE_CONN, true);
     y += 252 + 16;
 
     /* Block 2: 音频与曲库 */
     lv_obj_t * b2 = build_main_block(g_root_groups, y, 3);
-    build_main_row(b2, 0, "声音与播放", "", "speaker",
+    build_main_row(b2, 0, "声音与播放", "", "volume_up",
                    SETTINGS_COLOR_DB, PAGE_VOLUME, false);
     build_main_row(b2, 84, "音效与调音", "", "graphic_eq",
                    SETTINGS_COLOR_DB, PAGE_EQ_MENU, false);
@@ -2383,7 +2387,7 @@ static void build_root_page(void)
 
     /* Block 4: 系统 */
     lv_obj_t * b4 = build_main_block(g_root_groups, y, 7);
-    build_main_row(b4, 0, "按键设置", "", "keyboard",
+    build_main_row(b4, 0, "按键设置", "", "smart_button",
                    SETTINGS_COLOR_DB, PAGE_KEYS, false);
     build_main_row(b4, 84, "USB 行为", "", "usb",
                    SETTINGS_COLOR_DB, PAGE_MTP, false);
@@ -2397,13 +2401,13 @@ static void build_root_page(void)
     } else {
         snprintf(lang_row_title, sizeof(lang_row_title), "%s", TR("语言"));
     }
-    build_main_row(b4, 252, lang_row_title, "", "explore",
+    build_main_row(b4, 252, lang_row_title, "", "translate",
                    SETTINGS_COLOR_DB, PAGE_LANGUAGE, false);
     build_main_row(b4, 336, "输入法", "", "keyboard",
                    SETTINGS_COLOR_DB, PAGE_IME, false);
-    build_main_row(b4, 420, "应用与服务", "", "inventory_2",
+    build_main_row(b4, 420, "应用与服务", "", "apps",
                    SETTINGS_COLOR_DB, PAGE_PERSIST, false);
-    build_main_row(b4, 504, "开发者选项", "", "settings",
+    build_main_row(b4, 504, "开发者选项", "", "code",
                    SETTINGS_COLOR_DB, PAGE_DEVELOPER, true);
     y += 588 + 16;
 
@@ -2411,7 +2415,7 @@ static void build_root_page(void)
     lv_obj_t * b5 = build_main_block(g_root_groups, y, 2);
     build_main_row(b5, 0, "系统与更新", "", "system_update",
                    SETTINGS_COLOR_DB, PAGE_SYSTEM_UPDATE_MENU, false);
-    build_main_row(b5, 84, "关于", "", "description",
+    build_main_row(b5, 84, "关于", "", "info",
                    SETTINGS_COLOR_DB, PAGE_ABOUT, true);
     y += 168 + 44;
     lv_obj_set_height(g_root_groups, y);
@@ -2472,7 +2476,7 @@ static void build_fx_effect_page(int id)
     };
     if (id < 0 || id >= 6) return;
     lv_obj_t * sc = build_db_scroll_page(titles[id]);
-    shelf_fx_ui_build_effect(build_db_scroll_body(sc, 227, 430), id);
+    shelf_fx_ui_build_effect(build_db_scroll_body(sc, 227, id == 0 ? 780 : 430), id);
 }
 
 static void build_audio_page(void)
@@ -4555,7 +4559,7 @@ static void build_license_sponsor_page(void)
     lv_obj_t * col = lic_column(sc);
     lv_obj_set_style_pad_row(col, 10, 0);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lic_paragraph(col, TR("请注意，此赞助和ShelfOS没有任何关系。收款码来自其原项目Github仓库的公开赞助链接，链接可能随时失效。"));
+    lic_paragraph(col, TR("请注意，此赞助和AriaOS没有任何关系。收款码来自其原项目Github仓库的公开赞助链接，链接可能随时失效。"));
 
     bool two = e->sponsor_url2 && e->sponsor_url2[0];
     lic_qr_section(col, two ? e->sponsor_label : NULL, e->sponsor_url, two ? 160 : 200);
@@ -4578,6 +4582,249 @@ static void build_license_link_page(void)
     lic_qr_section(col, NULL, e->github_url, 200);
 }
 
+static bool g_reset_armed;
+static lv_obj_t * g_reset_btn_lbl;
+
+#ifndef HOST_PREVIEW
+static void reset_rm_rf(const char * path)
+{
+    if (!path || !path[0]) return;
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR * d = opendir(path);
+        if (d) {
+            struct dirent * de;
+            while ((de = readdir(d)) != NULL) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+                char child[640];
+                snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+                reset_rm_rf(child);
+            }
+            closedir(d);
+        }
+        rmdir(path);
+    } else {
+        unlink(path);
+    }
+}
+
+static bool reset_is_preserved_data_entry(const char * name)
+{
+    static const char * const keep[] = {
+        "sonix_dmrd",
+        "sonix_libupnp.so.6.4.1",
+        "alsa.conf",
+        "bt_macaddr.txt",
+        "macaddr.txt",
+        "swapfile",
+        "dbus",
+        "dlna_cast",
+        "wifi",
+    };
+    for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); i++) {
+        if (strcmp(name, keep[i]) == 0) return true;
+    }
+    return false;
+}
+
+static void reset_ariaos_wipe_data(void)
+{
+    const char * root = shelf_root();
+    if (!root || !root[0]) return;
+
+    /* 1. Delete user configs, logs, database, and wallpapers in shelf_root(). */
+    DIR * rd = opendir(root);
+    if (rd) {
+        struct dirent * de;
+        while ((de = readdir(rd)) != NULL) {
+            const char * n = de->d_name;
+            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+            if (strcmp(n, "system_version.cfg") == 0) continue;
+            size_t len = strlen(n);
+            bool del = false;
+            if (len > 4 && strcmp(n + len - 4, ".cfg") == 0) del = true;
+            else if (len > 4 && strcmp(n + len - 4, ".sdb") == 0) del = true;
+            else if (len > 4 && strcmp(n + len - 4, ".log") == 0) del = true;
+            else if (strcmp(n, "wallpaper_home.raw") == 0 ||
+                     strcmp(n, "wallpaper_lock.raw") == 0) del = true;
+            if (del) {
+                char p[512];
+                snprintf(p, sizeof(p), "%s/%s", root, n);
+                unlink(p);
+            }
+        }
+        closedir(rd);
+    }
+
+    /* 2. Delete caches, installed icon packs, and store downloads. */
+    static const char * const top_dirs[] = { "cache", "icon_packs", "store" };
+    for (size_t i = 0; i < sizeof(top_dirs) / sizeof(top_dirs[0]); i++) {
+        char p[512];
+        snprintf(p, sizeof(p), "%s/%s", root, top_dirs[i]);
+        reset_rm_rf(p);
+    }
+
+    /* 3. Remove all non-system third-party apps from <root>/apps/. */
+    char apps_dir[512];
+    snprintf(apps_dir, sizeof(apps_dir), "%s/apps", root);
+    DIR * ad = opendir(apps_dir);
+    if (ad) {
+        struct dirent * de;
+        while ((de = readdir(ad)) != NULL) {
+            const char * n = de->d_name;
+            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+            if (shelf_app_is_system(n)) continue;
+            char p[640];
+            snprintf(p, sizeof(p), "%s/%s", apps_dir, n);
+            reset_rm_rf(p);
+        }
+        closedir(ad);
+    }
+
+    /* 4. Wipe all personal data inside <root>/data/ while keeping runtime assets. */
+    char data_dir[512];
+    snprintf(data_dir, sizeof(data_dir), "%s/data", root);
+    DIR * dd = opendir(data_dir);
+    if (dd) {
+        struct dirent * de;
+        while ((de = readdir(dd)) != NULL) {
+            const char * n = de->d_name;
+            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+            if (reset_is_preserved_data_entry(n)) continue;
+            char p[640];
+            snprintf(p, sizeof(p), "%s/%s", data_dir, n);
+            reset_rm_rf(p);
+        }
+        closedir(dd);
+    }
+}
+#endif
+
+static void reset_ariaos_btn_cb(lv_event_t * e)
+{
+    (void) e;
+    if (!g_reset_armed) {
+        g_reset_armed = true;
+        if (g_reset_btn_lbl) lv_label_set_text(g_reset_btn_lbl, TR("确认重置并重启"));
+        shelf_ui_toast(TR("请再次点击以确认重置"), 2400);
+        return;
+    }
+#ifdef HOST_PREVIEW
+    g_reset_armed = false;
+    if (g_reset_btn_lbl) lv_label_set_text(g_reset_btn_lbl, TR("立即重置并重启"));
+    shelf_ui_toast(TR("预览模式下不会重置系统"), 2000);
+#else
+    shelf_ui_set_exit_locked(true);
+    shelf_ui_toast(TR("正在重置 AriaOS…"), 3000);
+    lv_refr_now(NULL);
+    shelf_crash_mark_clean_exit();
+    reset_ariaos_wipe_data();
+    shelf_update_reboot();
+#endif
+}
+
+static void build_reset_ariaos_page(void)
+{
+    g_reset_armed = false;
+    g_reset_btn_lbl = NULL;
+
+    lv_obj_t * sc = build_db_scroll_page("重置 AriaOS");
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 227);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 16, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, LV_SIZE_CONTENT);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(card, 22, 0);
+    lv_obj_set_style_pad_row(card, 12, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * p1 = lv_label_create(card);
+    lv_label_set_text(p1, TR("重置后将清除所有 AriaOS 个人设置、Wi-Fi 与蓝牙配对记录、备忘录、闹钟、壁纸、曲库缓存以及您安装的第三方应用与图标包，设备将自动重启并重新进入首次开机引导。"));
+    set_font(p1, g_font_14);
+    lv_label_set_long_mode(p1, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(p1, 392);
+    lv_obj_set_style_text_color(p1, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_text_line_space(p1, 5, 0);
+
+    lv_obj_t * p2 = lv_label_create(card);
+    lv_label_set_text(p2, TR("您存储在存储卡根目录中的音乐、照片、视频等媒体文件不会被删除。"));
+    set_font(p2, g_font_14);
+    lv_label_set_long_mode(p2, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(p2, 392);
+    lv_obj_set_style_text_color(p2, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_line_space(p2, 4, 0);
+
+    lv_obj_t * btn = lv_obj_create(col);
+    lv_obj_remove_style_all(btn);
+    lv_obj_set_size(btn, 436, 58);
+    light_surface(btn, 0xD32F2F, 29);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0xB71C1C), LV_STATE_PRESSED);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(btn, reset_ariaos_btn_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    g_reset_btn_lbl = lv_label_create(btn);
+    lv_label_set_text(g_reset_btn_lbl, TR("立即重置并重启"));
+    set_font(g_reset_btn_lbl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(g_reset_btn_lbl, lv_color_white(), 0);
+    lv_obj_center(g_reset_btn_lbl);
+}
+
+static lv_obj_t * sys_menu_row(lv_obj_t * col, const char * icon,
+                               const char * title, const char * right_val,
+                               lv_event_cb_t cb, int target_page)
+{
+    lv_obj_t * card = lv_obj_create(col);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_size(card, 436, 84);
+    light_surface(card, LIGHT_CARD, 24);
+    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(card, cb, LV_EVENT_SHORT_CLICKED,
+                        (void *) (intptr_t) target_page);
+
+    lv_obj_t * ib = ui_obj(card, 18, 20, 44, 44);
+    lv_obj_clear_flag(ib, LV_OBJ_FLAG_CLICKABLE);
+    light_surface(ib, LIGHT_SURFACE, 22);
+    lv_obj_t * ic = shelf_icon_create(ib, icon, 10, 10, 24);
+    lv_obj_set_style_image_recolor(ic, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
+
+    lv_obj_t * tl = lv_label_create(card);
+    lv_label_set_text(tl, TR(title));
+    set_font(tl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(tl, 76, 30);
+    lv_obj_set_width(tl, right_val ? 184 : 310);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_MODE_DOTS);
+
+    if (right_val && right_val[0]) {
+        lv_obj_t * vl = lv_label_create(card);
+        lv_label_set_text(vl, right_val);
+        set_font(vl, g_font_14 ? g_font_14 : g_font_12);
+        lv_obj_set_style_text_color(vl, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(vl, 262, 33);
+        lv_obj_set_size(vl, 128, 22);
+    }
+
+    lv_obj_t * ch = shelf_icon_create(card, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
+    return card;
+}
+
 static void build_system_update_menu_page(void)
 {
     lv_obj_t * sc = build_db_scroll_page("系统与更新");
@@ -4590,104 +4837,14 @@ static void build_system_update_menu_page(void)
     lv_obj_set_style_pad_bottom(col, 64, 0);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
 
-    char ver[32], build[32], sub[64];
+    char ver[32], build[32], vtag[40];
     shelf_update_current_version(ver, sizeof(ver), build, sizeof(build));
-    snprintf(sub, sizeof(sub), "Shelf OS v%s", ver);
+    snprintf(vtag, sizeof(vtag), "v%s", ver);
 
-    lv_obj_t * card = lv_obj_create(col);
-    lv_obj_remove_style_all(card);
-    lv_obj_set_size(card, 436, 84);
-    light_surface(card, LIGHT_CARD, 24);
-    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card, row_cb, LV_EVENT_SHORT_CLICKED,
-                        (void *) (intptr_t) PAGE_SYSTEM_UPDATE);
-
-    lv_obj_t * ib = ui_obj(card, 18, 20, 44, 44);
-    lv_obj_clear_flag(ib, LV_OBJ_FLAG_CLICKABLE);
-    light_surface(ib, LIGHT_SURFACE, 22);
-    lv_obj_t * ic = shelf_icon_create(ib, "system_update", 10, 10, 24);
-    lv_obj_set_style_image_recolor(ic, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
-
-    lv_obj_t * tl = lv_label_create(card);
-    lv_label_set_text(tl, TR("系统更新"));
-    set_font(tl, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(tl, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(tl, 76, 16);
-
-    lv_obj_t * sl = lv_label_create(card);
-    lv_label_set_text(sl, sub);
-    set_font(sl, g_font_14);
-    lv_obj_set_style_text_color(sl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(sl, 76, 48);
-
-    lv_obj_t * ch = shelf_icon_create(card, "chevron_right", 396, 30, 24);
-    lv_obj_set_style_image_recolor(ch, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_image_recolor_opa(ch, LV_OPA_COVER, 0);
-
-    lv_obj_t * mb = lv_obj_create(col);
-    lv_obj_remove_style_all(mb);
-    lv_obj_set_size(mb, 436, 84);
-    light_surface(mb, LIGHT_CARD, 24);
-    lv_obj_set_style_bg_color(mb, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
-    lv_obj_add_flag(mb, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(mb, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(mb, row_cb, LV_EVENT_SHORT_CLICKED,
-                        (void *) (intptr_t) PAGE_MULTIBOOT);
-    lv_obj_t * mib = ui_obj(mb, 18, 20, 44, 44);
-    lv_obj_clear_flag(mib, LV_OBJ_FLAG_CLICKABLE);
-    light_surface(mib, LIGHT_SURFACE, 22);
-    lv_obj_t * mic = shelf_icon_create(mib, "devices", 10, 10, 24);
-    lv_obj_set_style_image_recolor(mic, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_image_recolor_opa(mic, LV_OPA_COVER, 0);
-    lv_obj_t * mt = lv_label_create(mb);
-    lv_label_set_text(mt, TR("多启动"));
-    set_font(mt, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(mt, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(mt, 76, 16);
-    lv_obj_t * msl = lv_label_create(mb);
-    lv_label_set_text(msl, TR("管理与更新其它系统"));
-    set_font(msl, g_font_14);
-    lv_obj_set_style_text_color(msl, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(msl, 76, 48);
-    lv_obj_t * mch = shelf_icon_create(mb, "chevron_right", 396, 30, 24);
-    lv_obj_set_style_image_recolor(mch, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_image_recolor_opa(mch, LV_OPA_COVER, 0);
-
-    lv_obj_t * un = lv_obj_create(col);
-    lv_obj_remove_style_all(un);
-    lv_obj_set_size(un, 436, 84);
-    light_surface(un, LIGHT_CARD, 24);
-    lv_obj_set_style_bg_color(un, lv_color_hex(LIGHT_SELECTED), LV_STATE_PRESSED);
-    lv_obj_add_flag(un, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(un, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(un, un_entry_guard_cb, LV_EVENT_SHORT_CLICKED,
-                        (void *) (intptr_t) PAGE_UNINSTALL);
-
-    lv_obj_t * uib = ui_obj(un, 18, 20, 44, 44);
-    lv_obj_clear_flag(uib, LV_OBJ_FLAG_CLICKABLE);
-    light_surface(uib, LIGHT_SURFACE, 22);
-    lv_obj_t * uic = shelf_icon_create(uib, "delete", 10, 10, 24);
-    lv_obj_set_style_image_recolor(uic, lv_color_hex(LIGHT_PRIMARY), 0);
-    lv_obj_set_style_image_recolor_opa(uic, LV_OPA_COVER, 0);
-
-    lv_obj_t * ut = lv_label_create(un);
-    lv_label_set_text(ut, TR("卸载ShelfOS"));
-    set_font(ut, g_font_24 ? g_font_24 : g_font_18);
-    lv_obj_set_style_text_color(ut, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(ut, 76, 16);
-
-    lv_obj_t * us = lv_label_create(un);
-    lv_label_set_text(us, TR("重新安装其他系统"));
-    set_font(us, g_font_14);
-    lv_obj_set_style_text_color(us, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_pos(us, 76, 48);
-
-    lv_obj_t * uch = shelf_icon_create(un, "chevron_right", 396, 30, 24);
-    lv_obj_set_style_image_recolor(uch, lv_color_hex(LIGHT_MUTED), 0);
-    lv_obj_set_style_image_recolor_opa(uch, LV_OPA_COVER, 0);
+    sys_menu_row(col, "system_update", "系统更新", vtag, row_cb, PAGE_SYSTEM_UPDATE);
+    sys_menu_row(col, "swap_horiz", "多启动", NULL, row_cb, PAGE_MULTIBOOT);
+    sys_menu_row(col, "refresh", "重置 AriaOS", NULL, row_cb, PAGE_RESET_ARIAOS);
+    sys_menu_row(col, "delete", "卸载 AriaOS", NULL, un_entry_guard_cb, PAGE_UNINSTALL);
 }
 
 static void un_lock_ensure(void)
@@ -4966,7 +5123,7 @@ static void un_continue_cb(lv_event_t * e)
 
 static void build_uninstall_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("卸载ShelfOS");
+    lv_obj_t * sc = build_db_scroll_page("卸载 AriaOS");
     lv_obj_t * col = lv_obj_create(sc);
     lv_obj_remove_style_all(col);
     lv_obj_set_pos(col, 22, 227);
@@ -4978,10 +5135,10 @@ static void build_uninstall_page(void)
 
     lv_obj_t * desc = lv_label_create(col);
     lv_label_set_text(desc, TR(
-        "您可以卸载ShelfOS，并重新安装其他的主流系统。卸载ShelfOS后，"
-        "ShelfOS数据会被清除，但是您的歌曲、图片等资源不会消失。"
+        "您可以卸载AriaOS，并重新安装其他的主流系统。卸载AriaOS后，"
+        "AriaOS数据会被清除，但是您的歌曲、图片等资源不会消失。"
         "您也可以将其他第三方固件放置到TF卡根目录，并按住音量上键和开机键，"
-        "来覆盖安装ShelfOS。"));
+        "来覆盖安装AriaOS。"));
     set_font(desc, g_font_14);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(desc, lv_color_hex(LIGHT_MUTED), 0);
@@ -5075,7 +5232,7 @@ static void build_uninstall_prepare_page(void)
 
     lv_obj_t * note = lv_label_create(col);
     lv_label_set_text(note, TR(
-        "卸载ShelfOS后，您的ShelfOS数据不会被保存。在卸载前，您可以开启开发者选项中的"
+        "卸载AriaOS后，您的AriaOS数据不会被保存。在卸载前，您可以开启开发者选项中的"
         "USB 大容量存储模式，并备份.Firmware中的数据。"));
     set_font(note, g_font_12);
     lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
@@ -5686,7 +5843,7 @@ static void build_multiboot_page(void)
 
     lv_obj_t * desc = lv_label_create(col);
     lv_label_set_text(desc, TR(
-        "ShelfOS支持与其它系统并存启动。开机时按下音量减和开机键，"
+        "AriaOS支持与其它系统并存启动。开机时按下音量减和开机键，"
         "即可进入到多启动菜单，并选择默认启动的操作系统。注意，"
         "这些系统为了兼容多启动框架，可能已经做了一定的修改。"));
     set_font(desc, g_font_14);
@@ -5935,7 +6092,7 @@ static void build_system_update_page(void)
     lv_obj_set_style_image_recolor_opa(hi, LV_OPA_COVER, 0);
 
     char htitle[64];
-    snprintf(htitle, sizeof(htitle), "Shelf OS v%s", ver);
+    snprintf(htitle, sizeof(htitle), "AriaOS v%s", ver);
     lv_obj_t * ht = lv_label_create(hrow);
     lv_label_set_text(ht, htitle);
     set_font(ht, g_font_24 ? g_font_24 : g_font_18);
@@ -7967,7 +8124,7 @@ static void build_personalize_page(void)
     lv_obj_set_style_text_color(wt, lv_color_hex(LIGHT_INK), 0);
     lv_obj_set_pos(wt, 18, 180);
     lv_obj_t * ws = lv_label_create(c_wps);
-    lv_label_set_text(ws, (xtitle && xtitle[0]) ? xtitle : ((xsel && xsel[0]) ? TR("Compas 主题") : TR("Shelf 默认")));
+    lv_label_set_text(ws, (xtitle && xtitle[0]) ? xtitle : ((xsel && xsel[0]) ? TR("Compas 主题") : TR("AriaOS 默认")));
     set_font(ws, g_font_12);
     lv_label_set_long_mode(ws, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_width(ws, 174);
@@ -9644,7 +9801,7 @@ static void build_artist_page(void)
     }
 
     lv_obj_t * hint = lv_label_create(sc);
-    lv_label_set_text(hint, "按分隔符拆分多位歌手标签（如 A & B、A feat. B）；例外名单见卡根 artist_exceptions.txt（默认 AC/DC）");
+    lv_label_set_text(hint, TR("按分隔符拆分多位歌手标签（如 A & B、A feat. B）；例外名单见卡根 artist_exceptions.txt（默认 AC/DC）"));
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
@@ -9994,7 +10151,7 @@ static void build_wps_page(void)
         g_wps_builtin_badge = badge;
 
         lv_obj_t * nm = lv_label_create(card);
-        lv_label_set_text(nm, TR("Shelf 默认"));
+        lv_label_set_text(nm, TR("AriaOS 默认"));
         set_font(nm, g_font_18 ? g_font_18 : g_font_14);
         lv_obj_set_style_text_color(nm, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
@@ -12625,7 +12782,7 @@ static void otg_refresh_ui(bool force)
         char buf[160];
         if (shelf_otg_usb_claimed()) snprintf(buf, sizeof(buf), "%s", st.message[0] ? st.message : "USB 端口被占用");
         else if (!st.enabled) snprintf(buf, sizeof(buf), "OTG 外接存储已关闭");
-        else if (st.count > 0) snprintf(buf, sizeof(buf), "已挂载 %d 个 USB 存储（文件应用 → 存储卡 → USB1…）", st.count);
+        else if (st.count > 0) snprintf(buf, sizeof(buf), TR("已挂载 %d 个外部 USB 存储设备（可在「文件」中访问）"), st.count);
         else snprintf(buf, sizeof(buf), "等待插入 USB 存储设备（使用 OTG 转接头）");
         lv_label_set_text(g_otg_status_lbl, buf);
     }
@@ -12971,7 +13128,7 @@ static void build_otg_page(void)
     lv_obj_clear_flag(g_otg_lower, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t * hint = lv_label_create(g_otg_lower);
-    lv_label_set_text(hint, "NormalDRP 主机模式，支持 FAT32 / exFAT；挂载后可在「文件 → 存储卡」打开 USB1… 目录。");
+    lv_label_set_text(hint, TR("NormalDRP 主机模式，支持 FAT32 / exFAT；挂载后可在「文件」的外部存储中直接访问。"));
     set_font(hint, g_font_14);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(hint, lv_color_hex(LIGHT_MUTED), 0);
@@ -13459,6 +13616,7 @@ static int settings_page_from_key(const char * name)
     if (strcmp(name, "ime") == 0 || strcmp(name, "keyboard") == 0) return PAGE_IME;
     if (strcmp(name, "system") == 0 || strcmp(name, "system-menu") == 0) return PAGE_SYSTEM_UPDATE_MENU;
     if (strcmp(name, "system-update") == 0 || strcmp(name, "update") == 0) return PAGE_SYSTEM_UPDATE;
+    if (strcmp(name, "reset") == 0 || strcmp(name, "reset-ariaos") == 0) return PAGE_RESET_ARIAOS;
     if (strcmp(name, "uninstall") == 0) return PAGE_UNINSTALL;
     if (strcmp(name, "multiboot") == 0) return PAGE_MULTIBOOT;
     if (strncmp(name, "multiboot-detail", 16) == 0) {

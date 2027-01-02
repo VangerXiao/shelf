@@ -9,6 +9,7 @@
  */
 #define _GNU_SOURCE
 #include "shelf.h"
+#include "shelf_crash.h"
 #include "shelf_audio.h"
 #include "shelf_audioc.h"
 #include "shelf_library.h"
@@ -658,6 +659,60 @@ static int natural_next(daemon_t * d, int index)
     return 0;
 }
 
+/* Non-mutating peek of natural_next() so crossfade can check same-album gapless
+ * boundaries before committing the queue advance. Caller holds d->lock. */
+static int natural_next_peek(const daemon_t * d, int index)
+{
+    if (d->queue_count > 0 && d->queue) {
+        int pos = d->qpos;
+        if (pos < 0 || pos >= d->queue_count || d->queue[pos] != index) {
+            pos = -1;
+            for (int i = 0; i < d->queue_count; i++) {
+                if (d->queue[i] == index) { pos = i; break; }
+            }
+            if (pos < 0) pos = 0;
+        }
+        if (d->mode == MODE_REPEAT_ONE) return index;
+        if (d->mode == MODE_SHUFFLE) {
+            if (!d->qshuffle_order || d->qshuffle_len != d->queue_count)
+                return d->queue[(pos + 1) % d->queue_count];
+            int sp = d->qshuffle_pos;
+            if (sp < 0 || sp >= d->queue_count || d->qshuffle_order[sp] != pos) {
+                for (int i = 0; i < d->queue_count; i++) {
+                    if (d->qshuffle_order[i] == pos) { sp = i; break; }
+                }
+            }
+            int next_sp = sp + 1;
+            if (next_sp >= d->queue_count) return d->queue[(pos + 1) % d->queue_count];
+            return d->queue[d->qshuffle_order[next_sp]];
+        }
+        int np = pos + 1;
+        if (np >= d->queue_count) {
+            if (d->mode == MODE_SEQUENTIAL) return -1;
+            np = 0;
+        }
+        return d->queue[np];
+    }
+    if (d->total <= 0) return -1;
+    if (d->mode == MODE_REPEAT_ONE) return index;
+    if (d->mode == MODE_SHUFFLE) {
+        if (!d->shuffle_order || d->shuffle_len != d->total)
+            return (index + 1) % d->total;
+        int sp = d->shuffle_pos;
+        if (sp < 0 || sp >= d->total || d->shuffle_order[sp] != index) {
+            for (int i = 0; i < d->total; i++) {
+                if (d->shuffle_order[i] == index) { sp = i; break; }
+            }
+        }
+        int next_sp = sp + 1;
+        if (next_sp >= d->total) return (index + 1) % d->total;
+        return d->shuffle_order[next_sp];
+    }
+    if (index + 1 < d->total) return index + 1;
+    if (d->mode == MODE_SEQUENTIAL) return -1;
+    return 0;
+}
+
 /* Manual next/prev step; repeat_one behaves like repeat_all here,
  * while shuffle respects the active shuffle permutation in both queue and library modes.
  * Caller holds d->lock. */
@@ -1163,6 +1218,8 @@ static bool decoder_open(decoder_t * dec, const char * path)
 
 static uint32_t decoder_read_stereo(decoder_t * dec, int16_t * out, uint32_t frames)
 {
+    if (!dec || !out || frames == 0) return 0;
+    if (frames > PERIOD_SIZE) frames = PERIOD_SIZE;
     if (dec->type == 9)
         return alac_read_pcm_frames_stereo(dec->alac, out, frames);
     uint64_t got = 0;
@@ -1382,51 +1439,258 @@ static uint64_t segment_total_frames(const segment_t * seg, const decoder_t * de
     return 0;
 }
 
-static uint32_t fade_frames_for(uint32_t rate)
+#define PAUSE_FADE_MS 240
+#define EP_HALF_PI 1.57079632679f
+
+typedef struct {
+    bool enabled;
+    int in_ms;
+    int out_ms;
+    int overlap_ms;
+    bool on_auto;
+    bool on_manual;
+    bool on_pause;
+    bool skip_album;
+} fade_cfg_t;
+
+static uint64_t music_mono_ms(void)
 {
-    if (rate == 0) return 0;
-    shelf_audioc_state_t st;
-    if (!shelf_audioc_read_state(&st) || !st.fade_enabled || st.fade_ms <= 0)
-        return 0;
-    int ms = st.fade_ms;
-    if (ms > 2000) ms = 2000;
-    uint32_t f = (uint32_t) ((uint64_t) rate * (uint32_t) ms / 1000ull);
-    return f < 2 ? 2 : f;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
 }
 
-static void apply_fade_frames(int16_t * out, uint32_t frames, uint32_t fade_frames,
-                              uint32_t * fade_in_left, uint64_t pos_frames,
-                              uint64_t total_seg_frames)
+static void fade_cfg_poll(fade_cfg_t * fc, uint64_t * last_ms, bool force)
 {
-    for (uint32_t k = 0; k < frames; k++) {
-        float g = 1.0f;
-        if (*fade_in_left > 0) {
-            uint64_t done = (uint64_t) fade_frames - *fade_in_left;
-            float gi = (float) (done + 1) / (float) fade_frames;
-            if (gi < g) g = gi;
-            (*fade_in_left)--;
-        }
-        if (total_seg_frames) {
-            uint64_t cur = pos_frames + k;
-            if (cur < total_seg_frames) {
-                uint64_t rem = total_seg_frames - cur;
-                if (rem <= fade_frames) {
-                    float go = (float) rem / (float) fade_frames;
-                    if (go < g) g = go;
-                }
-            }
-        }
-        if (g < 1.0f) {
-            int32_t l = (int32_t) ((float) out[k * 2] * g);
-            int32_t r = (int32_t) ((float) out[k * 2 + 1] * g);
-            if (l > 32767) l = 32767;
-            else if (l < -32768) l = -32768;
-            if (r > 32767) r = 32767;
-            else if (r < -32768) r = -32768;
-            out[k * 2] = (int16_t) l;
-            out[k * 2 + 1] = (int16_t) r;
-        }
+    uint64_t now = music_mono_ms();
+    if (!force && *last_ms && now - *last_ms < 250) return;
+    *last_ms = now;
+    shelf_audioc_state_t st;
+    if (!shelf_audioc_read_state(&st)) {
+        memset(fc, 0, sizeof(*fc));
+        return;
     }
+    fc->enabled = st.fade_enabled;
+    fc->in_ms = st.fade_in_ms < 0 ? 0 : (st.fade_in_ms > 10000 ? 10000 : st.fade_in_ms);
+    fc->out_ms = st.fade_out_ms < 0 ? 0 : (st.fade_out_ms > 10000 ? 10000 : st.fade_out_ms);
+    fc->overlap_ms = st.fade_overlap_ms < 0 ? 0 : (st.fade_overlap_ms > 10000 ? 10000 : st.fade_overlap_ms);
+    fc->on_auto = st.fade_on_auto;
+    fc->on_manual = st.fade_on_manual;
+    fc->on_pause = st.fade_on_pause;
+    fc->skip_album = st.fade_skip_album;
+}
+
+static inline uint32_t ms_to_frames(uint32_t rate, int ms)
+{
+    if (rate == 0 || ms <= 0) return 0;
+    uint64_t f = (uint64_t) rate * (uint64_t) ms / 1000ull;
+    if (f > UINT32_MAX / 2) f = UINT32_MAX / 2;
+    return f < 2 ? 2u : (uint32_t) f;
+}
+
+static inline float ep_fade_in(float t)
+{
+    if (t <= 0.0f) return 0.0f;
+    if (t >= 1.0f) return 1.0f;
+    return sinf(t * EP_HALF_PI);
+}
+
+static inline float ep_fade_out(float t)
+{
+    if (t <= 0.0f) return 1.0f;
+    if (t >= 1.0f) return 0.0f;
+    return cosf(t * EP_HALF_PI);
+}
+
+static inline int16_t clamp_s16(int32_t v)
+{
+    if (v > 32767) return 32767;
+    if (v < -32768) return -32768;
+    return (int16_t) v;
+}
+
+static void apply_fade_in_ep(int16_t * out, uint32_t frames,
+                             uint32_t fade_total, uint32_t * fade_done)
+{
+    if (fade_total == 0 || *fade_done >= fade_total) return;
+    float inv = 1.0f / (float) fade_total;
+    for (uint32_t k = 0; k < frames && *fade_done < fade_total; k++) {
+        float g = ep_fade_in((float) (*fade_done + 1) * inv);
+        out[k * 2] = clamp_s16((int32_t) ((float) out[k * 2] * g));
+        out[k * 2 + 1] = clamp_s16((int32_t) ((float) out[k * 2 + 1] * g));
+        (*fade_done)++;
+    }
+}
+
+static void apply_fade_out_ep(int16_t * out, uint32_t frames,
+                              uint32_t fade_total, uint32_t * fade_done)
+{
+    if (fade_total == 0) return;
+    float inv = 1.0f / (float) fade_total;
+    for (uint32_t k = 0; k < frames; k++) {
+        float g = (*fade_done >= fade_total) ? 0.0f : ep_fade_out((float) (*fade_done) * inv);
+        out[k * 2] = clamp_s16((int32_t) ((float) out[k * 2] * g));
+        out[k * 2 + 1] = clamp_s16((int32_t) ((float) out[k * 2 + 1] * g));
+        if (*fade_done < fade_total) (*fade_done)++;
+    }
+}
+
+static bool same_album_tracks(const daemon_t * d, int a, int b)
+{
+    if (a < 0 || b < 0 || a >= d->total || b >= d->total || a == b) return false;
+    const char * aa = d->tracks[a].tags.album;
+    const char * bb = d->tracks[b].tags.album;
+    if (!aa[0] || !bb[0]) return false;
+    return strcasecmp(aa, bb) == 0;
+}
+
+/* Outgoing crossfade tail mixer: holds the previous track's decoder during the
+ * overlap window, linearly resampling if its sample rate differs from the
+ * incoming track, and mixing with an equal-power cosine fade-out envelope. */
+typedef struct {
+    bool active;
+    decoder_t dec;
+    segment_t seg;
+    uint64_t pos_frames;
+    int32_t gain_q16;
+    uint32_t src_rate;
+    uint32_t dst_rate;
+    uint32_t fade_total;
+    uint32_t fade_done;
+    int16_t * raw_buf;
+    uint32_t raw_cap;
+    uint32_t raw_avail;
+    double raw_pos;
+    int16_t prev_l, prev_r;
+} fade_tail_t;
+
+static void tail_close(fade_tail_t * t)
+{
+    if (!t) return;
+    if (t->active) decoder_close(&t->dec);
+    free(t->raw_buf);
+    memset(t, 0, sizeof(*t));
+}
+
+static bool tail_start(fade_tail_t * t, decoder_t * src_dec, const segment_t * src_seg,
+                       uint64_t pos_frames, int32_t gain_q16, uint32_t dst_rate,
+                       uint32_t fade_total_dst, uint32_t fade_done_dst)
+{
+    tail_close(t);
+    if (!src_dec || fade_total_dst == 0 || fade_done_dst >= fade_total_dst || dst_rate == 0) {
+        if (src_dec) decoder_close(src_dec);
+        return false;
+    }
+    t->raw_cap = PERIOD_SIZE * 2;
+    t->raw_buf = (int16_t *) malloc((size_t) t->raw_cap * 2 * sizeof(int16_t));
+    if (!t->raw_buf) {
+        decoder_close(src_dec);
+        return false;
+    }
+    t->active = true;
+    t->dec = *src_dec;
+    memset(src_dec, 0, sizeof(*src_dec));
+    t->seg = *src_seg;
+    t->pos_frames = pos_frames;
+    t->gain_q16 = gain_q16;
+    t->src_rate = t->dec.rate ? t->dec.rate : dst_rate;
+    t->dst_rate = dst_rate;
+    t->fade_total = fade_total_dst;
+    t->fade_done = fade_done_dst;
+    t->raw_avail = 0;
+    t->raw_pos = 0.0;
+    t->prev_l = 0;
+    t->prev_r = 0;
+    return true;
+}
+
+static uint32_t tail_read_src(fade_tail_t * t, int16_t * dst, uint32_t want)
+{
+    if (!t->active || want == 0) return 0;
+    if (want > PERIOD_SIZE) want = PERIOD_SIZE;
+    if (t->seg.limited) {
+        uint64_t rem = t->seg.limit_frames > t->pos_frames ? t->seg.limit_frames - t->pos_frames : 0;
+        if (rem < want) want = (uint32_t) rem;
+        if (want == 0) return 0;
+    }
+    uint32_t got = decoder_read_stereo(&t->dec, dst, want);
+    t->pos_frames += got;
+    return got;
+}
+
+static void tail_mix_into(fade_tail_t * t, int16_t * out, uint32_t frames)
+{
+    if (!t || !t->active || frames == 0) return;
+    float inv = 1.0f / (float) t->fade_total;
+    float rg = (float) t->gain_q16 / 65536.0f;
+
+    if (t->src_rate == t->dst_rate) {
+        uint32_t want = frames;
+        if (want > t->raw_cap) want = t->raw_cap;
+        uint32_t got = tail_read_src(t, t->raw_buf, want);
+        if (got == 0) {
+            tail_close(t);
+            return;
+        }
+        for (uint32_t k = 0; k < got; k++) {
+            if (t->fade_done >= t->fade_total) {
+                tail_close(t);
+                return;
+            }
+            float g = ep_fade_out((float) t->fade_done * inv) * rg;
+            int32_t l = (int32_t) out[k * 2] + (int32_t) ((float) t->raw_buf[k * 2] * g);
+            int32_t r = (int32_t) out[k * 2 + 1] + (int32_t) ((float) t->raw_buf[k * 2 + 1] * g);
+            out[k * 2] = clamp_s16(l);
+            out[k * 2 + 1] = clamp_s16(r);
+            t->fade_done++;
+        }
+        if (got < want || t->fade_done >= t->fade_total) tail_close(t);
+        return;
+    }
+
+    /* Lightweight linear resampler when outgoing and incoming sample rates differ. */
+    double step = (double) t->src_rate / (double) t->dst_rate;
+    for (uint32_t k = 0; k < frames; k++) {
+        if (t->fade_done >= t->fade_total) {
+            tail_close(t);
+            return;
+        }
+        uint32_t idx = (uint32_t) t->raw_pos;
+        while (idx + 1 >= t->raw_avail) {
+            if (t->raw_avail > 0 && idx < t->raw_avail) {
+                uint32_t keep = t->raw_avail - idx;
+                memmove(t->raw_buf, t->raw_buf + idx * 2, (size_t) keep * 2 * sizeof(int16_t));
+                t->raw_pos -= (double) idx;
+                t->raw_avail = keep;
+                idx = 0;
+            } else {
+                t->raw_avail = 0;
+                t->raw_pos = 0.0;
+                idx = 0;
+            }
+            uint32_t space = t->raw_cap - t->raw_avail;
+            if (space == 0) break;
+            uint32_t got = tail_read_src(t, t->raw_buf + t->raw_avail * 2, space);
+            if (got == 0) {
+                tail_close(t);
+                return;
+            }
+            t->raw_avail += got;
+        }
+        float frac = (float) (t->raw_pos - (double) idx);
+        float s0l = (float) t->raw_buf[idx * 2];
+        float s0r = (float) t->raw_buf[idx * 2 + 1];
+        float s1l = (idx + 1 < t->raw_avail) ? (float) t->raw_buf[(idx + 1) * 2] : s0l;
+        float s1r = (idx + 1 < t->raw_avail) ? (float) t->raw_buf[(idx + 1) * 2 + 1] : s0r;
+        float g = ep_fade_out((float) t->fade_done * inv) * rg;
+        int32_t l = (int32_t) out[k * 2] + (int32_t) ((s0l + (s1l - s0l) * frac) * g);
+        int32_t r = (int32_t) out[k * 2 + 1] + (int32_t) ((s0r + (s1r - s0r) * frac) * g);
+        out[k * 2] = clamp_s16(l);
+        out[k * 2 + 1] = clamp_s16(r);
+        t->raw_pos += step;
+        t->fade_done++;
+    }
+    if (t->fade_done >= t->fade_total) tail_close(t);
 }
 
 static void play_counts_path(char * out, size_t size)
@@ -1593,15 +1857,40 @@ static int play_from(daemon_t * d, int index, int generation)
 
     int result = TRACK_ABORTED;
     uint64_t pos_frames = start_offset_frames;
-    uint32_t fade_frames = fade_frames_for(dec.rate);
-    uint32_t fade_in_left = fade_frames;
+    fade_cfg_t fc;
+    uint64_t fc_poll_ms = 0;
+    memset(&fc, 0, sizeof(fc));
+    fade_cfg_poll(&fc, &fc_poll_ms, true);
+
+    uint32_t fade_in_total = 0;
+    uint32_t fade_in_done = 0;
+    if (fc.enabled) {
+        if (start_offset_frames == 0 && fc.on_manual && fc.in_ms > 0)
+            fade_in_total = ms_to_frames(dec.rate, fc.in_ms);
+        else if (start_offset_frames > 0 && fc.on_pause)
+            fade_in_total = ms_to_frames(dec.rate, PAUSE_FADE_MS);
+    }
+
+    bool auto_checked = false;
+    bool auto_skip_fade = false;
+    bool auto_fadeout_active = false;
+    uint32_t auto_fadeout_total = 0;
+    uint32_t auto_fadeout_done = 0;
+    fade_tail_t tail;
+    memset(&tail, 0, sizeof(tail));
+
     uint64_t total_seg_frames = segment_total_frames(&seg, &dec);
     bool was_paused = false;
+
     for (;;) {
+        fade_cfg_poll(&fc, &fc_poll_ms, false);
+
         pthread_mutex_lock(&d->lock);
         int quit = d->quit;
         int cur_gen = d->generation;
         int state = d->state;
+        bool stream_mode = d->stream_mode;
+        int target_track = d->track;
         bool seek = d->seek_req;
         uint64_t seek_ms = d->seek_ms;
         if (seek) d->seek_req = 0;
@@ -1613,7 +1902,116 @@ static int play_from(daemon_t * d, int index, int generation)
         }
         pthread_mutex_unlock(&d->lock);
 
-        if (quit || cur_gen != generation || state == SHELF_AUDIO_STOPPED) {
+        if (quit || state == SHELF_AUDIO_STOPPED) {
+            result = TRACK_ABORTED;
+            break;
+        }
+
+        /* Manual track change (Next / Prev / Pick): handle seamlessly in-place
+         * with equal-power crossfade when fade_on_manual is enabled! */
+        if (cur_gen != generation) {
+            if (!stream_mode && state == SHELF_AUDIO_PLAYING &&
+                target_track >= 0 && target_track < d->total &&
+                fc.enabled && fc.on_manual && (fc.out_ms > 0 || fc.in_ms > 0)) {
+                /* If sequential mode (overlap == 0) and fade_out > 0, softly fade
+                 * out current track first (interruptible on another skip/stop). */
+                if (fc.overlap_ms == 0 && fc.out_ms > 0 && !was_paused) {
+                    int seq_ms = fc.out_ms;
+                    uint32_t seq_total = ms_to_frames(dec.rate, seq_ms);
+                    uint32_t seq_done = 0;
+                    while (seq_done < seq_total) {
+                        pthread_mutex_lock(&d->lock);
+                        bool intr = d->quit || d->state != SHELF_AUDIO_PLAYING ||
+                                    d->generation != cur_gen || d->stream_mode;
+                        pthread_mutex_unlock(&d->lock);
+                        if (intr) break;
+                        uint32_t w = PERIOD_SIZE;
+                        if (seq_total - seq_done < w) w = seq_total - seq_done;
+                        if (seg.limited) {
+                            uint64_t r = seg.limit_frames > pos_frames ? seg.limit_frames - pos_frames : 0;
+                            if (r < w) w = (uint32_t) r;
+                        }
+                        uint32_t f = w ? decoder_read_stereo(&dec, out, w) : 0;
+                        if (f == 0) break;
+                        apply_gain_ramp(out, f, &gain_q16, target_gain_q16);
+                        apply_fade_out_ep(out, f, seq_total, &seq_done);
+                        if (tail.active) tail_mix_into(&tail, out, f);
+                        if (shelf_audioc_stream_write(stream, out, f, 2) != 0) break;
+                        pos_frames += f;
+                    }
+                    tail_close(&tail);
+                }
+
+                decoder_t ndec;
+                if (!decoder_open(&ndec, d->tracks[target_track].path)) {
+                    result = TRACK_ABORTED;
+                    break;
+                }
+                segment_t nseg = track_segment(&d->tracks[target_track], ndec.rate, ndec.total_frames);
+                if (nseg.start_frame > 0 && !decoder_seek(&ndec, nseg.start_frame)) {
+                    decoder_close(&ndec);
+                    result = TRACK_ABORTED;
+                    break;
+                }
+                uint64_t ndur = nseg.duration_ms;
+                bool same_rate = (ndec.rate == dec.rate);
+                if (!same_rate) {
+                    shelf_audioc_stream_abort();
+                    close(stream);
+                    stream = shelf_audioc_stream_open(ndec.rate, 2, "s16le", "music", 0);
+                    if (stream < 0) {
+                        decoder_close(&ndec);
+                        result = TRACK_FAILED;
+                        break;
+                    }
+                }
+                if (fc.overlap_ms > 0 && fc.out_ms > 0 && !was_paused) {
+                    uint32_t tail_total = ms_to_frames(ndec.rate, fc.out_ms);
+                    tail_start(&tail, &dec, &seg, pos_frames, gain_q16,
+                               ndec.rate, tail_total, 0);
+                } else {
+                    tail_close(&tail);
+                    decoder_close(&dec);
+                }
+                dec = ndec;
+                seg = nseg;
+                index = target_track;
+                generation = cur_gen;
+                pos_frames = 0;
+                played_frames = 0;
+                count_added = false;
+                duration_ms = ndur;
+                total_seg_frames = segment_total_frames(&seg, &dec);
+                fade_in_total = fc.in_ms > 0 ? ms_to_frames(dec.rate, fc.in_ms) : 0;
+                fade_in_done = 0;
+                auto_checked = false;
+                auto_skip_fade = false;
+                auto_fadeout_active = false;
+                auto_fadeout_total = 0;
+                auto_fadeout_done = 0;
+                was_paused = false;
+
+                pthread_mutex_lock(&d->lock);
+                if (d->generation == generation) {
+                    d->track = index;
+                    d->position_ms = 0;
+                    d->duration_ms = ndur;
+                    d->resume_pending = 0;
+                    d->resume_ms = 0;
+                    d->error[0] = '\0';
+                    snprintf(d->title, sizeof(d->title), "%s", d->tracks[index].tags.title);
+                    gain_db = track_gain_db(d, &d->tracks[index].tags);
+                    gain_q16 = gain_q16_from_db(gain_db);
+                    target_gain_q16 = gain_q16;
+                    last_rg_rev = d->rgain_rev;
+                }
+                pthread_mutex_unlock(&d->lock);
+                write_state(d);
+                shelf_log("crossfade manual -> [%d/%d] %s (%uHz, in=%dms out=%dms ovl=%dms)",
+                          index + 1, d->total, d->tracks[index].tags.title,
+                          dec.rate, fc.in_ms, fc.out_ms, fc.overlap_ms);
+                continue;
+            }
             result = TRACK_ABORTED;
             break;
         }
@@ -1623,8 +2021,7 @@ static int play_from(daemon_t * d, int index, int generation)
             uint64_t target_frame = dec.rate ? seek_ms * dec.rate / 1000ull : 0;
             if (seg.limited && target_frame > seg.limit_frames)
                 target_frame = seg.limit_frames;
-            /* Restart the PCM stream so audio queued at the old position is
-             * dropped instead of played before the new one. */
+            tail_close(&tail);
             shelf_audioc_stream_abort();
             close(stream);
             stream = shelf_audioc_stream_open(dec.rate, 2, "s16le", "music", 0);
@@ -1640,7 +2037,13 @@ static int play_from(daemon_t * d, int index, int generation)
                 shelf_log("seek: decoder could not seek to frame %llu",
                           (unsigned long long) (seg.start_frame + target_frame));
             pos_frames = target_frame;
-            fade_in_left = fade_frames;
+            fade_in_total = (fc.enabled && fc.on_pause) ? ms_to_frames(dec.rate, PAUSE_FADE_MS) : 0;
+            fade_in_done = 0;
+            auto_checked = false;
+            auto_skip_fade = false;
+            auto_fadeout_active = false;
+            auto_fadeout_total = 0;
+            auto_fadeout_done = 0;
             was_paused = false;
             uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
             if (duration_ms && pos_ms > duration_ms) pos_ms = duration_ms;
@@ -1653,13 +2056,77 @@ static int play_from(daemon_t * d, int index, int generation)
         }
 
         if (state == SHELF_AUDIO_PAUSED) {
-            was_paused = true;
+            if (!was_paused) {
+                was_paused = true;
+                if (fc.enabled && fc.on_pause && dec.rate > 0) {
+                    uint32_t pf_total = ms_to_frames(dec.rate, PAUSE_FADE_MS);
+                    uint32_t pf_done = 0;
+                    while (pf_done < pf_total) {
+                        pthread_mutex_lock(&d->lock);
+                        bool intr = d->quit || d->generation != generation ||
+                                    d->state != SHELF_AUDIO_PAUSED || d->seek_req;
+                        pthread_mutex_unlock(&d->lock);
+                        if (intr) break;
+                        uint32_t w = PERIOD_SIZE;
+                        if (pf_total - pf_done < w) w = pf_total - pf_done;
+                        if (seg.limited) {
+                            uint64_t r = seg.limit_frames > pos_frames ? seg.limit_frames - pos_frames : 0;
+                            if (r < w) w = (uint32_t) r;
+                        }
+                        uint32_t f = w ? decoder_read_stereo(&dec, out, w) : 0;
+                        if (f == 0) break;
+                        apply_gain_ramp(out, f, &gain_q16, target_gain_q16);
+                        apply_fade_out_ep(out, f, pf_total, &pf_done);
+                        if (tail.active) tail_mix_into(&tail, out, f);
+                        if (shelf_audioc_stream_write(stream, out, f, 2) != 0) break;
+                        pos_frames += f;
+                    }
+                    tail_close(&tail);
+                }
+            }
             usleep(20000);
             continue;
         }
         if (was_paused) {
             was_paused = false;
-            fade_in_left = fade_frames;
+            if (fc.enabled && fc.on_pause) {
+                fade_in_total = ms_to_frames(dec.rate, PAUSE_FADE_MS);
+                fade_in_done = 0;
+            }
+        }
+
+        /* Automatic crossfade lookahead near track end */
+        bool trigger_auto_overlap = false;
+        if (total_seg_frames > 0 && fc.enabled && fc.on_auto &&
+            (fc.out_ms > 0 || fc.in_ms > 0)) {
+            uint64_t rem_frames = total_seg_frames > pos_frames ? total_seg_frames - pos_frames : 0;
+            uint32_t max_half = (uint32_t) (total_seg_frames / 2ull);
+            uint32_t out_f = ms_to_frames(dec.rate, fc.out_ms);
+            uint32_t ovl_f = ms_to_frames(dec.rate, fc.overlap_ms);
+            if (out_f > max_half) out_f = max_half;
+            if (ovl_f > max_half) ovl_f = max_half;
+            if (out_f > 0 && ovl_f > out_f) ovl_f = out_f;
+            uint32_t lookahead = out_f > ovl_f ? out_f : ovl_f;
+
+            if (lookahead > 0 && rem_frames <= lookahead && !auto_checked) {
+                pthread_mutex_lock(&d->lock);
+                int peek_next = natural_next_peek(d, index);
+                bool same_alb = (peek_next >= 0) && fc.skip_album &&
+                                same_album_tracks(d, index, peek_next);
+                pthread_mutex_unlock(&d->lock);
+                auto_checked = true;
+                auto_skip_fade = same_alb;
+            }
+            if (auto_checked && !auto_skip_fade) {
+                if (out_f > 0 && rem_frames <= out_f && !auto_fadeout_active) {
+                    auto_fadeout_active = true;
+                    auto_fadeout_total = (uint32_t) (rem_frames > 1 ? rem_frames : 2);
+                    auto_fadeout_done = 0;
+                }
+                if (ovl_f > 0 && rem_frames <= ovl_f && !tail.active) {
+                    trigger_auto_overlap = true;
+                }
+            }
         }
 
         uint32_t want = PERIOD_SIZE;
@@ -1667,20 +2134,21 @@ static int play_from(daemon_t * d, int index, int generation)
             uint64_t remain = seg.limit_frames > pos_frames ? seg.limit_frames - pos_frames : 0;
             if (remain < want) want = (uint32_t) remain;
         }
-        uint32_t frames = want ? decoder_read_stereo(&dec, out, want) : 0;
+        uint32_t frames = trigger_auto_overlap ? 0 : (want ? decoder_read_stereo(&dec, out, want) : 0);
         if (frames == 0) {
-            /* End of track: choose the next one under the lock so commands
-             * arriving at the boundary are not lost. */
+            /* End of track OR early crossfade overlap handoff */
             int next = -1;
             pthread_mutex_lock(&d->lock);
             if (!d->quit && d->generation == generation && d->state != SHELF_AUDIO_STOPPED) {
                 next = natural_next(d, index);
                 d->seek_req = 0;
                 if (next < 0) {
-                    d->state = SHELF_AUDIO_STOPPED;
-                    d->position_ms = 0;
-                    d->resume_pending = 0;
-                    d->resume_ms = 0;
+                    if (!trigger_auto_overlap) {
+                        d->state = SHELF_AUDIO_STOPPED;
+                        d->position_ms = 0;
+                        d->resume_pending = 0;
+                        d->resume_ms = 0;
+                    }
                 } else {
                     d->track = next;
                     d->generation++;
@@ -1690,6 +2158,12 @@ static int play_from(daemon_t * d, int index, int generation)
             pthread_mutex_unlock(&d->lock);
 
             if (next < 0) {
+                if (trigger_auto_overlap) {
+                    /* Last track in sequential mode: finish playing/fading its tail normally */
+                    auto_skip_fade = true;
+                    frames = want ? decoder_read_stereo(&dec, out, want) : 0;
+                    if (frames > 0) goto process_frames;
+                }
                 write_state(d);
                 save_config(d);
                 result = TRACK_ENDED;
@@ -1727,7 +2201,7 @@ static int play_from(daemon_t * d, int index, int generation)
             bool same_rate = ndec.rate == dec.rate;
             if (!same_rate) {
                 close(stream);
-                wait_stream_end();
+                if (!trigger_auto_overlap) wait_stream_end();
                 stream = shelf_audioc_stream_open(ndec.rate, 2, "s16le", "music", 0);
                 if (stream < 0) {
                     decoder_close(&ndec);
@@ -1741,7 +2215,28 @@ static int play_from(daemon_t * d, int index, int generation)
                     break;
                 }
             }
-            decoder_close(&dec);
+            if (trigger_auto_overlap) {
+                uint64_t rem_src = total_seg_frames > pos_frames ? total_seg_frames - pos_frames : 0;
+                uint32_t t_total, t_done;
+                if (auto_fadeout_active && auto_fadeout_total > 0) {
+                    double ratio = dec.rate ? (double) ndec.rate / (double) dec.rate : 1.0;
+                    t_total = (uint32_t) ((double) auto_fadeout_total * ratio);
+                    t_done = (uint32_t) ((double) auto_fadeout_done * ratio);
+                    if (t_total < 2) t_total = 2;
+                    if (t_done >= t_total) t_done = t_total - 1;
+                } else {
+                    double ratio = dec.rate ? (double) ndec.rate / (double) dec.rate : 1.0;
+                    t_total = (uint32_t) ((double) rem_src * ratio);
+                    if (t_total < 2) t_total = ms_to_frames(ndec.rate, fc.overlap_ms);
+                    t_done = 0;
+                }
+                tail_start(&tail, &dec, &seg, pos_frames, gain_q16,
+                           ndec.rate, t_total, t_done);
+            } else {
+                decoder_close(&dec);
+            }
+
+            bool do_fade_in = fc.enabled && fc.on_auto && fc.in_ms > 0 && !auto_skip_fade;
             dec = ndec;
             seg = nseg;
             index = next;
@@ -1749,9 +2244,14 @@ static int play_from(daemon_t * d, int index, int generation)
             played_frames = 0;
             count_added = false;
             duration_ms = ndur;
-            fade_frames = fade_frames_for(dec.rate);
-            fade_in_left = fade_frames;
             total_seg_frames = segment_total_frames(&seg, &dec);
+            fade_in_total = do_fade_in ? ms_to_frames(dec.rate, fc.in_ms) : 0;
+            fade_in_done = 0;
+            auto_checked = false;
+            auto_skip_fade = false;
+            auto_fadeout_active = false;
+            auto_fadeout_total = 0;
+            auto_fadeout_done = 0;
             was_paused = false;
             pthread_mutex_lock(&d->lock);
             if (d->generation == generation) {
@@ -1767,15 +2267,20 @@ static int play_from(daemon_t * d, int index, int generation)
             write_state(d);
             shelf_log("play [%d/%d] %s (%uHz, %u ch, %llu ms)%s",
                       index + 1, d->total, d->tracks[index].tags.title, dec.rate, dec.channels,
-                      (unsigned long long) ndur, same_rate ? " (gapless)" : "");
+                      (unsigned long long) ndur,
+                      trigger_auto_overlap ? " (crossfade)" : (same_rate ? " (gapless)" : ""));
             if (gain_db != 0.0f) shelf_log("replaygain: %+.2f dB", gain_db);
             continue;
         }
 
-        if (frames > 0 && fade_frames > 0)
-            apply_fade_frames(out, frames, fade_frames, &fade_in_left,
-                              pos_frames, total_seg_frames);
+process_frames:
         apply_gain_ramp(out, frames, &gain_q16, target_gain_q16);
+        if (fade_in_total > 0 && fade_in_done < fade_in_total)
+            apply_fade_in_ep(out, frames, fade_in_total, &fade_in_done);
+        if (auto_fadeout_active && auto_fadeout_total > 0)
+            apply_fade_out_ep(out, frames, auto_fadeout_total, &auto_fadeout_done);
+        if (tail.active)
+            tail_mix_into(&tail, out, frames);
         {
             pthread_mutex_lock(&d->lock);
             bool pre_seek = (d->seek_req != 0) || (d->generation != generation) || d->quit;
@@ -1804,15 +2309,23 @@ static int play_from(daemon_t * d, int index, int generation)
         pthread_mutex_unlock(&d->lock);
     }
 
+    tail_close(&tail);
     if (result == TRACK_ABORTED) {
         /* Drop the stream immediately so stop/next/skip does not drain the
          * buffered tail. */
         shelf_audioc_stream_abort();
     }
     if (result == TRACK_FAILED) {
+        uint64_t fail_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
         pthread_mutex_lock(&d->lock);
-        if (d->generation == generation && d->error[0] == '\0')
-            snprintf(d->error, sizeof(d->error), "playback failed");
+        if (d->generation == generation) {
+            if (fail_ms > 2000 && (!duration_ms || fail_ms + 2000 < duration_ms)) {
+                d->resume_pending = 1;
+                d->resume_ms = fail_ms;
+            }
+            if (d->error[0] == '\0')
+                snprintf(d->error, sizeof(d->error), "playback failed");
+        }
         pthread_mutex_unlock(&d->lock);
     }
 
@@ -1888,11 +2401,17 @@ static int play_from_stream(daemon_t * d, int generation)
 
     int result = TRACK_ABORTED;
     uint64_t pos_frames = 0;
-    uint32_t fade_frames = fade_frames_for(dec.rate);
-    uint32_t fade_in_left = fade_frames;
+    fade_cfg_t fc;
+    uint64_t fc_poll_ms = 0;
+    memset(&fc, 0, sizeof(fc));
+    fade_cfg_poll(&fc, &fc_poll_ms, true);
+    uint32_t fade_in_total = (fc.enabled && fc.on_manual && fc.in_ms > 0) ?
+                             ms_to_frames(dec.rate, fc.in_ms) : 0;
+    uint32_t fade_in_done = 0;
     bool was_paused = false;
 
     for (;;) {
+        fade_cfg_poll(&fc, &fc_poll_ms, false);
         pthread_mutex_lock(&d->lock);
         int quit = d->quit;
         int cur_gen = d->generation;
@@ -1919,7 +2438,8 @@ static int play_from_stream(daemon_t * d, int generation)
             }
             if (decoder_seek(&dec, target_frame)) {
                 pos_frames = target_frame;
-                fade_in_left = fade_frames;
+                fade_in_total = (fc.enabled && fc.on_pause) ? ms_to_frames(dec.rate, PAUSE_FADE_MS) : 0;
+                fade_in_done = 0;
                 was_paused = false;
                 uint64_t pos_ms = dec.rate ? pos_frames * 1000ull / dec.rate : 0;
                 pthread_mutex_lock(&d->lock);
@@ -1932,13 +2452,36 @@ static int play_from_stream(daemon_t * d, int generation)
         }
 
         if (state == SHELF_AUDIO_PAUSED) {
-            was_paused = true;
+            if (!was_paused) {
+                was_paused = true;
+                if (fc.enabled && fc.on_pause && dec.rate > 0) {
+                    uint32_t pf_total = ms_to_frames(dec.rate, PAUSE_FADE_MS);
+                    uint32_t pf_done = 0;
+                    while (pf_done < pf_total) {
+                        pthread_mutex_lock(&d->lock);
+                        bool intr = d->quit || d->generation != generation ||
+                                    d->state != SHELF_AUDIO_PAUSED || d->seek_req;
+                        pthread_mutex_unlock(&d->lock);
+                        if (intr) break;
+                        uint32_t w = PERIOD_SIZE;
+                        if (pf_total - pf_done < w) w = pf_total - pf_done;
+                        uint32_t f = decoder_read_stereo(&dec, out, w);
+                        if (f == 0) break;
+                        apply_fade_out_ep(out, f, pf_total, &pf_done);
+                        if (shelf_audioc_stream_write(stream, out, f, 2) != 0) break;
+                        pos_frames += f;
+                    }
+                }
+            }
             usleep(20000);
             continue;
         }
         if (was_paused) {
             was_paused = false;
-            fade_in_left = fade_frames;
+            if (fc.enabled && fc.on_pause) {
+                fade_in_total = ms_to_frames(dec.rate, PAUSE_FADE_MS);
+                fade_in_done = 0;
+            }
         }
 
         uint32_t frames = decoder_read_stereo(&dec, out, PERIOD_SIZE);
@@ -1954,8 +2497,8 @@ static int play_from_stream(daemon_t * d, int generation)
             break;
         }
 
-        if (frames > 0 && fade_frames > 0 && fade_in_left > 0)
-            apply_fade_frames(out, frames, fade_frames, &fade_in_left, pos_frames, 0);
+        if (frames > 0 && fade_in_total > 0 && fade_in_done < fade_in_total)
+            apply_fade_in_ep(out, frames, fade_in_total, &fade_in_done);
         {
             pthread_mutex_lock(&d->lock);
             bool pre_seek = (d->seek_req != 0) || (d->generation != generation) || d->quit;
@@ -2665,8 +3208,10 @@ static void handle_command(daemon_t * d, char * line)
         bool deep = true;
         d->rescan_queued = true;
         if (deep) d->rescan_force_deep = true;
-        if (strcmp(line, "rescan_full") == 0) d->major_scan = 1;
-        d->scanning = 1;
+        if (strcmp(line, "rescan_full") == 0) {
+            d->major_scan = 1;
+            d->scanning = 1;
+        }
         d->error[0] = '\0';
     } else if (strcmp(line, "quit") == 0) {
         d->quit = 1;
@@ -2753,7 +3298,8 @@ static void * scan_thread_fn(void * arg)
         uint32_t prev_rev = d->db_rev;
         d->rescan_queued = false;
         d->rescan_force_deep = false;
-        d->scanning = 1;
+        if (d->major_scan || d->tracks == NULL || d->total == 0)
+            d->scanning = 1;
         pthread_mutex_unlock(&d->lock);
 
         shelf_library_t next_lib;
@@ -2881,7 +3427,8 @@ static void launch_scan_locked(daemon_t * d, bool force_deep)
     }
     d->scan_busy = true;
     d->rescan_force_deep = force_deep;
-    d->scanning = 1;
+    if (d->major_scan || d->tracks == NULL || d->total == 0)
+        d->scanning = 1;
     pthread_t th;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -2898,6 +3445,7 @@ static void launch_scan_locked(daemon_t * d, bool force_deep)
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
+    shelf_crash_install("shelf-musicd");
     srand((unsigned int) time(NULL) ^ (unsigned int) getpid());
 
     daemon_t d;

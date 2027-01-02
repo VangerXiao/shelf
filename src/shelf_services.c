@@ -6,6 +6,7 @@
 #include "shelf_media.h"
 #include "cjson/cJSON.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,12 @@ static shelf_ext_tile_tap_cb g_tile_live_cb;
 
 static char g_launch_app_id[33];
 static char g_launch_action[64];
+
+static shelf_file_assoc_t g_file_assocs[SHELF_FILE_ASSOC_MAX];
+static uint32_t g_file_assoc_rev = 1;
+static char g_open_file_app_id[33];
+static char g_open_file_path[768];
+static bool (*g_open_file_live_cb)(const char * app_id, const char * file_path);
 
 static bool safe_token(const char * s, size_t max_len)
 {
@@ -269,6 +276,7 @@ bool shelf_app_uninstall(const char * app_id)
     shelf_app_perms_remove(app_id);
     shelf_ext_widget_remove_app(app_id);
     shelf_ext_tile_remove_app(app_id);
+    shelf_file_assoc_remove_app(app_id);
     sync();
 
     shelf_ui_reload_apps();
@@ -796,6 +804,406 @@ bool shelf_ext_tile_trigger(int slot, bool * out_open_app, char * out_app_id, si
     return true;
 }
 
+/* ---------------- Third-Party File Associations ---------------- */
+
+static bool normalize_ext(const char * in, char * out, size_t cap)
+{
+    if (!in || !in[0] || cap < 2) return false;
+    const char * dot = strrchr(in, '.');
+    const char * src = dot ? dot + 1 : in;
+    size_t j = 0;
+    for (size_t i = 0; src[i] && j + 1 < cap; i++) {
+        unsigned char c = (unsigned char) src[i];
+        if (c == '/' || c == '\\' || c == ' ') return false;
+        if (!isalnum(c) && c != '_' && c != '-' && c != '+') return false;
+        out[j++] = (char) tolower(c);
+    }
+    out[j] = '\0';
+    return j > 0;
+}
+
+static bool app_bundle_exists(const char * app_id)
+{
+    if (!safe_token(app_id, 32)) return false;
+    if (shelf_app_find(app_id) >= 0) return true;
+    char rel[96], path[560];
+    snprintf(rel, sizeof(rel), "/apps/%s/app.json", app_id);
+    shelf_path(path, sizeof(path), rel);
+    return access(path, R_OK) == 0;
+}
+
+static uint32_t parse_hex_color(const char * s, uint32_t fallback)
+{
+    if (!s || !s[0]) return fallback;
+    if (s[0] == '#') s++;
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    char * end = NULL;
+    unsigned long v = strtoul(s, &end, 16);
+    if (!end || end == s) return fallback;
+    return (uint32_t) (v & 0xFFFFFFu);
+}
+
+static void resolve_assoc_icon(const char * app_id, const char * raw_icon,
+                               char * out_icon, size_t cap, bool * out_is_file)
+{
+    if (out_icon && cap > 0) out_icon[0] = '\0';
+    if (out_is_file) *out_is_file = false;
+    if (!out_icon || cap == 0 || !app_id || !app_id[0]) return;
+
+    if (raw_icon && raw_icon[0]) {
+        bool looks_file = (strchr(raw_icon, '.') != NULL || strchr(raw_icon, '/') != NULL);
+        if (looks_file) {
+            if (strstr(raw_icon, "..") == NULL) {
+                char full[560];
+                if (raw_icon[0] == '/') {
+                    snprintf(full, sizeof(full), "%s", raw_icon);
+                } else {
+                    char rel[256];
+                    snprintf(rel, sizeof(rel), "/apps/%s/%s", app_id, raw_icon);
+                    shelf_path(full, sizeof(full), rel);
+                }
+                if (access(full, R_OK) == 0) {
+                    snprintf(out_icon, cap, "%s", full);
+                    if (out_is_file) *out_is_file = true;
+                    return;
+                }
+            }
+        } else if (safe_token(raw_icon, 48)) {
+            snprintf(out_icon, cap, "%s", raw_icon);
+            if (out_is_file) *out_is_file = false;
+            return;
+        }
+    }
+
+    /* Fallback 1: use the owning app's own icon.png if available. */
+    int idx = shelf_app_find(app_id);
+    if (idx >= 0 && g_apps[idx].icon[0] && access(g_apps[idx].icon, R_OK) == 0) {
+        snprintf(out_icon, cap, "%s", g_apps[idx].icon);
+        if (out_is_file) *out_is_file = true;
+        return;
+    }
+    char rel[128], def_ic[560];
+    snprintf(rel, sizeof(rel), "/apps/%s/icon.png", app_id);
+    shelf_path(def_ic, sizeof(def_ic), rel);
+    if (access(def_ic, R_OK) == 0) {
+        snprintf(out_icon, cap, "%s", def_ic);
+        if (out_is_file) *out_is_file = true;
+        return;
+    }
+
+    /* Fallback 2: Material document icon tinted with accent color. */
+    snprintf(out_icon, cap, "description");
+    if (out_is_file) *out_is_file = false;
+}
+
+static bool file_assoc_upsert_mem(const char * app_id, const char * ext_in,
+                                  const char * icon_in, uint32_t accent_color,
+                                  const char * label_in, bool from_manifest)
+{
+    char ext[16];
+    if (!safe_token(app_id, 32) || !normalize_ext(ext_in, ext, sizeof(ext)))
+        return false;
+    int slot = -1;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (g_file_assocs[i].used && strcmp(g_file_assocs[i].ext, ext) == 0) {
+            slot = i;
+            break;
+        }
+        if (!g_file_assocs[i].used && slot < 0) slot = i;
+    }
+    if (slot < 0) return false;
+
+    shelf_file_assoc_t * a = &g_file_assocs[slot];
+    memset(a, 0, sizeof(*a));
+    a->used = true;
+    snprintf(a->ext, sizeof(a->ext), "%s", ext);
+    snprintf(a->app_id, sizeof(a->app_id), "%s", app_id);
+    if (label_in && label_in[0]) {
+        snprintf(a->label, sizeof(a->label), "%s", label_in);
+    } else {
+        int idx = shelf_app_find(app_id);
+        snprintf(a->label, sizeof(a->label), "%s", idx >= 0 ? g_apps[idx].name : app_id);
+    }
+    a->accent_color = accent_color ? (accent_color & 0xFFFFFFu) : shelf_color_for_id(app_id);
+    a->from_manifest = from_manifest;
+    resolve_assoc_icon(app_id, icon_in, a->icon, sizeof(a->icon), &a->icon_is_file);
+    return true;
+}
+
+static void file_assocs_save_runtime(void)
+{
+    cJSON * arr = cJSON_CreateArray();
+    if (!arr) return;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        const shelf_file_assoc_t * a = &g_file_assocs[i];
+        if (!a->used || a->from_manifest) continue;
+        cJSON * o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "app_id", a->app_id);
+        cJSON_AddStringToObject(o, "ext", a->ext);
+        cJSON_AddStringToObject(o, "icon", a->icon);
+        cJSON_AddNumberToObject(o, "accent_color", (double) a->accent_color);
+        cJSON_AddStringToObject(o, "label", a->label);
+        cJSON_AddItemToArray(arr, o);
+    }
+    write_json_atomic("/data/file_assocs.json", arr);
+    cJSON_Delete(arr);
+}
+
+static void file_assocs_scan_manifests(void)
+{
+    char apps_dir[560];
+    shelf_path(apps_dir, sizeof(apps_dir), "/apps");
+    DIR * d = opendir(apps_dir);
+    if (!d) return;
+    struct dirent * ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        if (!safe_token(ent->d_name, 32)) continue;
+        char mf[700];
+        snprintf(mf, sizeof(mf), "%s/%s/app.json", apps_dir, ent->d_name);
+        size_t len = 0;
+        char * txt = read_text_file(mf, &len);
+        if (!txt) continue;
+        cJSON * root = cJSON_ParseWithLength(txt, len);
+        free(txt);
+        if (!root || !cJSON_IsObject(root)) {
+            if (root) cJSON_Delete(root);
+            continue;
+        }
+        cJSON * jid = cJSON_GetObjectItemCaseSensitive(root, "id");
+        const char * app_id = (cJSON_IsString(jid) && jid->valuestring[0])
+                              ? jid->valuestring : ent->d_name;
+        cJSON * jname = cJSON_GetObjectItemCaseSensitive(root, "name");
+        const char * app_name = (cJSON_IsString(jname) && jname->valuestring[0])
+                                ? jname->valuestring : app_id;
+        cJSON * jcol = cJSON_GetObjectItemCaseSensitive(root, "color");
+        uint32_t app_color = cJSON_IsString(jcol)
+                             ? parse_hex_color(jcol->valuestring, shelf_color_for_id(app_id))
+                             : shelf_color_for_id(app_id);
+
+        cJSON * handlers = cJSON_GetObjectItemCaseSensitive(root, "file_handlers");
+        if (cJSON_IsArray(handlers)) {
+            cJSON * h = NULL;
+            cJSON_ArrayForEach(h, handlers) {
+                if (!cJSON_IsObject(h)) continue;
+                cJSON * jic = cJSON_GetObjectItemCaseSensitive(h, "icon");
+                const char * ic = cJSON_IsString(jic) ? jic->valuestring : "";
+                cJSON * jlbl = cJSON_GetObjectItemCaseSensitive(h, "label");
+                const char * lbl = (cJSON_IsString(jlbl) && jlbl->valuestring[0])
+                                   ? jlbl->valuestring : app_name;
+                cJSON * jhc = cJSON_GetObjectItemCaseSensitive(h, "color");
+                uint32_t hcol = app_color;
+                if (cJSON_IsString(jhc)) hcol = parse_hex_color(jhc->valuestring, app_color);
+                else if (cJSON_IsNumber(jhc)) hcol = (uint32_t) jhc->valuedouble & 0xFFFFFFu;
+
+                cJSON * jext = cJSON_GetObjectItemCaseSensitive(h, "ext");
+                if (!jext) jext = cJSON_GetObjectItemCaseSensitive(h, "extensions");
+                if (cJSON_IsString(jext)) {
+                    file_assoc_upsert_mem(app_id, jext->valuestring, ic, hcol, lbl, true);
+                } else if (cJSON_IsArray(jext)) {
+                    cJSON * item = NULL;
+                    cJSON_ArrayForEach(item, jext) {
+                        if (cJSON_IsString(item))
+                            file_assoc_upsert_mem(app_id, item->valuestring, ic, hcol, lbl, true);
+                    }
+                }
+            }
+        }
+        cJSON_Delete(root);
+    }
+    closedir(d);
+}
+
+static void file_assocs_load_runtime(void)
+{
+    char path[560];
+    shelf_path(path, sizeof(path), "/data/file_assocs.json");
+    size_t len = 0;
+    char * txt = read_text_file(path, &len);
+    if (!txt) return;
+    cJSON * arr = cJSON_ParseWithLength(txt, len);
+    free(txt);
+    if (!arr || !cJSON_IsArray(arr)) {
+        if (arr) cJSON_Delete(arr);
+        return;
+    }
+    bool pruned = false;
+    cJSON * it = NULL;
+    cJSON_ArrayForEach(it, arr) {
+        if (!cJSON_IsObject(it)) continue;
+        cJSON * ja = cJSON_GetObjectItemCaseSensitive(it, "app_id");
+        cJSON * je = cJSON_GetObjectItemCaseSensitive(it, "ext");
+        if (!cJSON_IsString(ja) || !cJSON_IsString(je)) continue;
+        if (!app_bundle_exists(ja->valuestring)) {
+            pruned = true;
+            continue;
+        }
+        cJSON * ji = cJSON_GetObjectItemCaseSensitive(it, "icon");
+        cJSON * jc = cJSON_GetObjectItemCaseSensitive(it, "accent_color");
+        cJSON * jl = cJSON_GetObjectItemCaseSensitive(it, "label");
+        file_assoc_upsert_mem(ja->valuestring, je->valuestring,
+                              cJSON_IsString(ji) ? ji->valuestring : "",
+                              cJSON_IsNumber(jc) ? (uint32_t) jc->valuedouble : 0u,
+                              cJSON_IsString(jl) ? jl->valuestring : "",
+                              false);
+    }
+    cJSON_Delete(arr);
+    if (pruned) file_assocs_save_runtime();
+}
+
+void shelf_file_assoc_reload(void)
+{
+    memset(g_file_assocs, 0, sizeof(g_file_assocs));
+    file_assocs_scan_manifests();
+    file_assocs_load_runtime();
+    g_file_assoc_rev++;
+}
+
+bool shelf_file_assoc_register(const char * app_id, const char * ext,
+                               const char * icon, uint32_t accent_color,
+                               const char * label)
+{
+    if (!g_inited) shelf_services_init();
+    if (!app_bundle_exists(app_id)) return false;
+    if (!file_assoc_upsert_mem(app_id, ext, icon, accent_color, label, false))
+        return false;
+    g_file_assoc_rev++;
+    file_assocs_save_runtime();
+    shelf_log("services: registered file handler .%s -> %s", ext ? ext : "", app_id);
+    return true;
+}
+
+bool shelf_file_assoc_unregister(const char * app_id, const char * ext_in)
+{
+    if (!g_inited) shelf_services_init();
+    char ext[16];
+    if (!safe_token(app_id, 32) || !normalize_ext(ext_in, ext, sizeof(ext)))
+        return false;
+    bool changed = false;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (g_file_assocs[i].used &&
+            strcmp(g_file_assocs[i].app_id, app_id) == 0 &&
+            strcmp(g_file_assocs[i].ext, ext) == 0) {
+            memset(&g_file_assocs[i], 0, sizeof(g_file_assocs[i]));
+            changed = true;
+        }
+    }
+    if (changed) {
+        g_file_assoc_rev++;
+        file_assocs_save_runtime();
+    }
+    return changed;
+}
+
+void shelf_file_assoc_remove_app(const char * app_id)
+{
+    if (!app_id || !app_id[0]) return;
+    bool changed = false;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (g_file_assocs[i].used && strcmp(g_file_assocs[i].app_id, app_id) == 0) {
+            memset(&g_file_assocs[i], 0, sizeof(g_file_assocs[i]));
+            changed = true;
+        }
+    }
+    if (changed) {
+        g_file_assoc_rev++;
+        file_assocs_save_runtime();
+    }
+}
+
+const shelf_file_assoc_t * shelf_file_assoc_find(const char * ext_or_name)
+{
+    if (!g_inited) shelf_services_init();
+    char ext[16];
+    if (!normalize_ext(ext_or_name, ext, sizeof(ext))) return NULL;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (g_file_assocs[i].used && strcmp(g_file_assocs[i].ext, ext) == 0) {
+            if (shelf_app_find(g_file_assocs[i].app_id) < 0) continue;
+            return &g_file_assocs[i];
+        }
+    }
+    return NULL;
+}
+
+int shelf_file_assoc_count(void)
+{
+    if (!g_inited) shelf_services_init();
+    int n = 0;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (g_file_assocs[i].used && shelf_app_find(g_file_assocs[i].app_id) >= 0) n++;
+    }
+    return n;
+}
+
+const shelf_file_assoc_t * shelf_file_assoc_get(int index)
+{
+    if (!g_inited) shelf_services_init();
+    int n = 0;
+    for (int i = 0; i < SHELF_FILE_ASSOC_MAX; i++) {
+        if (!g_file_assocs[i].used || shelf_app_find(g_file_assocs[i].app_id) < 0) continue;
+        if (n == index) return &g_file_assocs[i];
+        n++;
+    }
+    return NULL;
+}
+
+uint32_t shelf_file_assoc_global_rev(void)
+{
+    return g_file_assoc_rev;
+}
+
+void shelf_services_set_open_file(const char * app_id, const char * file_path)
+{
+    snprintf(g_open_file_app_id, sizeof(g_open_file_app_id), "%s", app_id ? app_id : "");
+    snprintf(g_open_file_path, sizeof(g_open_file_path), "%s", file_path ? file_path : "");
+}
+
+bool shelf_services_take_open_file(const char * app_id, char * out_path, size_t cap)
+{
+    if (out_path && cap > 0) out_path[0] = '\0';
+    if (!app_id || !app_id[0] || !g_open_file_app_id[0] ||
+        strcmp(g_open_file_app_id, app_id) != 0)
+        return false;
+    if (out_path && cap > 0) snprintf(out_path, cap, "%s", g_open_file_path);
+    g_open_file_app_id[0] = '\0';
+    g_open_file_path[0] = '\0';
+    return true;
+}
+
+void shelf_services_set_open_file_live_cb(bool (*cb)(const char * app_id, const char * file_path))
+{
+    g_open_file_live_cb = cb;
+}
+
+bool shelf_file_assoc_open_file(const char * file_path)
+{
+    if (!file_path || !file_path[0]) return false;
+    const char * base = strrchr(file_path, '/');
+    base = base ? base + 1 : file_path;
+    const shelf_file_assoc_t * a = shelf_file_assoc_find(base);
+    if (!a) return false;
+    int idx = shelf_app_find(a->app_id);
+    if (idx < 0) return false;
+
+    char app_id[33];
+    snprintf(app_id, sizeof(app_id), "%s", a->app_id);
+
+    /* If the target app is cached in background and doesn't consume a live
+     * open-file callback, restart it cleanly so it reads takeOpenFile() at boot. */
+    bool delivered_live = false;
+    if (shelf_ui_is_app_cached(app_id) && g_open_file_live_cb) {
+        delivered_live = g_open_file_live_cb(app_id, file_path);
+    }
+    if (!delivered_live) {
+        if (shelf_ui_is_app_cached(app_id))
+            shelf_ui_force_stop_app(app_id);
+        shelf_services_set_open_file(app_id, file_path);
+    }
+    shelf_log("services: open_file '%s' via app '%s'", file_path, app_id);
+    shelf_ui_switch_app(app_id);
+    return true;
+}
+
 /* ---------------- Launch Action Handoff ---------------- */
 
 void shelf_services_set_launch_action(const char * app_id, const char * action)
@@ -825,6 +1233,7 @@ void shelf_services_init(void)
     perms_load();
     ext_widgets_load();
     ext_tiles_load();
+    shelf_file_assoc_reload();
 }
 
 void shelf_services_prune_uninstalled(void)
@@ -848,4 +1257,5 @@ void shelf_services_prune_uninstalled(void)
     }
     if (w_chg) { g_ext_widget_rev++; ext_widgets_save(); }
     if (t_chg) { g_ext_tile_rev++; ext_tiles_save(); }
+    shelf_file_assoc_reload();
 }

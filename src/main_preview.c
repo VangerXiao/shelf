@@ -3518,6 +3518,50 @@ int main(int argc, char ** argv)
         return 0;
     }
 
+    if (strcmp(only, "files-redesign") == 0) {
+        extern void shelf_files_preview_browse(const char * dir);
+        extern void shelf_files_preview_tab(int tab);
+        extern void shelf_files_preview_action_sheet(int idx);
+        extern void shelf_ui_set_dark_mode(bool dark);
+        extern void shelf_ui_apply_theme(void);
+        extern bool shelf_app_uninstall(const char * app_id);
+        extern void shelf_ui_reload_apps(void);
+
+        /* Prepare mock /tmp/files_demo folder (including hidden & .Firmware) */
+        system("rm -rf /tmp/files_demo /tmp/usb_demo && mkdir -p /tmp/files_demo/Music /tmp/files_demo/Books /tmp/files_demo/.hidden_dir /tmp/files_demo/.Firmware /tmp/usb_demo/FLAC");
+        system("printf 'Hello AriaOS Reader' > /tmp/files_demo/novel.txt");
+        system("printf 'Chapter 1' > /tmp/files_demo/manual.epub");
+        system("printf 'fake' > /tmp/files_demo/song.flac");
+
+        /* 1. Minimalist Browse Home (no USB attached -> External Storage hidden!) */
+        shelf_otg_state_t os;
+        memset(&os, 0, sizeof(os));
+        os.enabled = true;
+        os.count = 0;
+        os.seq = 1;
+        shelf_otg_preview_set(&os);
+
+        shelf_ui_set_dark_mode(false);
+        shelf_ui_apply_theme();
+        shelf_preview_open_app("files");
+        advance(500);
+        save(dir, "files_v2_home_clean.raw");
+
+        /* 2. Settings tab */
+        shelf_files_preview_tab(1);
+        advance(300);
+        save(dir, "files_v2_settings.raw");
+
+        /* 3. Browse folder + Music-style long-press action sheet */
+        shelf_files_preview_browse("/tmp/files_demo");
+        advance(300);
+        save(dir, "files_v2_browse.raw");
+        shelf_files_preview_action_sheet(2);
+        advance(300);
+        save(dir, "files_v2_sheet.raw");
+        return 0;
+    }
+
     if (strcmp(only, "ons") == 0 || strcmp(only, "pymo") == 0) {
         shelf_preview_show_page(0);
         advance(200);

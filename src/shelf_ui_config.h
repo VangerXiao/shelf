@@ -179,4 +179,12 @@ void shelf_ui_set_ime_mask(unsigned mask);
 int shelf_ui_ime_default(void);
 void shelf_ui_set_ime_default(int lang);
 
+/* File Manager preferences (Files > Settings). */
+int shelf_ui_files_sort(void);             /* 0=name, 1=size, 2=time */
+void shelf_ui_set_files_sort(int mode);
+bool shelf_ui_files_show_hidden(void);     /* show dot-files/folders (excluding .Firmware) */
+void shelf_ui_set_files_show_hidden(bool on);
+bool shelf_ui_files_show_system(void);     /* show .Firmware system files (requires show_hidden) */
+void shelf_ui_set_files_show_system(bool on);
+
 #endif

@@ -1,9 +1,12 @@
 #define _GNU_SOURCE
 #include "ns_shelf_plot.h"
+#include "ns_welcome_art.h"
 #include "shelf.h"
+#include "shelf_i18n.h"
 #include "shelf_ime.h"
 #include "shelf_icon.h"
 #include "shelf_light.h"
+#include "shelf_ui_config.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -178,6 +181,7 @@ static bool g_redraw_dirty = true;
 static bool g_show_start = true;
 static bool g_menu_open;
 static bool g_bm_open;
+static bool g_about_open;
 static bool g_page_input_open;
 static float g_zoom = 1.0f;
 static uint32_t g_last_redraw_ms;
@@ -213,9 +217,11 @@ static int64_t g_prog_done_ms;
 static lv_obj_t * g_view_img;
 static lv_image_dsc_t g_view_dsc;
 static lv_obj_t * g_start_layer;
+static lv_obj_t * g_welcome_ta;
 static lv_obj_t * g_bm_layer;
 static lv_obj_t * g_bm_list;
 static lv_obj_t * g_menu_layer;
+static lv_obj_t * g_about_layer;
 static lv_obj_t * g_status_toast;
 static lv_obj_t * g_status_toast_lbl;
 static lv_timer_t * g_toast_timer;
@@ -236,6 +242,7 @@ static void open_local_test_page(void);
 static void show_start_page(bool show);
 static void show_bookmarks_sheet(bool show);
 static void show_menu_sheet(bool show);
+static void show_about_sheet(bool show);
 static void show_page_input_bar(bool show);
 static void navigate_input_string(const char * raw);
 static void browser_toast(const char * msg, uint32_t ms);
@@ -327,17 +334,17 @@ static void bookmarks_save(void)
 static void bookmark_add_current(void)
 {
     if (!g_gw || !g_gw->url[0] || g_show_start) {
-        browser_toast("当前没有可收藏的网页", 1600);
+        browser_toast(TR("当前没有可收藏的网页"), 1600);
         return;
     }
     for (int i = 0; i < g_bookmark_count; i++) {
         if (strcmp(g_bookmarks[i].url, g_gw->url) == 0) {
-            browser_toast("已在书签中", 1400);
+            browser_toast(TR("已在书签中"), 1400);
             return;
         }
     }
     if (g_bookmark_count >= MAX_BOOKMARKS) {
-        browser_toast("书签已满 (32)", 1600);
+        browser_toast(TR("书签已满 (32)"), 1600);
         return;
     }
     const char * title = g_gw->title[0] ? g_gw->title : g_gw->url;
@@ -345,7 +352,7 @@ static void bookmark_add_current(void)
     snprintf(g_bookmarks[g_bookmark_count].url, sizeof(g_bookmarks[0].url), "%s", g_gw->url);
     g_bookmark_count++;
     bookmarks_save();
-    browser_toast("已添加到书签", 1600);
+    browser_toast(TR("已添加到书签"), 1600);
 }
 
 /* ---------------- NetSurf GUI Tables ---------------- */
@@ -485,7 +492,7 @@ static void gw_set_status(struct gui_window * gw, const char * text)
     if (g_status_bar_lbl && !g_show_start) {
         if (gw->status[0]) lv_label_set_text(g_status_bar_lbl, gw->status);
         else if (gw->title[0]) lv_label_set_text(g_status_bar_lbl, gw->title);
-        else lv_label_set_text(g_status_bar_lbl, "Done");
+        else lv_label_set_text(g_status_bar_lbl, TR("就绪"));
     }
 }
 
@@ -762,13 +769,13 @@ static void update_nav_ui(void)
         lv_obj_set_style_image_recolor(g_bot_fwd_ic, lv_color_hex(can_fwd ? M3_INK : 0xA4AEBC), 0);
     if (g_status_bar_lbl) {
         if (g_show_start) {
-            lv_label_set_text(g_status_bar_lbl, "NetSurf 3.11 · Native HTML5 / CSS3");
+            lv_label_set_text(g_status_bar_lbl, TR("就绪"));
         } else if (g_gw && g_gw->status[0]) {
             lv_label_set_text(g_status_bar_lbl, g_gw->status);
         } else if (g_gw && g_gw->title[0]) {
             lv_label_set_text(g_status_bar_lbl, g_gw->title);
         } else {
-            lv_label_set_text(g_status_bar_lbl, "Done");
+            lv_label_set_text(g_status_bar_lbl, TR("就绪"));
         }
     }
     if (g_zoom_status_lbl) {
@@ -802,12 +809,13 @@ static void navigate_url_exact(const char * url_str)
     if (!url_str || !url_str[0] || !g_gw || !g_gw->bw) return;
     struct nsurl * url = NULL;
     if (nsurl_create(url_str, &url) != NSERROR_OK || !url) {
-        browser_toast("无效的网址格式", 1800);
+        browser_toast(TR("无效的网址格式"), 1800);
         return;
     }
     show_start_page(false);
     show_bookmarks_sheet(false);
     show_menu_sheet(false);
+    show_about_sheet(false);
     show_page_input_bar(false);
     shelf_ime_hide();
     progress_start();
@@ -1013,36 +1021,69 @@ static void viewport_event_cb(lv_event_t * e)
     }
 }
 
-/* ---------------- Start Page & Bookmarks & Menu ---------------- */
+/* ---------------- Classic NetSurf Welcome Page, Bookmarks, Menu & About ---------------- */
 
 typedef struct {
-    const char * title;
-    const char * subtitle;
+    const char * title_key;
     const char * url;
-    const char * badge;
-    uint32_t color;
-} quick_site_t;
+} welcome_link_t;
 
-static const quick_site_t g_quick_sites[] = {
-    { "必应搜索", "纯HTML中文搜索", "https://cn.bing.com/",          "必", 0x008373 },
-    { "维基百科", "移动极速版", "https://zh.m.wikipedia.org/", "维", 0x5B67C9 },
-    { "百度简版", "纯HTML首页", "http://www.baidu.com/baidu.html?from=noscript", "百", 0x3B71E8 },
-    { "DuckDuckGo", "纯HTML搜索", "https://lite.duckduckgo.com/lite/", "D", 0xD95B38 },
-    { "Hacker News", "技术资讯", "https://news.ycombinator.com/", "Y", 0xE06D22 },
-    { "68k News", "超轻量新闻", "http://68k.news/",              "68", 0x7A56B8 },
-    { "路由器后台", "192.168.1.1", "http://192.168.1.1/",         "路", 0x4E8799 },
-    { "测试页面", "本地排版演示", "shelf:test",                  "测", 0x8F4E9C },
+static const welcome_link_t g_welcome_links[] = {
+    /* Left column */
+    { "必应搜索",   "https://cn.bing.com/" },
+    { "维基百科",   "https://zh.m.wikipedia.org/" },
+    { "BBC News",   "https://www.bbc.com/news" },
+    { "68k News",   "http://68k.news/" },
+    { "路由器后台", "http://192.168.1.1/" },
+    /* Right column */
+    { "DuckDuckGo", "https://lite.duckduckgo.com/lite/" },
+    { "Hacker News","https://news.ycombinator.com/" },
+    { "Slashdot",   "https://slashdot.org/" },
+    { "W3C",        "https://www.w3.org/" },
+    { "本地测试页", "shelf:test" },
 };
-#define QUICK_SITE_COUNT ((int)(sizeof(g_quick_sites) / sizeof(g_quick_sites[0])))
+#define WELCOME_LINK_COUNT ((int)(sizeof(g_welcome_links) / sizeof(g_welcome_links[0])))
 
-static void quick_site_cb(lv_event_t * e)
+static bool ns_is_zh_lang(void)
+{
+    const char * l = shelf_ui_lang();
+    return (!l || !l[0] || strncmp(l, "zh", 2) == 0);
+}
+
+static void welcome_link_cb(lv_event_t * e)
 {
     int idx = (int)(intptr_t) lv_event_get_user_data(e);
-    if (idx < 0 || idx >= QUICK_SITE_COUNT) return;
-    if (strcmp(g_quick_sites[idx].url, "shelf:test") == 0) {
+    if (idx < 0 || idx >= WELCOME_LINK_COUNT) return;
+    const char * u = g_welcome_links[idx].url;
+    if (strcmp(u, "shelf:test") == 0) {
         open_local_test_page();
+    } else if (strcmp(u, "https://zh.m.wikipedia.org/") == 0 && !ns_is_zh_lang()) {
+        navigate_url_exact("https://en.m.wikipedia.org/");
     } else {
-        navigate_url_exact(g_quick_sites[idx].url);
+        navigate_url_exact(u);
+    }
+}
+
+static void welcome_subnav_cb(lv_event_t * e)
+{
+    int id = (int)(intptr_t) lv_event_get_user_data(e);
+    if (id == 0) navigate_url_exact("https://www.netsurf-browser.org/");
+    else if (id == 1) navigate_url_exact("https://www.netsurf-browser.org/documentation/");
+    else if (id == 2) show_bookmarks_sheet(true);
+    else if (id == 3) show_about_sheet(true);
+}
+
+static void welcome_search_go_cb(lv_event_t * e)
+{
+    (void) e;
+    if (!g_welcome_ta) return;
+    const char * txt = lv_textarea_get_text(g_welcome_ta);
+    lv_obj_clear_state(g_welcome_ta, LV_STATE_FOCUSED);
+    shelf_ime_hide();
+    if (txt && txt[0]) {
+        navigate_input_string(txt);
+    } else {
+        shelf_ime_show(g_welcome_ta);
     }
 }
 
@@ -1101,11 +1142,12 @@ static void show_bookmarks_sheet(bool show)
         return;
     }
     show_menu_sheet(false);
+    show_about_sheet(false);
     lv_obj_clean(g_bm_list);
     int y = 0;
     if (g_bookmark_count == 0) {
         lv_obj_t * emp = lv_label_create(g_bm_list);
-        lv_label_set_text(emp, "暂无自定义书签\n浏览网页时点上方“收藏当前页”即可保存");
+        lv_label_set_text(emp, TR("暂无自定义书签\n浏览网页时点上方按钮即可保存"));
         lv_obj_set_style_text_font(emp, g_font_14, 0);
         lv_obj_set_style_text_color(emp, lv_color_hex(M3_MUTED), 0);
         lv_obj_set_style_text_align(emp, LV_TEXT_ALIGN_CENTER, 0);
@@ -1212,6 +1254,33 @@ static void menu_add_bm_cb(lv_event_t * e)
     show_menu_sheet(false);
 }
 
+static void menu_about_cb(lv_event_t * e)
+{
+    (void) e;
+    show_menu_sheet(false);
+    show_about_sheet(true);
+}
+
+static void about_close_cb(lv_event_t * e)
+{
+    (void) e;
+    show_about_sheet(false);
+}
+
+static void show_about_sheet(bool show)
+{
+    g_about_open = show;
+    if (!g_about_layer) return;
+    if (show) {
+        show_menu_sheet(false);
+        show_bookmarks_sheet(false);
+        lv_obj_clear_flag(g_about_layer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(g_about_layer);
+    } else {
+        lv_obj_add_flag(g_about_layer, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void menu_exit_cb(lv_event_t * e)
 {
     (void) e;
@@ -1230,6 +1299,7 @@ static void show_menu_sheet(bool show)
     if (!g_menu_layer) return;
     if (show) {
         show_bookmarks_sheet(false);
+        show_about_sheet(false);
         refresh_zoom_pills();
         lv_obj_clear_flag(g_menu_layer, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(g_menu_layer);
@@ -1297,6 +1367,7 @@ static void bot_btn_cb(lv_event_t * e)
     } else if (id == 2) {
         show_bookmarks_sheet(false);
         show_menu_sheet(false);
+        show_about_sheet(false);
         show_start_page(!g_show_start || !g_gw || !g_gw->url[0]);
     } else if (id == 3) {
         show_bookmarks_sheet(!g_bm_open);
@@ -1371,7 +1442,7 @@ static void build_browser_ui(void)
     lv_obj_set_pos(g_url_ta, 29, 6);
     lv_obj_set_size(g_url_ta, 219, 20);
     lv_textarea_set_one_line(g_url_ta, true);
-    lv_textarea_set_placeholder_text(g_url_ta, "输入网址或搜索…");
+    lv_textarea_set_placeholder_text(g_url_ta, TR("输入网址或搜索…"));
     lv_obj_set_style_text_font(g_url_ta, g_font_14, 0);
     lv_obj_set_style_text_color(g_url_ta, lv_color_hex(M3_INK), 0);
     lv_obj_set_style_text_color(g_url_ta, lv_color_hex(M3_MUTED), LV_PART_TEXTAREA_PLACEHOLDER);
@@ -1417,117 +1488,157 @@ static void build_browser_ui(void)
     lv_obj_add_event_cb(g_view_img, viewport_event_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(g_view_img, viewport_event_cb, LV_EVENT_RELEASED, NULL);
 
-    /* 3. Classic NetSurf Native Welcome / Start Page */
+    /* 3. Classic NetSurf Native Welcome Page (faithful to resource:welcome.html) */
     g_start_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
-    lv_obj_set_style_bg_color(g_start_layer, lv_color_hex(0xF8F9FB), 0);
+    lv_obj_set_style_bg_color(g_start_layer, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_bg_opa(g_start_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(g_start_layer, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(g_start_layer, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_start_layer, LV_SCROLLBAR_MODE_OFF);
 
-    lv_obj_t * hero = ui_box(g_start_layer, 0, 0, SHELF_W, 118);
-    lv_obj_set_style_bg_color(hero, lv_color_hex(M3_PRIMARY), 0);
-    lv_obj_set_style_bg_grad_color(hero, lv_color_hex(NS_HEADER_DK), 0);
+    /* Classic periwinkle blue top banner (#94AEFF) with globe + white-outlined NetSurf logo */
+    lv_obj_t * hero = ui_box(g_start_layer, 0, 0, SHELF_W, 84);
+    lv_obj_set_style_bg_color(hero, lv_color_hex(0x96B0FF), 0);
+    lv_obj_set_style_bg_grad_color(hero, lv_color_hex(0x88A3FA), 0);
     lv_obj_set_style_bg_grad_dir(hero, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(hero, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_side(hero, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_set_style_border_width(hero, 2, 0);
-    lv_obj_set_style_border_color(hero, lv_color_hex(0x0E3156), 0);
 
-    lv_obj_t * h_title = lv_label_create(hero);
-    lv_label_set_text(h_title, "NetSurf 3.11");
-    lv_obj_set_style_text_font(h_title, g_font_24, 0);
-    lv_obj_set_style_text_color(h_title, lv_color_white(), 0);
-    lv_obj_set_pos(h_title, 20, 20);
+    lv_obj_t * ns_logo = lv_image_create(hero);
+    lv_obj_remove_style_all(ns_logo);
+    lv_image_set_src(ns_logo, &k_ns_logo_dsc);
+    lv_obj_set_pos(ns_logo, 10, 11);
+    lv_obj_set_size(ns_logo, NS_LOGO_W, NS_LOGO_H);
+    lv_obj_clear_flag(ns_logo, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t * nbadge = ui_box(hero, 356, 22, 104, 24);
-    lv_obj_set_style_bg_color(nbadge, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_opa(nbadge, 36, 0);
-    lv_obj_set_style_radius(nbadge, 4, 0);
-    lv_obj_set_style_border_width(nbadge, 1, 0);
-    lv_obj_set_style_border_color(nbadge, lv_color_white(), 0);
-    lv_obj_set_style_border_opa(nbadge, 90, 0);
-    lv_obj_t * nbl = lv_label_create(nbadge);
-    lv_label_set_text(nbl, "NATIVE ELF");
-    lv_obj_set_style_text_font(nbl, g_font_12, 0);
-    lv_obj_set_style_text_color(nbl, lv_color_white(), 0);
-    lv_obj_center(nbl);
+    /* Classic light-blue horizontal sub-navigation strip (#C7D6FF) */
+    lv_obj_t * subnav = ui_box(g_start_layer, 0, 84, SHELF_W, 34);
+    lv_obj_set_style_bg_color(subnav, lv_color_hex(0xC8D7FF), 0);
+    lv_obj_set_style_bg_opa(subnav, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(subnav, LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(subnav, 1, 0);
+    lv_obj_set_style_border_color(subnav, lv_color_hex(0xE6EEFF), 0);
 
-    lv_obj_t * h_sub = lv_label_create(hero);
-    lv_label_set_text(h_sub, "独立原生 C 浏览器引擎 · Hubbub HTML5 + LibCSS + mbedTLS");
-    lv_obj_set_style_text_font(h_sub, g_font_14, 0);
-    lv_obj_set_style_text_color(h_sub, lv_color_hex(0xD5E5F7), 0);
-    lv_obj_set_pos(h_sub, 20, 56);
+    static const char * const kSubKeys[4] = { "NetSurf 官网", "使用文档", "书签", "关于" };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t * sb = ui_box(subnav, i * 120, 0, 120, 32);
+        lv_obj_set_style_bg_color(sb, lv_color_hex(0xB4C7FF), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(sb, LV_OPA_COVER, LV_STATE_PRESSED);
+        lv_obj_add_flag(sb, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(sb, welcome_subnav_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
 
-    lv_obj_t * h_meta = lv_label_create(hero);
-    lv_label_set_text(h_meta, "纯 HTML/CSS 极速渲染 · 无脚本低内存占用");
-    lv_obj_set_style_text_font(h_meta, g_font_12, 0);
-    lv_obj_set_style_text_color(h_meta, lv_color_hex(0xA9C6E8), 0);
-    lv_obj_set_pos(h_meta, 20, 84);
+        lv_obj_t * sl = lv_label_create(sb);
+        lv_label_set_text(sl, TR(kSubKeys[i]));
+        lv_obj_set_style_text_font(sl, g_font_14, 0);
+        lv_obj_set_style_text_color(sl, lv_color_hex(0x0000DD), 0);
+        lv_obj_set_style_text_decor(sl, LV_TEXT_DECOR_UNDERLINE, 0);
+        lv_obj_center(sl);
 
-    lv_obj_t * sec = lv_label_create(g_start_layer);
-    lv_label_set_text(sec, "Hotlist · 常用轻量站点");
-    lv_obj_set_style_text_font(sec, g_font_14, 0);
-    lv_obj_set_style_text_color(sec, lv_color_hex(M3_MUTED), 0);
-    lv_obj_set_pos(sec, 20, 134);
-
-    for (int i = 0; i < QUICK_SITE_COUNT; i++) {
-        int col = i % 2;
-        int row = i / 2;
-        int cx = 18 + col * 226;
-        int cy = 162 + row * 82;
-        lv_obj_t * card = ui_box(g_start_layer, cx, cy, 218, 72);
-        lv_obj_set_style_bg_color(card, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_bg_color(card, lv_color_hex(0xE8EFF7), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(card, 6, 0);
-        lv_obj_set_style_border_width(card, 1, 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(0xCFD6E0), 0);
-        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(card, quick_site_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
-
-        lv_obj_t * badge = ui_box(card, 12, 16, 38, 38);
-        lv_obj_set_style_bg_color(badge, lv_color_hex(g_quick_sites[i].color), 0);
-        lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(badge, 5, 0);
-        lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t * bl = lv_label_create(badge);
-        lv_label_set_text(bl, g_quick_sites[i].badge);
-        lv_obj_set_style_text_font(bl, g_font_18, 0);
-        lv_obj_set_style_text_color(bl, lv_color_white(), 0);
-        lv_obj_center(bl);
-
-        lv_obj_t * ct = lv_label_create(card);
-        lv_label_set_text(ct, g_quick_sites[i].title);
-        lv_obj_set_style_text_font(ct, g_font_14, 0);
-        lv_label_set_long_mode(ct, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(ct, lv_color_hex(M3_INK), 0);
-        lv_obj_set_pos(ct, 60, 14);
-        lv_obj_set_size(ct, 148, 22);
-
-        lv_obj_t * cs = lv_label_create(card);
-        lv_label_set_text(cs, g_quick_sites[i].subtitle);
-        lv_obj_set_style_text_font(cs, g_font_12, 0);
-        lv_label_set_long_mode(cs, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_color(cs, lv_color_hex(M3_MUTED), 0);
-        lv_obj_set_pos(cs, 60, 39);
-        lv_obj_set_size(cs, 148, 18);
+        if (i > 0) {
+            lv_obj_t * sep = ui_box(subnav, i * 120, 4, 1, 24);
+            lv_obj_set_style_bg_color(sep, lv_color_hex(0xFFFFFF), 0);
+            lv_obj_set_style_bg_opa(sep, LV_OPA_70, 0);
+        }
     }
 
-    lv_obj_t * info_box = ui_box(g_start_layer, 18, 502, 444, 82);
-    lv_obj_set_style_bg_color(info_box, lv_color_hex(0xEDF2F8), 0);
-    lv_obj_set_style_bg_opa(info_box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(info_box, 6, 0);
-    lv_obj_set_style_border_width(info_box, 1, 0);
-    lv_obj_set_style_border_color(info_box, lv_color_hex(0xC9D5E4), 0);
-    lv_obj_t * tip = lv_label_create(info_box);
-    lv_label_set_text(tip, "操作提示：地址栏输入关键词默认使用必应纯 HTML 搜索；\n"
-                           "拖动浏览网页，点击页面输入框弹出键盘，点击底部缩放值可快速切换比例。");
-    lv_obj_set_style_text_font(tip, g_font_12, 0);
-    lv_label_set_long_mode(tip, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(tip, lv_color_hex(0x3A4759), 0);
-    lv_obj_set_pos(tip, 14, 14);
-    lv_obj_set_size(tip, 416, 56);
+    /* Classic Welcome Heading + Intro Copy */
+    lv_obj_t * w_title = lv_label_create(g_start_layer);
+    lv_label_set_text(w_title, TR("欢迎使用 NetSurf"));
+    lv_obj_set_style_text_font(w_title, g_font_24, 0);
+    lv_obj_set_style_text_color(w_title, lv_color_hex(0x2B2F36), 0);
+    lv_obj_set_pos(w_title, 24, 140);
+
+    lv_obj_t * w_intro = lv_label_create(g_start_layer);
+    lv_label_set_text(w_intro, TR("NetSurf 是一款小巧、快速的开源网页浏览器。我们始终致力于不断改进它，感谢选择 NetSurf！"));
+    lv_obj_set_style_text_font(w_intro, g_font_14, 0);
+    lv_obj_set_style_text_color(w_intro, lv_color_hex(0x3D434D), 0);
+    lv_obj_set_style_text_line_space(w_intro, 5, 0);
+    lv_label_set_long_mode(w_intro, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_pos(w_intro, 24, 178);
+    lv_obj_set_width(w_intro, 432);
+
+    /* Classic Light-Blue Centered Search Box (#D6E2FF) */
+    lv_obj_t * sbox = ui_box(g_start_layer, 20, 248, 440, 68);
+    lv_obj_set_style_bg_color(sbox, lv_color_hex(0xD8E3FF), 0);
+    lv_obj_set_style_bg_opa(sbox, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sbox, 1, 0);
+    lv_obj_set_style_border_color(sbox, lv_color_hex(0xBCCDF7), 0);
+
+    g_welcome_ta = lv_textarea_create(sbox);
+    lv_obj_remove_style_all(g_welcome_ta);
+    lv_obj_set_pos(g_welcome_ta, 14, 16);
+    lv_obj_set_size(g_welcome_ta, 304, 36);
+    lv_textarea_set_one_line(g_welcome_ta, true);
+    lv_textarea_set_placeholder_text(g_welcome_ta, TR("输入网址或搜索…"));
+    lv_obj_set_style_bg_color(g_welcome_ta, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(g_welcome_ta, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(g_welcome_ta, 1, 0);
+    lv_obj_set_style_border_color(g_welcome_ta, lv_color_hex(0x96AEE6), 0);
+    lv_obj_set_style_pad_left(g_welcome_ta, 8, 0);
+    lv_obj_set_style_pad_right(g_welcome_ta, 8, 0);
+    lv_obj_set_style_pad_top(g_welcome_ta, 8, 0);
+    lv_obj_set_style_text_font(g_welcome_ta, g_font_14, 0);
+    lv_obj_set_style_text_color(g_welcome_ta, lv_color_hex(0x1C222B), 0);
+    lv_obj_set_style_text_color(g_welcome_ta, lv_color_hex(0x8892A2), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_add_event_cb(g_welcome_ta, welcome_search_go_cb, LV_EVENT_READY, NULL);
+    shelf_ime_attach(g_welcome_ta);
+
+    lv_obj_t * sbtn = ui_box(sbox, 326, 16, 100, 36);
+    lv_obj_set_style_bg_color(sbtn, lv_color_hex(0xE8ECF4), 0);
+    lv_obj_set_style_bg_grad_color(sbtn, lv_color_hex(0xCFD6E3), 0);
+    lv_obj_set_style_bg_grad_dir(sbtn, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_color(sbtn, lv_color_hex(0xC2CBE0), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(sbtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sbtn, 1, 0);
+    lv_obj_set_style_border_color(sbtn, lv_color_hex(0x7B879B), 0);
+    lv_obj_add_flag(sbtn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sbtn, welcome_search_go_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * sbl_w = lv_label_create(sbtn);
+    lv_label_set_text(sbl_w, TR("搜索"));
+    lv_obj_set_style_text_font(sbl_w, g_font_14, 0);
+    lv_obj_set_style_text_color(sbl_w, lv_color_hex(0x1E242E), 0);
+    lv_obj_center(sbl_w);
+
+    /* Classic 2-Column Bulleted Blue Underlined Links (matching desktop NetSurf welcome.html) */
+    for (int i = 0; i < WELCOME_LINK_COUNT; i++) {
+        int col = (i < 5) ? 0 : 1;
+        int row = (i < 5) ? i : (i - 5);
+        int lx = 34 + col * 218;
+        int ly = 342 + row * 40;
+
+        lv_obj_t * lrow = ui_box(g_start_layer, lx, ly, 206, 36);
+        lv_obj_set_style_bg_color(lrow, lv_color_hex(0xEEF3FF), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(lrow, LV_OPA_COVER, LV_STATE_PRESSED);
+        lv_obj_add_flag(lrow, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(lrow, welcome_link_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t) i);
+
+        lv_obj_t * sq = ui_box(lrow, 4, 15, 5, 5);
+        lv_obj_set_style_bg_color(sq, lv_color_hex(0x2B2F36), 0);
+        lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(sq, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t * ll = lv_label_create(lrow);
+        lv_label_set_text(ll, TR(g_welcome_links[i].title_key));
+        lv_obj_set_style_text_font(ll, g_font_18, 0);
+        lv_obj_set_style_text_color(ll, lv_color_hex(0x0000DD), 0);
+        lv_obj_set_style_text_decor(ll, LV_TEXT_DECOR_UNDERLINE, 0);
+        lv_label_set_long_mode(ll, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(ll, 18, 7);
+        lv_obj_set_size(ll, 184, 24);
+    }
+
+    /* Classic Blue Horizontal Rule + GPL v2 Footer */
+    lv_obj_t * hrule = ui_box(g_start_layer, 18, 576, 444, 2);
+    lv_obj_set_style_bg_color(hrule, lv_color_hex(0x9BB4FF), 0);
+    lv_obj_set_style_bg_opa(hrule, LV_OPA_COVER, 0);
+
+    lv_obj_t * foot = lv_label_create(g_start_layer);
+    lv_label_set_text(foot, TR("NetSurf 基于 GNU 通用公共许可证第 2 版开源"));
+    lv_obj_set_style_text_font(foot, g_font_12, 0);
+    lv_obj_set_style_text_color(foot, lv_color_hex(0x606875), 0);
+    lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(foot, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_pos(foot, 24, 588);
+    lv_obj_set_width(foot, 432);
 
     /* 4. Classic NetSurf Bottom Status Bar (480 x 32) */
     lv_obj_t * bot = ui_box(g_root, 0, SHELF_H - BOT_BAR_H, SHELF_W, BOT_BAR_H);
@@ -1538,7 +1649,7 @@ static void build_browser_ui(void)
     lv_obj_set_style_border_color(bot, lv_color_hex(0xA4AEBC), 0);
 
     g_status_bar_lbl = lv_label_create(bot);
-    lv_label_set_text(g_status_bar_lbl, "NetSurf 3.11 · Native HTML5 / CSS3");
+    lv_label_set_text(g_status_bar_lbl, TR("就绪"));
     lv_obj_set_style_text_font(g_status_bar_lbl, g_font_12, 0);
     lv_label_set_long_mode(g_status_bar_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(g_status_bar_lbl, lv_color_hex(0x313946), 0);
@@ -1556,7 +1667,7 @@ static void build_browser_ui(void)
     lv_obj_set_style_border_color(qbtn, lv_color_hex(0xCFA4A1), 0);
     lv_obj_set_style_bg_color(qbtn, lv_color_hex(0xFCF3F2), 0);
     lv_obj_t * ql = lv_label_create(qbtn);
-    lv_label_set_text(ql, "退出");
+    lv_label_set_text(ql, TR("退出"));
     lv_obj_set_style_text_font(ql, g_font_12, 0);
     lv_obj_set_style_text_color(ql, lv_color_hex(0xA6261E), 0);
     lv_obj_center(ql);
@@ -1568,26 +1679,26 @@ static void build_browser_ui(void)
     lv_obj_add_flag(g_bm_layer, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t * bmt = lv_label_create(g_bm_layer);
-    lv_label_set_text(bmt, "Hotlist · 书签");
+    lv_label_set_text(bmt, TR("书签"));
     lv_obj_set_style_text_font(bmt, g_font_24, 0);
     lv_obj_set_style_text_color(bmt, lv_color_hex(M3_INK), 0);
     lv_obj_set_pos(bmt, 22, 16);
 
-    lv_obj_t * badd = ui_box(g_bm_layer, 236, 14, 134, 34);
+    lv_obj_t * badd = ui_box(g_bm_layer, 226, 14, 144, 34);
     lv_obj_set_style_bg_color(badd, lv_color_hex(M3_PRIMARY), 0);
     lv_obj_set_style_bg_opa(badd, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(badd, 5, 0);
     lv_obj_add_flag(badd, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(badd, bm_add_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * bal = lv_label_create(badd);
-    lv_label_set_text(bal, "+ 收藏当前页");
+    lv_label_set_text(bal, TR("收藏当前页"));
     lv_obj_set_style_text_font(bal, g_font_14, 0);
     lv_obj_set_style_text_color(bal, lv_color_white(), 0);
     lv_obj_center(bal);
 
     lv_obj_t * bcls = make_ns_tb_btn(g_bm_layer, 380, 14, 74, 34, bm_close_cb, NULL);
     lv_obj_t * bcl = lv_label_create(bcls);
-    lv_label_set_text(bcl, "关闭");
+    lv_label_set_text(bcl, TR("关闭"));
     lv_obj_set_style_text_font(bcl, g_font_14, 0);
     lv_obj_set_style_text_color(bcl, lv_color_hex(M3_INK), 0);
     lv_obj_center(bcl);
@@ -1597,14 +1708,14 @@ static void build_browser_ui(void)
     lv_obj_set_scroll_dir(g_bm_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(g_bm_list, LV_SCROLLBAR_MODE_OFF);
 
-    /* 6. Classic NetSurf Desktop Menu Popover */
+    /* 6. Classic NetSurf Desktop Menu Popover (Zoom, Bookmark, About NetSurf, Exit) */
     g_menu_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
     lv_obj_set_style_bg_color(g_menu_layer, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(g_menu_layer, 55, 0);
     lv_obj_add_flag(g_menu_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(g_menu_layer, menu_bg_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    lv_obj_t * card = ui_box(g_menu_layer, 146, 6, 324, 224);
+    lv_obj_t * card = ui_box(g_menu_layer, 146, 6, 324, 280);
     lv_obj_set_style_bg_color(card, lv_color_hex(0xF4F6F9), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(card, 6, 0);
@@ -1613,7 +1724,7 @@ static void build_browser_ui(void)
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t * zt = lv_label_create(card);
-    lv_label_set_text(zt, "页面缩放 (Scale)");
+    lv_label_set_text(zt, TR("页面缩放"));
     lv_obj_set_style_text_font(zt, g_font_12, 0);
     lv_obj_set_style_text_color(zt, lv_color_hex(M3_MUTED), 0);
     lv_obj_set_pos(zt, 16, 14);
@@ -1645,12 +1756,26 @@ static void build_browser_ui(void)
     lv_obj_add_flag(mbm, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(mbm, menu_add_bm_cb, LV_EVENT_SHORT_CLICKED, NULL);
     lv_obj_t * mbml = lv_label_create(mbm);
-    lv_label_set_text(mbml, "★  加入书签 (Add to Hotlist)");
+    lv_label_set_text(mbml, TR("加入书签"));
     lv_obj_set_style_text_font(mbml, g_font_14, 0);
     lv_obj_set_style_text_color(mbml, lv_color_hex(M3_INK), 0);
-    lv_obj_set_pos(mbml, 14, 15);
+    lv_obj_set_pos(mbml, 16, 15);
 
-    lv_obj_t * mexit = ui_box(card, 16, 152, 292, 48);
+    lv_obj_t * mabt = ui_box(card, 16, 148, 292, 48);
+    lv_obj_set_style_bg_color(mabt, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(mabt, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(mabt, 5, 0);
+    lv_obj_set_style_border_width(mabt, 1, 0);
+    lv_obj_set_style_border_color(mabt, lv_color_hex(0xCFD6E0), 0);
+    lv_obj_add_flag(mabt, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(mabt, menu_about_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t * mabtl = lv_label_create(mabt);
+    lv_label_set_text(mabtl, TR("关于 NetSurf"));
+    lv_obj_set_style_text_font(mabtl, g_font_14, 0);
+    lv_obj_set_style_text_color(mabtl, lv_color_hex(M3_INK), 0);
+    lv_obj_set_pos(mabtl, 16, 15);
+
+    lv_obj_t * mexit = ui_box(card, 16, 208, 292, 48);
     lv_obj_set_style_bg_color(mexit, lv_color_hex(0xFCF1F0), 0);
     lv_obj_set_style_bg_opa(mexit, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(mexit, 5, 0);
@@ -1660,10 +1785,81 @@ static void build_browser_ui(void)
     lv_obj_add_event_cb(mexit, menu_exit_cb, LV_EVENT_SHORT_CLICKED, NULL);
     make_icon(mexit, "close", 14, 14, 20, 0xA6261E);
     lv_obj_t * mexl = lv_label_create(mexit);
-    lv_label_set_text(mexl, "退出 NetSurf 返回桌面");
+    lv_label_set_text(mexl, TR("退出 NetSurf"));
     lv_obj_set_style_text_font(mexl, g_font_14, 0);
     lv_obj_set_style_text_color(mexl, lv_color_hex(0xA6261E), 0);
     lv_obj_set_pos(mexl, 42, 15);
+
+    /* 6b. Classic About NetSurf Dialog (Technical stack moved here cleanly, no A·B dots!) */
+    g_about_layer = ui_box(g_root, 0, VIEW_Y, VIEW_W, VIEW_H);
+    lv_obj_set_style_bg_color(g_about_layer, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(g_about_layer, 80, 0);
+    lv_obj_add_flag(g_about_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(g_about_layer, about_close_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * abox = ui_box(g_about_layer, 28, 72, 424, 496);
+    lv_obj_set_style_bg_color(abox, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(abox, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(abox, 8, 0);
+    lv_obj_set_style_border_width(abox, 1, 0);
+    lv_obj_set_style_border_color(abox, lv_color_hex(0x8E9BB0), 0);
+    lv_obj_set_style_clip_corner(abox, true, 0);
+    lv_obj_add_flag(abox, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * ab_hdr = ui_box(abox, 0, 0, 424, 84);
+    lv_obj_set_style_bg_color(ab_hdr, lv_color_hex(0x96B0FF), 0);
+    lv_obj_set_style_bg_grad_color(ab_hdr, lv_color_hex(0x88A3FA), 0);
+    lv_obj_set_style_bg_grad_dir(ab_hdr, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(ab_hdr, LV_OPA_COVER, 0);
+    lv_obj_t * ab_logo = lv_image_create(ab_hdr);
+    lv_obj_remove_style_all(ab_logo);
+    lv_image_set_src(ab_logo, &k_ns_logo_dsc);
+    lv_obj_set_pos(ab_logo, 16, 11);
+    lv_obj_set_size(ab_logo, NS_LOGO_W, NS_LOGO_H);
+
+    lv_obj_t * ab_ver = lv_label_create(ab_hdr);
+    lv_label_set_text(ab_ver, "3.11");
+    lv_obj_set_style_text_font(ab_ver, g_font_18, 0);
+    lv_obj_set_style_text_color(ab_ver, lv_color_white(), 0);
+    lv_obj_set_pos(ab_ver, 366, 32);
+
+    static const char * const kAbKeys[6] = {
+        "浏览器引擎", "HTML / CSS", "网络与加密", "字体渲染", "运行方式", "开源许可"
+    };
+    static const char * const kAbVals[6] = {
+        "原生 C 浏览器引擎", "Hubbub HTML5 / LibCSS", "libcurl / mbedTLS",
+        "FreeType 2", "独立原生进程", "GNU GPL v2"
+    };
+    for (int i = 0; i < 6; i++) {
+        int ry = 98 + i * 54;
+        lv_obj_t * kl = lv_label_create(abox);
+        lv_label_set_text(kl, TR(kAbKeys[i]));
+        lv_obj_set_style_text_font(kl, g_font_14, 0);
+        lv_obj_set_style_text_color(kl, lv_color_hex(M3_MUTED), 0);
+        lv_obj_set_pos(kl, 20, ry + 14);
+
+        lv_obj_t * vl = lv_label_create(abox);
+        lv_label_set_text(vl, TR(kAbVals[i]));
+        lv_obj_set_style_text_font(vl, g_font_14, 0);
+        lv_obj_set_style_text_color(vl, lv_color_hex(M3_INK), 0);
+        lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(vl, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(vl, 154, ry + 14);
+        lv_obj_set_size(vl, 250, 22);
+
+        if (i < 5) {
+            lv_obj_t * dv = ui_box(abox, 20, ry + 52, 384, 1);
+            lv_obj_set_style_bg_color(dv, lv_color_hex(0xE4E8F0), 0);
+            lv_obj_set_style_bg_opa(dv, LV_OPA_COVER, 0);
+        }
+    }
+
+    lv_obj_t * ab_ok = make_ns_tb_btn(abox, 152, 438, 120, 38, about_close_cb, NULL);
+    lv_obj_t * ab_okl = lv_label_create(ab_ok);
+    lv_label_set_text(ab_okl, TR("关闭"));
+    lv_obj_set_style_text_font(ab_okl, g_font_14, 0);
+    lv_obj_set_style_text_color(ab_okl, lv_color_hex(M3_INK), 0);
+    lv_obj_center(ab_okl);
 
     /* 7. Webpage Input Floating Bar */
     g_page_input_bar = ui_box(lv_layer_top(), 0, SHELF_H - 396 - 56, SHELF_W, 56);
@@ -1678,7 +1874,7 @@ static void build_browser_ui(void)
     lv_obj_set_pos(g_page_input_ta, 10, 9);
     lv_obj_set_size(g_page_input_ta, 310, 38);
     lv_textarea_set_one_line(g_page_input_ta, true);
-    lv_textarea_set_placeholder_text(g_page_input_ta, "输入网页内容…");
+    lv_textarea_set_placeholder_text(g_page_input_ta, TR("输入网页内容…"));
     lv_obj_set_style_text_font(g_page_input_ta, g_font_14, 0);
     lv_obj_set_style_radius(g_page_input_ta, 4, 0);
     lv_obj_add_event_cb(g_page_input_ta, page_input_ready_cb, LV_EVENT_READY, NULL);
@@ -1686,7 +1882,7 @@ static void build_browser_ui(void)
 
     lv_obj_t * fill_btn = make_ns_tb_btn(g_page_input_bar, 328, 10, 66, 36, page_input_fill_cb, NULL);
     lv_obj_t * fbl = lv_label_create(fill_btn);
-    lv_label_set_text(fbl, "填入");
+    lv_label_set_text(fbl, TR("填入"));
     lv_obj_set_style_text_font(fbl, g_font_14, 0);
     lv_obj_set_style_text_color(fbl, lv_color_hex(M3_INK), 0);
     lv_obj_center(fbl);
@@ -1698,7 +1894,7 @@ static void build_browser_ui(void)
     lv_obj_add_flag(sub_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(sub_btn, page_input_fill_cb, LV_EVENT_SHORT_CLICKED, (void *) 1);
     lv_obj_t * sbl = lv_label_create(sub_btn);
-    lv_label_set_text(sbl, "提交");
+    lv_label_set_text(sbl, TR("提交"));
     lv_obj_set_style_text_font(sbl, g_font_14, 0);
     lv_obj_set_style_text_color(sbl, lv_color_white(), 0);
     lv_obj_center(sbl);
@@ -1967,6 +2163,9 @@ int main(int argc, char ** argv)
     g_font_40 = g_font_24;
     g_font_48 = g_font_24;
     g_font_72 = g_font_24;
+
+    shelf_ui_config_load();
+    shelf_i18n_init();
 
     bookmarks_load();
     shelf_ime_init();
