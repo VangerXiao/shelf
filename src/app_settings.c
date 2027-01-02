@@ -39,6 +39,7 @@
 #include "shelf_uninstall.h"
 #include "shelf_multiboot.h"
 #include "shelf_license_data.h"
+#include "shelf_about_art.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
 #include <dirent.h>
@@ -48,6 +49,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include "cjson/cJSON.h"
 
@@ -117,6 +120,7 @@ enum {
     PAGE_UI_TRANSITION,
     PAGE_ICON_PACKS,
     PAGE_ABOUT,
+    PAGE_ABOUT_SUPPORT,
     PAGE_LICENSE,
     PAGE_LICENSE_PROJECT,
     PAGE_LICENSE_DOC,
@@ -668,6 +672,7 @@ static void build_dev_perf_page(void);
 static void build_ui_transition_page(void);
 static void build_icon_packs_page(void);
 static void build_about_page(void);
+static void build_about_support_page(void);
 static void build_license_page(void);
 static void build_license_project_page(void);
 static void build_license_doc_page(void);
@@ -1501,6 +1506,7 @@ static void switch_page_async(void * user_data)
     else if (g_page == PAGE_UI_TRANSITION) build_ui_transition_page();
     else if (g_page == PAGE_ICON_PACKS) build_icon_packs_page();
     else if (g_page == PAGE_ABOUT) build_about_page();
+    else if (g_page == PAGE_ABOUT_SUPPORT) build_about_support_page();
     else if (g_page == PAGE_LICENSE) build_license_page();
     else if (g_page == PAGE_LICENSE_PROJECT) build_license_project_page();
     else if (g_page == PAGE_LICENSE_DOC) build_license_doc_page();
@@ -3784,37 +3790,624 @@ static const shelf_license_entry_t * lic_current(void)
     return &g_shelf_license_entries[g_lic_index];
 }
 
+static const lv_image_dsc_t k_about_aria_dsc = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_ARGB8888,
+        .w = ABOUT_ARIA_W,
+        .h = ABOUT_ARIA_H,
+        .stride = ABOUT_ARIA_W * 4,
+    },
+    .data_size = sizeof(k_about_aria_bgra),
+    .data = k_about_aria_bgra,
+};
+
+static const lv_image_dsc_t k_about_os_dsc = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_A8,
+        .w = ABOUT_OS_W,
+        .h = ABOUT_OS_H,
+        .stride = ABOUT_OS_W,
+    },
+    .data_size = sizeof(k_about_os_a8),
+    .data = k_about_os_a8,
+};
+
+static const lv_image_dsc_t k_about_r1_dsc = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_A8,
+        .w = ABOUT_R1_W,
+        .h = ABOUT_R1_H,
+        .stride = ABOUT_R1_W,
+    },
+    .data_size = sizeof(k_about_r1_a8),
+    .data = k_about_r1_a8,
+};
+
+static const lv_image_dsc_t k_about_ing_dsc = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_A8,
+        .w = ABOUT_ING_W,
+        .h = ABOUT_ING_H,
+        .stride = ABOUT_ING_W,
+    },
+    .data_size = sizeof(k_about_ing_a8),
+    .data = k_about_ing_a8,
+};
+
+static const lv_image_dsc_t k_about_cl_dsc = {
+    .header = {
+        .magic = LV_IMAGE_HEADER_MAGIC,
+        .cf = LV_COLOR_FORMAT_A8,
+        .w = ABOUT_CL_W,
+        .h = ABOUT_CL_H,
+        .stride = ABOUT_CL_W,
+    },
+    .data_size = sizeof(k_about_cl_a8),
+    .data = k_about_cl_a8,
+};
+
+static lv_obj_t * g_about_bars[3];
+static lv_obj_t * g_about_word_wrap;
+
+static void about_anim_y_cb(void * var, int32_t v) { lv_obj_set_y((lv_obj_t *) var, v); }
+static void about_anim_h_cb(void * var, int32_t v) { lv_obj_set_height((lv_obj_t *) var, v); }
+static void about_anim_opa_cb(void * var, int32_t v) { lv_obj_set_style_opa((lv_obj_t *) var, (lv_opa_t) v, 0); }
+
+static void about_hero_delete_cb(lv_event_t * e)
+{
+    (void) e;
+    g_about_bars[0] = g_about_bars[1] = g_about_bars[2] = NULL;
+    g_about_word_wrap = NULL;
+}
+
+static void about_play_hero_anim(void)
+{
+    static const int bar_h[3] = { 22, 38, 26 };
+    const int bar_base_y = 48;
+
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t * b = g_about_bars[i];
+        if (!b) continue;
+        lv_anim_delete(b, about_anim_y_cb);
+        lv_anim_delete(b, about_anim_h_cb);
+        lv_anim_delete(b, about_anim_opa_cb);
+        lv_obj_set_y(b, bar_base_y + 8);
+        lv_obj_set_height(b, 6);
+        lv_obj_set_style_opa(b, 0, 0);
+
+        uint32_t dly = (uint32_t) (i * 55);
+        lv_anim_t ay;
+        lv_anim_init(&ay);
+        lv_anim_set_var(&ay, b);
+        lv_anim_set_values(&ay, bar_base_y + 8, bar_base_y - bar_h[i]);
+        lv_anim_set_delay(&ay, dly);
+        lv_anim_set_duration(&ay, 260);
+        lv_anim_set_path_cb(&ay, lv_anim_path_overshoot);
+        lv_anim_set_exec_cb(&ay, about_anim_y_cb);
+        lv_anim_start(&ay);
+
+        lv_anim_t ah;
+        lv_anim_init(&ah);
+        lv_anim_set_var(&ah, b);
+        lv_anim_set_values(&ah, 6, bar_h[i]);
+        lv_anim_set_delay(&ah, dly);
+        lv_anim_set_duration(&ah, 260);
+        lv_anim_set_path_cb(&ah, lv_anim_path_overshoot);
+        lv_anim_set_exec_cb(&ah, about_anim_h_cb);
+        lv_anim_start(&ah);
+
+        lv_anim_t ao;
+        lv_anim_init(&ao);
+        lv_anim_set_var(&ao, b);
+        lv_anim_set_values(&ao, 0, LV_OPA_COVER);
+        lv_anim_set_delay(&ao, dly);
+        lv_anim_set_duration(&ao, 170);
+        lv_anim_set_path_cb(&ao, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&ao, about_anim_opa_cb);
+        lv_anim_start(&ao);
+    }
+
+    if (g_about_word_wrap) {
+        lv_anim_delete(g_about_word_wrap, about_anim_y_cb);
+        lv_anim_delete(g_about_word_wrap, about_anim_opa_cb);
+        lv_obj_set_y(g_about_word_wrap, 80);
+        lv_obj_set_style_opa(g_about_word_wrap, 0, 0);
+
+        lv_anim_t ay;
+        lv_anim_init(&ay);
+        lv_anim_set_var(&ay, g_about_word_wrap);
+        lv_anim_set_values(&ay, 80, 64);
+        lv_anim_set_delay(&ay, 35);
+        lv_anim_set_duration(&ay, 280);
+        lv_anim_set_path_cb(&ay, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&ay, about_anim_y_cb);
+        lv_anim_start(&ay);
+
+        lv_anim_t ao;
+        lv_anim_init(&ao);
+        lv_anim_set_var(&ao, g_about_word_wrap);
+        lv_anim_set_values(&ao, 0, LV_OPA_COVER);
+        lv_anim_set_delay(&ao, 35);
+        lv_anim_set_duration(&ao, 210);
+        lv_anim_set_path_cb(&ao, lv_anim_path_ease_out);
+        lv_anim_set_exec_cb(&ao, about_anim_opa_cb);
+        lv_anim_start(&ao);
+    }
+}
+
+static void about_hero_click_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    about_play_hero_anim();
+}
+
+static lv_obj_t * about_add_info_row(lv_obj_t * card, int y, const char * key,
+                                     const char * val, const char * val2, bool last)
+{
+    int rh = val2 ? 96 : 84;
+    lv_obj_t * row = ui_obj(card, 0, y, 436, rh);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+
+    bool long_key = (key && strlen(key) > 16);
+    lv_obj_t * kl = lv_label_create(row);
+    lv_label_set_text(kl, key);
+    set_font(kl, (!long_key && g_font_24) ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(kl, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(kl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(kl, 22, long_key ? (val2 ? 36 : 30) : (val2 ? 32 : 27));
+    lv_obj_set_size(kl, 178, long_key ? 26 : 32);
+
+    lv_obj_t * vl = lv_label_create(row);
+    lv_label_set_text(vl, val);
+    set_font(vl, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(vl, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(vl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(vl, 204, val2 ? 18 : 30);
+    lv_obj_set_size(vl, 210, 26);
+
+    if (val2) {
+        lv_obj_t * v2 = lv_label_create(row);
+        lv_label_set_text(v2, val2);
+        set_font(v2, g_font_18 ? g_font_18 : g_font_14);
+        lv_obj_set_style_text_color(v2, lv_color_hex(LIGHT_MUTED), 0);
+        lv_obj_set_style_text_align(v2, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(v2, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(v2, 204, 52);
+        lv_obj_set_size(v2, 210, 26);
+    }
+
+    if (!last) {
+        lv_obj_t * div = ui_obj(card, 22, y + rh - 1, 392, 1);
+        lv_obj_clear_flag(div, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(div, lv_color_hex(LIGHT_BORDER), 0);
+        lv_obj_set_style_bg_opa(div, LV_OPA_COVER, 0);
+    }
+    return row;
+}
+
+static void about_open_support_cb(lv_event_t * e)
+{
+    lv_event_stop_bubbling(e);
+    nav_push(g_page);
+    g_nav_reverse = false;
+    request_page(PAGE_ABOUT_SUPPORT);
+}
+
 static void build_about_page(void)
 {
-    lv_obj_t * sc = build_db_scroll_page("关于");
-    lv_obj_t * col = lic_column(sc);
+    lv_obj_t * sc = build_db_scroll_page("关于本机");
+    bool dark = shelf_ui_dark_mode();
+    uint32_t wm_col = dark ? 0xFFFFFFu : 0x6750A4u;
+    lv_opa_t wm_opa = dark ? 34 : 30;
+    g_about_bars[0] = g_about_bars[1] = g_about_bars[2] = NULL;
+    g_about_word_wrap = NULL;
 
-    lv_obj_t * card = lv_obj_create(col);
-    lv_obj_remove_style_all(card);
-    lv_obj_set_size(card, 436, 84);
-    light_surface(card, LIGHT_CARD, 24);
-    lv_obj_set_style_bg_color(card, lv_color_hex(LIGHT_SELECTED), LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(card, lic_open_license_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    int y = 216;
 
-    lv_obj_t * t = lv_label_create(card);
+    /* 1. Clean, commanding AriaOS Hero (replays animation on enter or tap; no pill clutter) */
+    lv_obj_t * hero = ui_obj(sc, 22, y, 436, 128);
+    lv_obj_add_flag(hero, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(hero, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(hero, about_hero_click_cb, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(hero, about_hero_delete_cb, LV_EVENT_DELETE, NULL);
+
+    static const int bar_dx[3] = { -16, 0, 16 };
+    static const uint32_t bar_col[3] = { 0x92B4FFu, 0xF6A2BDu, 0x9AE0C6u };
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t * b = ui_obj(hero, 218 + bar_dx[i] - 3, 48, 7, 6);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(b, lv_color_hex(bar_col[i]), 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b, 4, 0);
+        g_about_bars[i] = b;
+    }
+
+    int word_w = ABOUT_ARIA_W + ABOUT_OS_W - 6;
+    g_about_word_wrap = ui_obj(hero, (436 - word_w) / 2, 64, word_w, ABOUT_ARIA_H);
+    lv_obj_clear_flag(g_about_word_wrap, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * aria_im = lv_image_create(g_about_word_wrap);
+    lv_obj_remove_style_all(aria_im);
+    lv_image_set_src(aria_im, &k_about_aria_dsc);
+    lv_image_set_inner_align(aria_im, LV_IMAGE_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(aria_im, 0, 0);
+    lv_obj_set_size(aria_im, ABOUT_ARIA_W, ABOUT_ARIA_H);
+    lv_obj_clear_flag(aria_im, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * os_im = lv_image_create(g_about_word_wrap);
+    lv_obj_remove_style_all(os_im);
+    lv_image_set_src(os_im, &k_about_os_dsc);
+    lv_image_set_inner_align(os_im, LV_IMAGE_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(os_im, ABOUT_ARIA_W - 6, 0);
+    lv_obj_set_size(os_im, ABOUT_OS_W, ABOUT_OS_H);
+    lv_obj_set_style_image_recolor(os_im, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_image_recolor_opa(os_im, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(os_im, dark ? 230 : 238, 0);
+    lv_obj_clear_flag(os_im, LV_OBJ_FLAG_CLICKABLE);
+
+    about_play_hero_anim();
+    y += 144;
+
+    /* 2. Asymmetric Bento Hardware Grid (roomy 256px height matching full Settings scale) */
+    lv_obj_t * c_dev = ui_obj(sc, 22, y, 212, 256);
+    light_surface(c_dev, LIGHT_CARD, 26);
+    lv_obj_set_style_clip_corner(c_dev, true, 0);
+    lv_obj_clear_flag(c_dev, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * r1_wm = lv_image_create(c_dev);
+    lv_obj_remove_style_all(r1_wm);
+    lv_image_set_src(r1_wm, &k_about_r1_dsc);
+    lv_image_set_inner_align(r1_wm, LV_IMAGE_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(r1_wm, 212 - ABOUT_R1_W - 12, 256 - ABOUT_R1_H - 12);
+    lv_obj_set_size(r1_wm, ABOUT_R1_W, ABOUT_R1_H);
+    lv_obj_set_style_image_recolor(r1_wm, lv_color_hex(wm_col), 0);
+    lv_obj_set_style_image_recolor_opa(r1_wm, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(r1_wm, (lv_opa_t) (wm_opa + 18), 0);
+    lv_obj_clear_flag(r1_wm, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * dl1 = lv_label_create(c_dev);
+    lv_label_set_text(dl1, TR("设备名称"));
+    set_font(dl1, g_font_14);
+    lv_obj_set_style_text_color(dl1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(dl1, 20, 20);
+
+    lv_obj_t * dl2 = lv_label_create(c_dev);
+    lv_label_set_text(dl2, "HiBy R1");
+    set_font(dl2, g_font_30 ? g_font_30 : g_font_24);
+    lv_obj_set_style_text_color(dl2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(dl2, 20, 46);
+
+    lv_obj_t * dl3 = lv_label_create(c_dev);
+    lv_label_set_text(dl3, "Hi-Res DAP");
+    set_font(dl3, g_font_14);
+    lv_obj_set_style_text_color(dl3, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(dl3, 20, 86);
+
+    /* Right Top: Processor (Ingenic X1600E + monochrome line-art watermark) */
+    lv_obj_t * c_cpu = ui_obj(sc, 246, y, 212, 122);
+    light_surface(c_cpu, LIGHT_CARD, 26);
+    lv_obj_set_style_clip_corner(c_cpu, true, 0);
+    lv_obj_clear_flag(c_cpu, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * ing_wm = lv_image_create(c_cpu);
+    lv_obj_remove_style_all(ing_wm);
+    lv_image_set_src(ing_wm, &k_about_ing_dsc);
+    lv_image_set_inner_align(ing_wm, LV_IMAGE_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(ing_wm, 212 - ABOUT_ING_W - 6, 122 - ABOUT_ING_H - 4);
+    lv_obj_set_size(ing_wm, ABOUT_ING_W, ABOUT_ING_H);
+    lv_obj_set_style_image_recolor(ing_wm, lv_color_hex(wm_col), 0);
+    lv_obj_set_style_image_recolor_opa(ing_wm, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(ing_wm, wm_opa, 0);
+    lv_obj_clear_flag(ing_wm, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * cl1 = lv_label_create(c_cpu);
+    lv_label_set_text(cl1, TR("处理器"));
+    set_font(cl1, g_font_14);
+    lv_obj_set_style_text_color(cl1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(cl1, 18, 18);
+
+    const char * cpu_name = TR("君正 X1600E");
+    bool cpu_cjk = (strcmp(cpu_name, "君正 X1600E") == 0);
+    lv_obj_t * cl2 = lv_label_create(c_cpu);
+    lv_label_set_text(cl2, cpu_name);
+    set_font(cl2, (cpu_cjk && g_font_24) ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(cl2, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(cl2, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(cl2, 18, cpu_cjk ? 44 : 48);
+    lv_obj_set_size(cl2, 184, cpu_cjk ? 32 : 26);
+
+    lv_obj_t * cl3 = lv_label_create(c_cpu);
+    lv_label_set_text(cl3, "XBurst  1.0 GHz");
+    set_font(cl3, g_font_14);
+    lv_obj_set_style_text_color(cl3, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(cl3, 18, 82);
+
+    /* Right Bottom: DAC (Cirrus Logic CS43131 + monochrome cloud-wave watermark) */
+    lv_obj_t * c_dac = ui_obj(sc, 246, y + 134, 212, 122);
+    light_surface(c_dac, LIGHT_CARD, 26);
+    lv_obj_set_style_clip_corner(c_dac, true, 0);
+    lv_obj_clear_flag(c_dac, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * cl_wm = lv_image_create(c_dac);
+    lv_obj_remove_style_all(cl_wm);
+    lv_image_set_src(cl_wm, &k_about_cl_dsc);
+    lv_image_set_inner_align(cl_wm, LV_IMAGE_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(cl_wm, 212 - ABOUT_CL_W - 8, 12);
+    lv_obj_set_size(cl_wm, ABOUT_CL_W, ABOUT_CL_H);
+    lv_obj_set_style_image_recolor(cl_wm, lv_color_hex(wm_col), 0);
+    lv_obj_set_style_image_recolor_opa(cl_wm, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(cl_wm, wm_opa, 0);
+    lv_obj_clear_flag(cl_wm, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * al1 = lv_label_create(c_dac);
+    lv_label_set_text(al1, TR("音频解码"));
+    set_font(al1, g_font_14);
+    lv_obj_set_style_text_color(al1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(al1, 18, 18);
+
+    lv_obj_t * al2 = lv_label_create(c_dac);
+    lv_label_set_text(al2, "CS43131");
+    set_font(al2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(al2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(al2, 18, 44);
+
+    lv_obj_t * dac_pill = ui_obj(c_dac, 16, 80, 180, 26);
+    lv_obj_clear_flag(dac_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(dac_pill, lv_color_hex(LIGHT_SELECTED), 0);
+    lv_obj_set_style_bg_opa(dac_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(dac_pill, 13, 0);
+    lv_obj_t * dac_pl = lv_label_create(dac_pill);
+    lv_label_set_text(dac_pl, "32-bit/384kHz  DSD256");
+    set_font(dac_pl, g_font_12);
+    lv_obj_set_style_text_color(dac_pl, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_center(dac_pl);
+
+    y += 268;
+
+    /* 3. Dual-Column Hardware Spec Bar (RAM +24 MB ZRAM | Display & Battery) */
+    lv_obj_t * c_hw = ui_obj(sc, 22, y, 436, 114);
+    light_surface(c_hw, LIGHT_CARD, 26);
+    lv_obj_clear_flag(c_hw, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t * rm1 = lv_label_create(c_hw);
+    lv_label_set_text(rm1, TR("运行内存"));
+    set_font(rm1, g_font_14);
+    lv_obj_set_style_text_color(rm1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(rm1, 20, 16);
+
+    lv_obj_t * rm2 = lv_label_create(c_hw);
+    lv_label_set_text(rm2, "64 MB");
+    set_font(rm2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(rm2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(rm2, 20, 40);
+
+    lv_obj_t * zpill = ui_obj(c_hw, 20, 74, 128, 24);
+    lv_obj_clear_flag(zpill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(zpill, lv_color_hex(LIGHT_SELECTED), 0);
+    lv_obj_set_style_bg_opa(zpill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(zpill, 12, 0);
+    lv_obj_t * zpl = lv_label_create(zpill);
+    lv_label_set_text(zpl, "+24 MB ZRAM");
+    set_font(zpl, g_font_14);
+    lv_obj_set_style_text_color(zpl, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_obj_center(zpl);
+
+    lv_obj_t * hw_div = ui_obj(c_hw, 218, 22, 1, 70);
+    lv_obj_clear_flag(hw_div, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(hw_div, lv_color_hex(LIGHT_BORDER), 0);
+    lv_obj_set_style_bg_opa(hw_div, LV_OPA_COVER, 0);
+
+    lv_obj_t * sc1 = lv_label_create(c_hw);
+    lv_label_set_text(sc1, TR("屏幕与电池"));
+    set_font(sc1, g_font_14);
+    lv_obj_set_style_text_color(sc1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sc1, 238, 16);
+
+    lv_obj_t * sc2 = lv_label_create(c_hw);
+    lv_label_set_text(sc2, "480 × 800");
+    set_font(sc2, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(sc2, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(sc2, 238, 40);
+
+    lv_obj_t * sc3 = lv_label_create(c_hw);
+    lv_label_set_text(sc3, "3.0\" IPS  1150 mAh");
+    set_font(sc3, g_font_14);
+    lv_obj_set_style_text_color(sc3, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(sc3, 238, 76);
+
+    y += 126;
+
+    /* 4. Live System & Storage Info Card */
+    char stor_avail[64] = "";
+    char stor_total[64] = "";
+    bool has_stor = false;
+    struct statvfs vfs;
+    if (statvfs("/card", &vfs) == 0 && vfs.f_blocks > 0) {
+        has_stor = true;
+    } else if (statvfs(shelf_root(), &vfs) == 0 && vfs.f_blocks > 0) {
+        has_stor = true;
+    }
+    if (has_stor) {
+        double tot_gb = (double) vfs.f_blocks * (double) vfs.f_frsize / (1024.0 * 1024.0 * 1024.0);
+        double free_gb = (double) vfs.f_bavail * (double) vfs.f_frsize / (1024.0 * 1024.0 * 1024.0);
+        snprintf(stor_avail, sizeof(stor_avail), "%s  %.1f GB", TR("可用空间"), free_gb);
+        snprintf(stor_total, sizeof(stor_total), "%s  %.1f GB", TR("总容量"), tot_gb);
+    } else {
+        snprintf(stor_avail, sizeof(stor_avail), "%s", TR("未挂载"));
+    }
+
+    char lib_buf[64];
+    shelf_audio_state_t ast;
+    memset(&ast, 0, sizeof(ast));
+    if (shelf_audio_read_state(&ast) && ast.total > 0)
+        snprintf(lib_buf, sizeof(lib_buf), TR("%d 首曲目"), ast.total);
+    else
+        snprintf(lib_buf, sizeof(lib_buf), "0");
+
+    char kern_buf[96] = "Linux 4.4.94+";
+    struct utsname un;
+    if (uname(&un) == 0) {
+        if (strncmp(un.release, "4.4.94", 6) == 0)
+            snprintf(kern_buf, sizeof(kern_buf), "%s 4.4.94+", un.sysname);
+        else
+            snprintf(kern_buf, sizeof(kern_buf), "%s %s", un.sysname, un.release);
+    }
+
+    int info_h = (has_stor ? 96 : 84) + 84 * 3;
+    lv_obj_t * c_info = ui_obj(sc, 22, y, 436, info_h);
+    light_surface(c_info, LIGHT_CARD, 26);
+    lv_obj_clear_flag(c_info, LV_OBJ_FLAG_CLICKABLE);
+
+    int ry = 0;
+    about_add_info_row(c_info, ry, TR("存储卡空间"), stor_avail, has_stor ? stor_total : NULL, false);
+    ry += has_stor ? 96 : 84;
+    about_add_info_row(c_info, ry, TR("AriaOS 版本"), "1.0  Shelf Core", NULL, false);
+    ry += 84;
+    about_add_info_row(c_info, ry, TR("本地曲库"), lib_buf, NULL, false);
+    ry += 84;
+    about_add_info_row(c_info, ry, TR("内核版本"), kern_buf, NULL, true);
+
+    y += info_h + 12;
+
+    /* 5. Bottom grouped entry card: License + Support AriaOS */
+    lv_obj_t * c_bot = ui_obj(sc, 22, y, 436, 168);
+    light_surface(c_bot, LIGHT_CARD, 26);
+    lv_obj_set_style_clip_corner(c_bot, true, 0);
+    lv_obj_clear_flag(c_bot, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Row 1: 许可证 (clean, no subtitle) */
+    lv_obj_t * r_lic = ui_obj(c_bot, 0, 0, 436, 84);
+    lv_obj_add_flag(r_lic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r_lic, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(r_lic, lv_color_hex(LIGHT_INK), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r_lic, 14, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(r_lic, lic_open_license_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * t = lv_label_create(r_lic);
     lv_label_set_text(t, TR("许可证"));
     set_font(t, g_font_24 ? g_font_24 : g_font_18);
     lv_obj_set_style_text_color(t, lv_color_hex(LIGHT_INK), 0);
-    lv_obj_set_pos(t, 24, 14);
+    lv_obj_set_pos(t, 22, 27);
 
-    lv_obj_t * sub = lv_label_create(card);
-    lv_label_set_text(sub, TR("开源组件、许可证与 Readme"));
-    set_font(sub, g_font_14 ? g_font_14 : g_font_12);
-    lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-    lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(sub, 24, 48);
-    lv_obj_set_size(sub, 340, 22);
-
-    lv_obj_t * chev = shelf_icon_create(card, "chevron_right", 396, 30, 24);
+    lv_obj_t * chev = shelf_icon_create(r_lic, "chevron_right", 396, 30, 24);
     lv_obj_set_style_image_recolor(chev, lv_color_hex(LIGHT_MUTED), 0);
     lv_obj_set_style_image_recolor_opa(chev, LV_OPA_COVER, 0);
+
+    lv_obj_t * bdiv = ui_obj(c_bot, 22, 83, 392, 1);
+    lv_obj_clear_flag(bdiv, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(bdiv, lv_color_hex(LIGHT_BORDER), 0);
+    lv_obj_set_style_bg_opa(bdiv, LV_OPA_COVER, 0);
+
+    /* Row 2: 支持 AriaOS */
+    lv_obj_t * r_sup = ui_obj(c_bot, 0, 84, 436, 84);
+    lv_obj_add_flag(r_sup, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r_sup, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_bg_color(r_sup, lv_color_hex(LIGHT_INK), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r_sup, 14, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(r_sup, about_open_support_cb, LV_EVENT_SHORT_CLICKED, NULL);
+
+    lv_obj_t * st = lv_label_create(r_sup);
+    lv_label_set_text(st, TR("支持 AriaOS"));
+    set_font(st, g_font_24 ? g_font_24 : g_font_18);
+    lv_obj_set_style_text_color(st, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_pos(st, 22, 27);
+
+    lv_obj_t * schev = shelf_icon_create(r_sup, "chevron_right", 396, 30, 24);
+    lv_obj_set_style_image_recolor(schev, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_style_image_recolor_opa(schev, LV_OPA_COVER, 0);
+
+    ui_obj(sc, 0, y + 168, 1, 64);
+}
+
+static void build_about_support_page(void)
+{
+    lv_obj_t * sc = build_db_scroll_page("支持 AriaOS");
+    bool dark = shelf_ui_dark_mode();
+
+    lv_obj_t * col = lv_obj_create(sc);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 22, 224);
+    lv_obj_set_size(col, 436, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    lv_obj_set_style_pad_bottom(col, 64, 0);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Main heartfelt message card */
+    lv_obj_t * msg_card = lv_obj_create(col);
+    lv_obj_remove_style_all(msg_card);
+    lv_obj_set_width(msg_card, 436);
+    lv_obj_set_height(msg_card, LV_SIZE_CONTENT);
+    light_surface(msg_card, LIGHT_CARD, 26);
+    lv_obj_set_flex_flow(msg_card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(msg_card, 24, 0);
+    lv_obj_set_style_pad_row(msg_card, 16, 0);
+    lv_obj_clear_flag(msg_card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * badge = lv_obj_create(msg_card);
+    lv_obj_remove_style_all(badge);
+    lv_obj_set_size(badge, 52, 52);
+    lv_obj_set_style_bg_color(badge, lv_color_hex(dark ? 0x3F2028 : 0xFDE7E9), 0);
+    lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(badge, 26, 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t * hic = shelf_icon_create(badge, "favorite_fill", 13, 13, 26);
+    lv_obj_set_style_image_recolor(hic, lv_color_hex(dark ? 0xF26C78 : 0xE03E52), 0);
+    lv_obj_set_style_image_recolor_opa(hic, LV_OPA_COVER, 0);
+
+    lv_obj_t * body = lv_label_create(msg_card);
+    lv_label_set_text(body,
+        TR("谢谢您支持AriaOS!我没有可用的海外收款方式和社交媒体，如果您觉得AriaOS是个不错的系统，请在我的Github仓库给我点一个Star，或者将其分享给你认识的人，万分感谢！如果您有什么意见，欢迎提出issue，或者给我发送邮箱z3195253397@163.com。"));
+    set_font(body, g_font_18 ? g_font_18 : g_font_14);
+    lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(body, 388);
+    lv_obj_set_style_text_color(body, lv_color_hex(LIGHT_INK), 0);
+    lv_obj_set_style_text_line_space(body, 8, 0);
+
+    /* Quick reference info card: GitHub & Email */
+    lv_obj_t * ref_card = lv_obj_create(col);
+    lv_obj_remove_style_all(ref_card);
+    lv_obj_set_size(ref_card, 436, 168);
+    light_surface(ref_card, LIGHT_CARD, 26);
+    lv_obj_clear_flag(ref_card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t * g1 = lv_label_create(ref_card);
+    lv_label_set_text(g1, "GitHub");
+    set_font(g1, g_font_14);
+    lv_obj_set_style_text_color(g1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(g1, 22, 16);
+
+    lv_obj_t * g2 = lv_label_create(ref_card);
+    lv_label_set_text(g2, "github.com/VangerXiao/shelf");
+    set_font(g2, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(g2, lv_color_hex(LIGHT_PRIMARY), 0);
+    lv_label_set_long_mode(g2, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(g2, 22, 42);
+    lv_obj_set_width(g2, 392);
+
+    lv_obj_t * rdiv = ui_obj(ref_card, 22, 83, 392, 1);
+    lv_obj_clear_flag(rdiv, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(rdiv, lv_color_hex(LIGHT_BORDER), 0);
+    lv_obj_set_style_bg_opa(rdiv, LV_OPA_COVER, 0);
+
+    lv_obj_t * e1 = lv_label_create(ref_card);
+    lv_label_set_text(e1, TR("联系邮箱"));
+    set_font(e1, g_font_14);
+    lv_obj_set_style_text_color(e1, lv_color_hex(LIGHT_MUTED), 0);
+    lv_obj_set_pos(e1, 22, 100);
+
+    lv_obj_t * e2 = lv_label_create(ref_card);
+    lv_label_set_text(e2, "z3195253397@163.com");
+    set_font(e2, g_font_18 ? g_font_18 : g_font_14);
+    lv_obj_set_style_text_color(e2, lv_color_hex(LIGHT_INK), 0);
+    lv_label_set_long_mode(e2, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(e2, 22, 126);
+    lv_obj_set_width(e2, 392);
 }
 
 static void build_license_page(void)
@@ -3822,7 +4415,7 @@ static void build_license_page(void)
     lv_obj_t * sc = build_db_scroll_page("许可证");
     lv_obj_t * col = lic_column(sc);
     lic_paragraph(col,
-        TR("ShelfOS绝非从零开始，而是站在了巨人的肩膀上。这些开源的系统或组件为ShelfOS的组成提供了巨大便利。以下是各自组件对应的许可证，ShelfOS本身基于GPL V3开源。"));
+        TR("AriaOS 绝非从零开始，而是站在了巨人的肩膀上。这些开源的系统与组件为 AriaOS 的构建提供了巨大便利。以下是各自组件对应的许可证，AriaOS 本身基于 GPL v3 开源。页面中所涉硬件品牌与商标归各自权利人所有。"));
     for (int i = 0; i < g_shelf_license_entry_count; i++) {
         const shelf_license_entry_t * e = &g_shelf_license_entries[i];
         lic_card(col, e->name, e->license_short, lic_project_cb, (void *) (intptr_t) i);
