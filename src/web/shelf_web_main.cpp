@@ -378,7 +378,7 @@ static void load_pins(void)
         /* Curated 11 LiteHTML-verified sites (+1 Add tile = symmetrical 4x3 grid) */
         bool zh = is_zh_lang();
         g_pins.push_back({ "维基百科",    zh ? "https://zh.m.wikipedia.org/" : "https://en.m.wikipedia.org/" });
-        g_pins.push_back({ "GitHub",      "https://github.com/VangerXiao/shelf" });
+        g_pins.push_back({ "GitHub",      "https://github.com/VangerXiao/AriaOS" });
         g_pins.push_back({ "少数派",      "https://sspai.com/" });
         g_pins.push_back({ "IT之家",      "https://m.ithome.com/" });
         g_pins.push_back({ "V2EX",        "https://www.v2ex.com/" });

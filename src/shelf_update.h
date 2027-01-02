@@ -13,8 +13,8 @@
  *       * *.sup  (gzip ustar + update.json + per-file SHA-256 -> atomic apply + reboot)
  */
 
-#define SHELF_OS_VERSION_DEFAULT  "0.9.5"
-#define SHELF_OS_BUILD_DEFAULT    "20261230"
+#define SHELF_OS_VERSION_DEFAULT  "1.0.0"
+#define SHELF_OS_BUILD_DEFAULT    "20270103"
 #define SHELF_UPT_VERSION_DEFAULT "2.0.0"
 
 typedef enum {

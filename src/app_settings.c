@@ -4439,7 +4439,7 @@ static void build_about_support_page(void)
     lv_obj_set_pos(g1, 22, 16);
 
     lv_obj_t * g2 = lv_label_create(ref_card);
-    lv_label_set_text(g2, "github.com/VangerXiao/shelf");
+    lv_label_set_text(g2, "github.com/VangerXiao/AriaOS");
     set_font(g2, g_font_18 ? g_font_18 : g_font_14);
     lv_obj_set_style_text_color(g2, lv_color_hex(LIGHT_PRIMARY), 0);
     lv_label_set_long_mode(g2, LV_LABEL_LONG_MODE_DOTS);

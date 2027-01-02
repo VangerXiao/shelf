@@ -1,5 +1,6 @@
 #include "shelf_lockscreen.h"
 #include "shelf_oobe.h"
+#include "shelf_i18n.h"
 #include "shelf_audio.h"
 #include "shelf_bt.h"
 #include "shelf_airplay.h"
@@ -26,6 +27,7 @@ static lv_obj_t * g_ls_time2;
 static lv_obj_t * g_ls_date;
 static lv_obj_t * g_ls_batt;
 static lv_obj_t * g_ls_hint;
+static lv_obj_t * g_ls_hint_lbl;
 
 /* Music card widgets */
 static lv_obj_t * g_ls_mcard;
@@ -569,28 +571,60 @@ static void update_labels(void)
             }
         }
     }
+    if (g_ls_hint_lbl) {
+        lv_label_set_text(g_ls_hint_lbl, TR("上滑解锁"));
+    }
     if (g_ls_date) {
         if (!valid_time) {
-            lv_label_set_text(g_ls_date, "等待系统时间");
+            lv_label_set_text(g_ls_date, TR("等待系统时间"));
         } else {
-            static const char * const wd[] = { "日", "一", "二", "三", "四", "五", "六" };
-            snprintf(buf, sizeof(buf), "%d年%d月%d日 星期%s",
-                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd[tm.tm_wday % 7]);
+            int lang = shelf_i18n_lang_index();
+            int wday = tm.tm_wday % 7;
+            int mon = tm.tm_mon % 12;
+            if (lang == 0 || lang == 1) {
+                static const char * const wd_zh[7] = { "日", "一", "二", "三", "四", "五", "六" };
+                snprintf(buf, sizeof(buf), "%d年%d月%d日 星期%s",
+                         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd_zh[wday]);
+            } else if (lang == 3) {
+                static const char * const wd_ja[7] = { "日", "月", "火", "水", "木", "金", "土" };
+                snprintf(buf, sizeof(buf), "%d年%d月%d日 (%s)",
+                         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd_ja[wday]);
+            } else if (lang == 4) {
+                static const char * const wd_ko[7] = { "일", "월", "화", "수", "목", "금", "토" };
+                snprintf(buf, sizeof(buf), "%d년 %d월 %d일 %s요일",
+                         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, wd_ko[wday]);
+            } else if (lang == 5) {
+                static const char * const wd_fr[7] = { "Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi" };
+                static const char * const mo_fr[12] = { "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc." };
+                snprintf(buf, sizeof(buf), "%s %d %s", wd_fr[wday], tm.tm_mday, mo_fr[mon]);
+            } else if (lang == 6) {
+                static const char * const wd_de[7] = { "Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag" };
+                static const char * const mo_de[12] = { "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez." };
+                snprintf(buf, sizeof(buf), "%s, %d. %s", wd_de[wday], tm.tm_mday, mo_de[mon]);
+            } else if (lang == 7) {
+                static const char * const wd_ru[7] = { "Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота" };
+                static const char * const mo_ru[12] = { "янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек." };
+                snprintf(buf, sizeof(buf), "%s, %d %s", wd_ru[wday], tm.tm_mday, mo_ru[mon]);
+            } else {
+                static const char * const wd_en[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+                static const char * const mo_en[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+                snprintf(buf, sizeof(buf), "%s, %s %d", wd_en[wday], mo_en[mon], tm.tm_mday);
+            }
             lv_label_set_text(g_ls_date, buf);
         }
     }
     if (g_ls_batt) {
-        char text[48] = "";
+        char text[64] = "";
         uint32_t col = 0xE8ECF5;
         if (g_ls_have_bst && g_ls_bst.present && g_ls_bst.percent >= 0) {
             if (g_ls_bst.full) {
-                snprintf(text, sizeof(text), "已充满 %d%%", g_ls_bst.percent);
+                snprintf(text, sizeof(text), "%s %d%%", TR("已充满"), g_ls_bst.percent);
                 col = 0x34C759;
             } else if (g_ls_bst.charging) {
-                snprintf(text, sizeof(text), "%d%% · 充电中", g_ls_bst.percent);
+                snprintf(text, sizeof(text), "%d%%  %s", g_ls_bst.percent, TR("充电中"));
                 col = 0x34C759;
             } else {
-                snprintf(text, sizeof(text), "电量 %d%%", g_ls_bst.percent);
+                snprintf(text, sizeof(text), "%s %d%%", TR("电量"), g_ls_bst.percent);
                 col = g_ls_bst.percent < 10 ? 0xE5484D : 0xE8ECF5;
             }
         }
@@ -630,7 +664,7 @@ static void update_labels(void)
     lv_obj_remove_flag(g_ls_mcard, LV_OBJ_FLAG_HIDDEN);
 
     const char * title = st.title;
-    const char * artist = st.artist[0] ? st.artist : "Shelf 音乐";
+    const char * artist = st.artist[0] ? st.artist : "Aria Music";
     bool playing = (st.state == SHELF_AUDIO_PLAYING);
     uint64_t dur = st.duration_ms;
     uint64_t pos = st.position_ms;
@@ -638,33 +672,33 @@ static void update_labels(void)
     bool is_ext = false;
 
     if (ms_np) {
-        title = ms.title[0] ? ms.title : "在线音频";
-        artist = ms.artist[0] ? ms.artist : (ms.badge[0] ? ms.badge : "在线播放");
+        title = ms.title[0] ? ms.title : TR("在线音频");
+        artist = ms.artist[0] ? ms.artist : (ms.badge[0] ? ms.badge : TR("在线播放"));
         playing = ms.playing;
         dur = ms.duration_ms;
         pos = ms.position_ms;
         ext_cover = ms.cover_path;
         is_ext = true;
     } else if (ap_np) {
-        title = ap.title[0] ? ap.title : "AirPlay 音频";
-        artist = ap.artist[0] ? ap.artist : "隔空投送";
+        title = ap.title[0] ? ap.title : TR("AirPlay 音频");
+        artist = ap.artist[0] ? ap.artist : TR("隔空投送");
         playing = true;
         dur = ap.duration_ms;
         pos = ap.position_ms;
         ext_cover = ap.cover_path;
         is_ext = true;
     } else if (dl_np) {
-        title = dl.title[0] ? dl.title : "DLNA 音频";
-        artist = dl.artist[0] ? dl.artist : (dl.buffering ? "正在缓冲…" : "DLNA 投送");
+        title = dl.title[0] ? dl.title : TR("DLNA 音频");
+        artist = dl.artist[0] ? dl.artist : (dl.buffering ? TR("正在缓冲…") : TR("DLNA 投送"));
         playing = !dl.paused;
         dur = dl.duration_ms;
         pos = dl.position_ms;
         ext_cover = dl.cover_path;
         is_ext = true;
     } else if (bt_np) {
-        title = bt.dac_title[0] ? bt.dac_title : "蓝牙音频";
+        title = bt.dac_title[0] ? bt.dac_title : TR("蓝牙音频");
         artist = bt.dac_artist[0] ? bt.dac_artist :
-                 (bt.conn_name[0] ? bt.conn_name : "蓝牙DAC");
+                 (bt.conn_name[0] ? bt.conn_name : TR("蓝牙DAC"));
         playing = (strcasecmp(bt.dac_status, "playing") == 0);
         dur = bt.dac_duration_ms;
         pos = bt.dac_position_ms;
@@ -871,11 +905,12 @@ void shelf_lockscreen_init(void)
     lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(g_ls_hint, lock_drag_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_t * hl = lv_label_create(g_ls_hint);
-    lv_label_set_text(hl, "上滑解锁");
+    lv_label_set_text(hl, TR("上滑解锁"));
     set_font(hl, g_font_14);
     lv_obj_set_style_text_color(hl, lv_color_white(), 0);
     lv_obj_set_style_text_opa(hl, 180, 0);
     lv_obj_center(hl);
+    g_ls_hint_lbl = hl;
 
     lv_obj_t * bar = ls_obj(g_ls_root, (SHELF_W - 130) / 2, 774, 130, 5);
     lv_obj_set_style_bg_color(bar, lv_color_white(), 0);

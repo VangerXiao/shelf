@@ -42,32 +42,32 @@
         "ru": "Клиент NetEase Music с рекомендациями, радарами, FM, облаком, историей поиска, виджетами рабочего стола и WPS."
       },
       "size_kb": 68,
-      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/apps/netease/icon.png",
       "files": [
         {
           "path": "app.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/apps/netease/app.json",
           "size": 237
         },
         {
           "path": "main.js",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/main.js",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/apps/netease/main.js",
           "size": 59076
         },
         {
           "path": "icon.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/apps/netease/icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/apps/netease/icon.png",
           "size": 9811
         }
       ],
       "icon_packs": [
         {
           "pack": "m3_tonal",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/netease.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_tonal/netease.png"
         },
         {
           "pack": "m3_vibrant",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/netease.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_vibrant/netease.png"
         }
       ]
     },
@@ -101,21 +101,21 @@
         "ru": "Быстрый нативный HTML/CSS-браузер с классической панелью и низким расходом памяти."
       },
       "size_kb": 6655,
-      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/icon.png",
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/netsurf/icon.png",
       "files": [
         {
           "path": "app.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/netsurf/app.json",
           "size": 170
         },
         {
           "path": "icon.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/netsurf/icon.png",
           "size": 2650
         },
         {
           "path": "shelf-netsurf",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/netsurf/shelf-netsurf",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/netsurf/shelf-netsurf",
           "size": 6807128,
           "exec": true
         }
@@ -123,11 +123,11 @@
       "icon_packs": [
         {
           "pack": "m3_tonal",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/netsurf.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_tonal/netsurf.png"
         },
         {
           "pack": "m3_vibrant",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/netsurf.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_vibrant/netsurf.png"
         }
       ]
     },
@@ -161,21 +161,21 @@
         "ru": "Движок визуальных новелл PyMO со сканированием игр, сохранениями и сенсорным управлением."
       },
       "size_kb": 601,
-      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/icon.png",
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/pymo/icon.png",
       "files": [
         {
           "path": "app.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/pymo/app.json",
           "size": 169
         },
         {
           "path": "icon.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/pymo/icon.png",
           "size": 4468
         },
         {
           "path": "shelf-pymo",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/shelf-pymo",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/pymo/shelf-pymo",
           "size": 610648,
           "exec": true
         }
@@ -183,11 +183,11 @@
       "icon_packs": [
         {
           "pack": "m3_tonal",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/pymo.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_tonal/pymo.png"
         },
         {
           "pack": "m3_vibrant",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/pymo.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_vibrant/pymo.png"
         }
       ]
     },
@@ -221,21 +221,21 @@
         "ru": "Нативный порт ONScripter с поддержкой скриптов ONS и аппаратных кнопок."
       },
       "size_kb": 979,
-      "icon_url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/icon.png",
+      "icon_url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/ons/icon.png",
       "files": [
         {
           "path": "app.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/app.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/ons/app.json",
           "size": 167
         },
         {
           "path": "icon.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/icon.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/ons/icon.png",
           "size": 4880
         },
         {
           "path": "shelf-ons",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/shelf-ons",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/pkgs/ons/shelf-ons",
           "size": 997596,
           "exec": true
         }
@@ -243,11 +243,11 @@
       "icon_packs": [
         {
           "pack": "m3_tonal",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_tonal/ons.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_tonal/ons.png"
         },
         {
           "pack": "m3_vibrant",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icons/m3_vibrant/ons.png"
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icons/m3_vibrant/ons.png"
         }
       ]
     }
@@ -260,7 +260,7 @@
       "files": [
         {
           "path": "shelf-video",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/video/shelf-video",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/components/video/shelf-video",
           "size": 742384,
           "exec": true
         }
@@ -273,8 +273,8 @@
       "files": [
         {
           "path": "shelf-web",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/web/shelf-web",
-          "size": 10419896,
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/components/web/shelf-web",
+          "size": 10421064,
           "exec": true
         }
       ]
@@ -300,90 +300,90 @@
       },
       "size_kb": 118,
       "previews": [
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/music.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/photos.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/settings.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/files.png"
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/files.png"
       ],
       "files": [
         {
           "path": "pack.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/pack.json",
           "size": 201
         },
         {
           "path": "LICENSE",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/LICENSE",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/LICENSE",
           "size": 35821
         },
         {
           "path": "music.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/music.png",
           "size": 4827
         },
         {
           "path": "photos.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/photos.png",
           "size": 7030
         },
         {
           "path": "video.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/video.png",
           "size": 6402
         },
         {
           "path": "clock.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/clock.png",
           "size": 5674
         },
         {
           "path": "settings.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/settings.png",
           "size": 9151
         },
         {
           "path": "files.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/files.png",
           "size": 4825
         },
         {
           "path": "calculator.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/calculator.png",
           "size": 5311
         },
         {
           "path": "notes.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/notes.png",
           "size": 5241
         },
         {
           "path": "pymo.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/pymo.png",
           "size": 6087
         },
         {
           "path": "ons.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/ons.png",
           "size": 4962
         },
         {
           "path": "netsurf.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/netsurf.png",
           "size": 5765
         },
         {
           "path": "web.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/web.png",
           "size": 7549
         },
         {
           "path": "store.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/store.png",
           "size": 5317
         },
         {
           "path": "netease.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mactahoe/netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mactahoe/netease.png",
           "size": 5774
         }
       ]
@@ -407,85 +407,85 @@
       },
       "size_kb": 40,
       "previews": [
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/music.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/photos.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/settings.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/files.png"
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/files.png"
       ],
       "files": [
         {
           "path": "pack.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/pack.json",
           "size": 199
         },
         {
           "path": "music.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/music.png",
           "size": 2214
         },
         {
           "path": "photos.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/photos.png",
           "size": 1456
         },
         {
           "path": "video.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/video.png",
           "size": 1095
         },
         {
           "path": "clock.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/clock.png",
           "size": 2566
         },
         {
           "path": "settings.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/settings.png",
           "size": 5160
         },
         {
           "path": "files.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/files.png",
           "size": 822
         },
         {
           "path": "calculator.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/calculator.png",
           "size": 1544
         },
         {
           "path": "notes.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/notes.png",
           "size": 2873
         },
         {
           "path": "pymo.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/pymo.png",
           "size": 3697
         },
         {
           "path": "ons.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/ons.png",
           "size": 1956
         },
         {
           "path": "netsurf.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/netsurf.png",
           "size": 6310
         },
         {
           "path": "web.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/web.png",
           "size": 3852
         },
         {
           "path": "store.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/store.png",
           "size": 3159
         },
         {
           "path": "netease.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/delta/netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/delta/netease.png",
           "size": 3537
         }
       ]
@@ -509,90 +509,90 @@
       },
       "size_kb": 119,
       "previews": [
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/music.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/photos.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/settings.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/files.png"
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/files.png"
       ],
       "files": [
         {
           "path": "pack.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/pack.json",
           "size": 130
         },
         {
           "path": "LICENSE",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/LICENSE",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/LICENSE",
           "size": 35147
         },
         {
           "path": "music.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/music.png",
           "size": 4735
         },
         {
           "path": "photos.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/photos.png",
           "size": 4993
         },
         {
           "path": "video.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/video.png",
           "size": 6829
         },
         {
           "path": "clock.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/clock.png",
           "size": 5597
         },
         {
           "path": "settings.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/settings.png",
           "size": 10189
         },
         {
           "path": "files.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/files.png",
           "size": 5101
         },
         {
           "path": "calculator.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/calculator.png",
           "size": 5683
         },
         {
           "path": "notes.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/notes.png",
           "size": 4763
         },
         {
           "path": "pymo.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/pymo.png",
           "size": 6516
         },
         {
           "path": "ons.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/ons.png",
           "size": 5248
         },
         {
           "path": "netsurf.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/netsurf.png",
           "size": 7577
         },
         {
           "path": "web.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/web.png",
           "size": 7470
         },
         {
           "path": "store.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/store.png",
           "size": 5957
         },
         {
           "path": "netease.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/mcmojave-circle/netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/mcmojave-circle/netease.png",
           "size": 5452
         }
       ]
@@ -616,85 +616,85 @@
       },
       "size_kb": 42,
       "previews": [
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/music.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/photos.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/settings.png",
-        "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/files.png"
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/music.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/photos.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/settings.png",
+        "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/files.png"
       ],
       "files": [
         {
           "path": "pack.json",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/pack.json",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/pack.json",
           "size": 122
         },
         {
           "path": "music.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/music.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/music.png",
           "size": 2806
         },
         {
           "path": "photos.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/photos.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/photos.png",
           "size": 3141
         },
         {
           "path": "video.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/video.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/video.png",
           "size": 2841
         },
         {
           "path": "clock.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/clock.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/clock.png",
           "size": 1857
         },
         {
           "path": "settings.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/settings.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/settings.png",
           "size": 2852
         },
         {
           "path": "files.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/files.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/files.png",
           "size": 2358
         },
         {
           "path": "calculator.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/calculator.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/calculator.png",
           "size": 2651
         },
         {
           "path": "notes.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/notes.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/notes.png",
           "size": 3221
         },
         {
           "path": "pymo.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/pymo.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/pymo.png",
           "size": 3305
         },
         {
           "path": "ons.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/ons.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/ons.png",
           "size": 3181
         },
         {
           "path": "netsurf.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/netsurf.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/netsurf.png",
           "size": 3520
         },
         {
           "path": "web.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/web.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/web.png",
           "size": 3956
         },
         {
           "path": "store.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/store.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/store.png",
           "size": 2624
         },
         {
           "path": "netease.png",
-          "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/icon_packs/tela-circle/netease.png",
+          "url": "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/icon_packs/tela-circle/netease.png",
           "size": 3680
         }
       ]

@@ -1,395 +1,266 @@
-### This project is still in the prototype development stage and is currently unusable. Some parts that might not be under GPLv3 haven't had their full licenses listed yet. Please wait for me to organize the licenses when the project is finished. Really sorry about that.
-# Shelf
+<div align="center">
 
-A phone-style launcher / app shell for the HiBy R1, running on the stock 4.4.94
-kernel and its drivers. This is a local prototype: it is not part of the public
-five-system Mutiboot release.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/ariaos-logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ariaos-logo-light.png" />
+  <img alt="AriaOS" src="docs/media/ariaos-logo-light.png" width="240" />
+</picture>
 
-## What runs where
+**English** &nbsp;|&nbsp; [简体中文](README_ZH.md)
 
-```
-TF card (.Firmware/shelf/)                device
-  rootfs.squashfs   ── mounted by hook ──→ /   (stub + empty dirs only, ~53 KB)
-  shelf             ── bind ─────────────→ /opt/shelf/shelf       (copied to /tmp, executed)
-  shelf-audiod      ── same bind ────────→ /opt/shelf/shelf-audiod (system audio service)
-  shelf-musicd      ── same bind ────────→ /opt/shelf/shelf-musicd (music service)
-  assets/           ── same bind ────────→ /opt/shelf/assets/
-  apps/<id>/        ── same bind ────────→ /opt/shelf/apps/
-  music/            ── same bind ────────→ /opt/shelf/music/
-  music.db          ── same bind ────────→ /opt/shelf/music.db    (library cache)
-  audio.cfg         ── same bind ────────→ /opt/shelf/audio.cfg   (EQ settings)
-  music.cfg         ── same bind ────────→ /opt/shelf/music.cfg   (queue mode, ReplayGain, last session)
-  output.cfg        ── same bind ────────→ /opt/shelf/output.cfg  (output route preference)
-  artist.cfg        ── same bind ────────→ /opt/shelf/artist.cfg  (artist splitting settings)
-  artist_exceptions.txt ── same bind ────→ /opt/shelf/artist_exceptions.txt (names never split)
-  music_ui.cfg      ── same bind ────────→ /opt/shelf/music_ui.cfg (music library/player style)
-  debug (optional)                        shows fps/RSS in the status bar
-```
+</div>
 
-The multi-boot hook (`S20switch`, in the compas-player repo, local branch
-`shelf`) mounts the squashfs, binds the card directory over `/opt/shelf`, mounts
-the whole card at `/card` inside the chroot and runs the stub as `/linuxrc`. The
-stub mounts a tmpfs on `/tmp`, copies `shelf`, `shelf-audiod` and `shelf-musicd`
-there, starts both daemons (in that order) and executes the UI. Card-only
-content changes (apps, music, binaries, rootfs stub) do not need a new UPT; only
-the hook/menu do.
+---
 
-## UI
+AriaOS is an operating system built for the **HiBy R1**, designed around smartphone-like interaction patterns, customizable UI components, and modular third-party extensibility to improve everyday usability on a compact portable player.
 
-- LVGL 9.5 with the framebuffer double-buffer patch.
-- 480x800, RGB565, 4x4 app grid with two pages and a dock.
-- Long-press a grid icon and drag to reorder it on the same page.
-- Tap an icon: it zooms to full screen, then the app view opens. Swipe up from
-  the bottom home pill or the app background to go back; tapping the bottom
-  does not dismiss the app.
-- Apps are folders under `/opt/shelf/apps`: `app.json` + an icon image.
-  `music`, `settings`, `calculator` and `notes` have real in-process views; the
-  other demo folders show a placeholder until the external app runtime is added.
-- The launcher discovers built-in modules through `shelf_app_api.h`; it does
-  not contain app-id branches.
-- Sound effects are system settings now: **设置 → 音频 → 音效** owns the 10-band
-  graphic EQ, **设置 → 音频 → 参数均衡** the 10-band PEQ, **设置 → 音频 → MSEB**
-  the 10-control MSEB tone shaper, and **设置 → 音频 → 音质增强** crossfeed,
-  stereo width, fade in/out, Haas surround, perceptual bass and anti-fatigue;
-  **设置 → 音频 → 音频输出** owns system volume and output routing (internal / USB
-  DAC); **设置 → 音乐与界面 → 播放** selects the ReplayGain mode;
-  **设置 → 音乐与界面 → 歌手** configures multi-singer splitting; and
-  **设置 → 音乐与界面 → 音乐界面** selects the music library/player style
-  (`apple` / `qq` / `classic`, saved in `music_ui.cfg`); the light Music home
-  layout is shared by all three. Settings, Notes, Calculator, Clock,
-  Files, Gallery and Video share light surfaces, large titles and rounded
-  controls. Settings keeps its four categories (音频 / 音乐与界面 / 连接 / 系统)
-  and searches all 14 entries. Notes, Settings and Music use the same search
-  field and Chinese/English keyboard.
-- Pulling down from the top opens a single system centre over a Gaussian-blurred
-  snapshot of the current screen. Its top tabs switch between **控制** and
-  **通知**: the control tab has eight quick tiles (tone engine, fade, perceptual
-  bass, Haas surround, crossfeed, anti-fatigue, stereo width, output route),
-  system volume and screen brightness sliders and a compact now-playing card;
-  the notifications tab embeds the notification list with per-row dismiss, clear
-  all and tap-to-open. The header has WiFi, Bluetooth and close icon buttons.
-  Swipe up, tap outside or press close to dismiss. The home status-bar bell and
-  the heads-up banner open the notifications tab directly; tapping the home
-  WiFi/Bluetooth status icons, the home top-edge gesture or an in-app downward
-  swipe opens the control tab. The bell and top edge gesture are hidden inside
-  app views so app headers stay touchable.
-- System controls use Google's Material Symbols Outlined family at 24 dp in
-  48×48 icon-button targets. The white PNG set under `assets/icons/` is generated
-  from the variable font by `tools/make_ui_icons.py`; `src/shelf_icon.c` is the
-  shared loader. Text glyphs such as `音`, `EQ`, `<`, `>` and `×` are no longer
-  used as icons. Launcher app identity icons use the same family in its filled
-  style and are generated by `tools/make_demo_apps.py`. Music transport
-  controls (play/pause/previous/next) use filled variants; the WPS white play
-  button uses a dark recolour of that filled icon for contrast.
-- The status-bar power control writes `stock` to the next-boot marker before
-  rebooting (short press) or powering off (long press).
+---
 
-## Apps and notifications
+## Smartphone-Style Interaction
 
-Built-in apps implement a small lifecycle ABI (`create/tick/destroy`) and
-self-register at link time. The manifest (`app.json`) also reserves `version`,
-`type` (`builtin` or future `external`), `exec` and `permissions`
-(`notify`, `network`, `storage`, `audio`, `background`). App-private files live
-in `<root>/data/<app id>/`.
+AriaOS adopts gesture and feedback conventions familiar to smartphone users to lower the learning curve on a dedicated audio player. It introduces a phone-style home screen with swipe-up-to-return navigation, unified notification management, and customizable quick-toggle tiles in the Control Center.
 
-MVP system apps: **计算器** (four-function calculator) and **记事** (local
-note editor with auto-save, a Save button and an English on-screen keyboard;
-a manual save posts a low-priority notification).
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-launcher.gif" width="240" alt="Home screen and app launch" /><br />
+      <sub><b>Intuitive Home & App Launch</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-control-center.gif" width="240" alt="Control Center and notifications" /><br />
+      <sub><b>Control Center & Notifications</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-interruptible.gif" width="240" alt="Switching across multiple apps" /><br />
+      <sub><b>Continuous Multi-App Switching</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-edit-control-center.gif" width="240" alt="Customizing Control Center tiles" /><br />
+      <sub><b>Customizable Control Center</b></sub>
+    </td>
+  </tr>
+</table>
 
-Notifications use a small file spool at `<root>/data/notify`: each app posts
-JSON files through `shelf_notify_post()`, and the launcher polls them. The UI
-has a global bell with an unread badge, a 3-second heads-up banner
-(priority >= 1), and a notification tab inside the system centre with
-dismiss/clear and tap-to-open. No separate notification shade remains. No daemon
-is required, and future external apps can write the same spool or use the same
-API; the public app interface is defined in `shelf_app_api.h`.
+---
 
-## Music
+## Customization & Music Experience
 
-`music.db` is a persistent library cache built by `shelf-musicd` from two roots:
+AriaOS provides extensive UI customization across the home screen, lock screen, and music playback views.
 
-- `/card/Music` (the card's Music folder)
-- `/opt/shelf/music` (files shipped with Shelf)
+- **Desktop widgets and icon themes** allow multi-page home screens to be arranged freely with live widgets. Icon packs can be installed via `.sipk` files or directly from AriaStore.
+- **Lock screen and wallpaper settings** support switching between bundled wallpapers and photos from the Gallery independently for Home and Lock screens, alongside multiple lock-screen clock styles and music card layouts.
+- **Native playback UI and Compás WPS compatibility** provide both AriaOS's built-in Now Playing view and support for standard Compás XML WPS themes.
+- **Smart bilingual lyric line splitting** combines song-level language priors with timestamp alignment (80 ms tolerance) to automatically separate different languages sharing the same timestamp onto primary and translation lines.
 
-The scanner reads tags itself (ID3v2/ID3v1, FLAC Vorbis comments, MP4 `ilst`,
-Ogg Opus/Vorbis comments, WAV headers, AIFF/AIFC `COMM` headers) and caches by
-path + size + mtime. The Music app loads the whole library and uses a small
-recycled row pool instead of creating one widget per song; the list is sorted
-by album artist, album, disc, track, title and path, and rows show title,
-artist and duration.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-personalize.png" width="230" alt="Personalize settings" /><br />
+      <sub><b>Personalize Settings</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-lockscreen.png" width="230" alt="Lock screen customization" /><br />
+      <sub><b>Lock Screen Customization</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-wps-themes.png" width="230" alt="Now Playing and Compas WPS themes" /><br />
+      <sub><b>Now Playing & Compás WPS</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-widgets.gif" width="230" alt="Desktop widgets" /><br />
+      <sub><b>Desktop Widgets</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-lyrics-en.gif" width="230" alt="Segmented bilingual lyrics (EN/ZH)" /><br />
+      <sub><b>Segmented Lyrics (EN / ZH)</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-lyrics-jp.gif" width="230" alt="Segmented bilingual lyrics (JP/ZH)" /><br />
+      <sub><b>Segmented Lyrics (JP / ZH)</b></sub>
+    </td>
+  </tr>
+</table>
 
-Supported extensions: `.wav`, `.flac`, `.mp3`, `.ogg`/`.oga`, `.aac` (ADTS),
-`.m4a` (ALAC or AAC in MP4), `.opus` (Ogg Opus), `.aif`/`.aiff` (AIFF/AIFC PCM).
-WAV/FLAC/MP3 use dr_libs, Ogg Vorbis uses stb_vorbis, ALAC uses the vendored
-MIT-licensed decoder under `third_party/alac/`, AAC/HE-AAC uses FAAD2, Opus uses
-libopusfile/libopus, and AIFF/AIFC uses Shelf's own PCM reader
-(`NONE`/`twos`/`sowt`, 8/16/24/32-bit). The analyser also handles HE-AAC (SBR)
-duration correctly.
+---
 
-CUE sheets (`*.cue`) in the music folders are parsed into virtual tracks:
-`FILE`, `TRACK`, `TITLE`, `PERFORMER`, `REM GENRE/DATE` and `INDEX 01`
-(`mm:ss:ff` at 75 fps) are supported. The referenced audio file is hidden from
-the normal library list and each CUE track plays only its own range; seek,
-repeat modes, gapless next-track advance and session restore work with CUE
-tracks. CUE metadata is kept out of `music.db` so changing a `.cue` file takes
-effect on the next scan.
+## Built-In Applications
 
-Music opens on a light home page with four tabs (**音乐 / 艺人 / 曲库 / 文件夹**).
-Tap the playback card to open the player. Its controls toggle shuffle, favorite
-the first credited singer, skip, seek, play/pause and open the queue. The floating
-bar shows the current title and artist during playback. Tap its center to open
-the player, its arrow to scroll to the top or its right button to play/pause.
+Alongside local lossless audio playback, AriaOS includes a practical suite of everyday system applications.
 
-The home page shows up to eight favorite artists and the last eight distinct
-tracks seen playing while Music was open. Names and paths are stored under
-`data/music/` in `artists.txt` and `recent.txt`. Empty sections fall back to
-library artists and albums. Thumbnails use local artwork or initials.
+- **Gallery** provides a photo grid with zoom-in and return animations, full-screen viewing, image deletion, and direct Home or Lock wallpaper assignment.
+- **Video Player** supports local MPEG-1 / MPEG-PS video playback with synchronized audio and touch controls.
+- **Aria Web** is built on LiteHTML and QuickJS-NG, offering a simplified Reader Mode and memory-protection guardrails for browsing web pages, online news, and web novels directly on the player.
+- **Files, Clock, Calculator, and Notes** cover everyday utility needs in a consistent flat UI.
 
-The three browse tabs search singers, song metadata and indexed music folders.
-Tap an artist or folder to see its tracks. Selecting a song queues the filtered
-list. The menu beside search opens the existing detailed library (**歌曲 / 专辑 /
-艺术家 / 歌手**), with its three selectable styles and a 主页 button to return.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-gallery-wallpaper.gif" width="230" alt="Gallery transitions and wallpaper setting" /><br />
+      <sub><b>Gallery Transitions & Wallpaper</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-video.gif" width="230" alt="Local video playback" /><br />
+      <sub><b>Video Player</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/demo-ariaweb.gif" width="230" alt="Aria Web and Reader Mode" /><br />
+      <sub><b>Aria Web & Reader Mode</b></sub>
+    </td>
+  </tr>
+</table>
 
-- **苹果风格 (Apple Music, default)**: dark library/list theme with red accent
-  pills/progress and a list mini-player.
-- **QQ 音乐风格**: teal-to-blue library/player palette with green capsule
-  tabs/progress.
-- **经典列表**: the previous compact blue-dark list layout.
+---
 
-The **音乐界面** setting continues to choose this library/player color variant;
-the new light home layout is shared by all three. The previous home styles are
-kept in code for reference but are no longer shown.
-The album, artist and singer tabs list grouped entries and tapping one drills
-down to its tracks (tap the active tab again to go back). Artist groups use the
-album-artist tag (falling back to the track artist); singer groups use the
-track's artist tag and can split multi-singer tags (`A & B`, `A feat. B`,
-`A、B`, full-width symbols, with `AC/DC`-style exceptions in
-`artist_exceptions.txt`) following Sonix's tokenizer rules. **设置 → 音乐与界面 → 歌手**
-controls splitting and the enabled separators (`artist.cfg`).
+## Extensibility & AriaStore
 
-The header shows the current track's cover: the picture embedded in the file's
-tags first (ID3v2 APIC/PIC, FLAC PICTURE, Ogg/Opus
-`METADATA_BLOCK_PICTURE`/`COVERART`, MP4 `covr`, WAV/AIFF ID3 chunk), then a
-same-name image beside the file (e.g. `song.jpg`), then the folder cover
-(`cover.*`, `folder.*`, `album.*`, `front.*`). The **歌词** button opens a
-synced lyrics panel; lyrics come from `<name>.lrc`, `<title>.lrc`, then the
-file's tags (Vorbis comments, ID3 USLT/SYLT/TXXX, MP4 `©lyr`), then
-`<name>.txt`/`<title>.txt`. LRC timestamps, multiple stamps per line, `[offset:]`
-and enhanced-LRC `<mm:ss.xx>` word stamps are supported; UTF-8/UTF-16/Latin-1
-text is accepted.
+AriaOS decouples third-party functionality from the core OS through open interfaces. **AriaStore** manages online discovery, installation, updates, and uninstallation of apps, system components, and icon themes.
 
-Playback features in `shelf-musicd`:
+- **Dual application runtimes** support both QuickJS-NG mini-apps (such as NetEase Cloud Music) and standalone MIPS native ELF applications (such as NetSurf, PyMO, and ONScripter) that take over display and input while background audio services remain active.
+- **System-level extension interfaces** allow third-party apps to register desktop widgets, post banner and toast notifications with per-app toggles, register file-extension handlers and icons in Files (automatically reverted on uninstall), and configure background persistence.
 
-- Queue modes: sequential (stops after the last track), repeat-all (default),
-  repeat-one and shuffle (Fisher-Yates order; manual next/prev follow it).
-  The mode is saved to `music.cfg` and toggled from the Music app's mode
-  button.
-- Seek: `seek <ms>` works while playing or paused; the Music app seeks by
-  tapping or dragging on the progress bar.
-- Gapless advance: when the next track has the same sample rate the open PCM
-  stream is reused and the decoder is swapped; a rate change closes the
-  stream, waits for the output to drain and opens a new one.
-- ReplayGain: track/album gains from FLAC/Vorbis/Opus comments and ID3v2
-  `TXXX` tags are cached in `music.db` (`REPLAYGAIN_TRACK_GAIN`,
-  `REPLAYGAIN_ALBUM_GAIN`) and applied as a fixed-point gain with clamping.
-  Mode `off`/`track`/`album` is saved in `music.cfg` and set in
-  **设置 → 音乐与界面 → 播放**.
-- Session persistence: `music.cfg` also stores the current track path, CUE
-  start offset and playback position. After a restart or power cycle the last
-  track is restored; if playback was active/paused it appears paused at the
-  saved position and pressing play resumes from there. Explicit `stop` clears
-  the saved position.
-- Fade in/out: when enabled in **设置 → 音频 → 音质增强**, track starts, pause
-  resumes and seeks ramp in over the configured duration, and the last frames
-  of a track/CUE segment ramp out.
+AriaStore is under active development—contributions of apps and themes are welcome.
 
-## Audio services
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-ariastore-themes.gif" width="240" alt="Downloading icon themes from AriaStore" /><br />
+      <sub><b>AriaStore · Themes & App Management</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-galgame.gif" width="240" alt="Running PyMO visual novels on HiBy R1" /><br />
+      <sub><b>Native ELF Apps · PyMO / ONScripter</b></sub>
+    </td>
+  </tr>
+</table>
 
-Two background processes are started by the boot stub:
+---
 
-- `shelf-audiod` — the system audio service. It owns ALSA output (card 0 /
-  device 0 via tinyalsa, S16_LE stereo), system volume/mute, the global
-  DSP/effects chain (graphic EQ, parametric PEQ, MSEB, crossfeed, stereo
-  width, Haas surround, perceptual bass, anti-fatigue and limiting), audio
-  focus, output routing and the PCM client socket. External USB
-  Audio class devices are discovered from the raw ALSA playback nodes
-  (`/dev/snd/pcmC<N>D0p`, with missing sysfs nodes recreated on demand), and
-  the R1's TCS1421 Type-C role is kept at `NormalDRP` so a USB DAC can
-  enumerate. For external cards tinyalsa has no `plughw` layer, so Shelf tries
-  alternate period sizes and common DAC sample rates and resamples the PCM
-  stream in software when the DAC accepts a different rate; USB Playback
-  Volume/Switch mixer controls are also moved to an audible state on open.
-  Selecting a device saves the route in `output.cfg`. The internal codec
-  volume is driven through `Left Playback Volume` / `Right Playback Volume`
-  (raw 49 for the 60% point); USB DACs use a software gain on the same dB curve
-  (the same fallback applies when the codec controls are absent). Switching
-  output reopens the PCM device without closing the client stream; unplugging
-  an active USB DAC resets the stream and falls back to internal. The R1 has no
-  speaker: wired headphones (or a Bluetooth output) are required to hear
-  anything.
-- `shelf-musicd` — the music service. It scans/tags the library, manages the
-  queue and decodes WAV/FLAC/MP3/Vorbis/AAC/Opus/ALAC/AIFF into PCM frames, which it
-  streams to `shelf-audiod`. It never opens ALSA itself.
+## Library Performance
 
-Files on tmpfs:
+To handle large local libraries within 58 MiB of RAM and a single-core MIPS CPU, AriaOS separates indexing, artwork caching, and UI rendering:
 
-- `/tmp/shelf-audiod.ctl` — versioned control socket (`v1 <cmd>\n` →
-  `ok ...` / `err ...`): `get_status`, `set_volume <0..100>`, `set_mute <0|1>`,
-  `set_output <internal|usb_dac>`, `eq on|off`, `eq preset <n>`, `eq band <b> <dB>`,
-  `eq reset`, `stream_abort`, `quit`.
-- `/tmp/shelf-audiod.pcm` — PCM client socket. Handshake
-  `v1 open rate=<hz> channels=2 format=s16le app=<id> priority=<n>\n`,
-  reply `ok stream=1 period=<frames>` or `err busy|bad_request|...`, then raw
-  interleaved S16_LE frames until EOF. One active stream; a higher priority
-  (or the same app id) preempts the current one.
-- `/tmp/shelf-audiod.state` — volume, mute, output, `usb_dac`, `usb_dac_name`,
-  EQ and stream state (written on change and every 500 ms).
-- `/tmp/shelf-audiod.eq` — current equalizer snapshot.
-- `/tmp/shelfd.fifo`, `/tmp/shelfd.state`, `/tmp/shelfd.list` — Music UI
-  commands (`play [n]`, `toggle`, `pause`, `resume`, `stop`, `next`, `prev`,
-  `seek <ms>`, `set_mode sequential|repeat_all|repeat_one|shuffle`,
-  `rgain off|track|album`, `quit`), playback/scan state (including `mode=` and
-  `rgain=`) and the metadata track list (path, title, artist, album, duration,
-  format, track, album artist, disc).
+- **Incremental database** performs incremental scans on boot and after USB disconnection rather than full rescans, reducing wait time.
+- **Background pre-baked `.pak` cover cache** decodes and packs embedded and sidecar artwork asynchronously into dual-mipmap archives, avoiding performance stalls caused by loading covers while browsing the library.
+- **Virtualized list recycling and debounced A–Z index preview** reduce main-thread stalls during fast scrolling and index jumps, maintaining relatively consistent responsiveness on larger libraries.
 
-## Audio effects and equalizer
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-music-home.gif" width="240" alt="Music home" /><br />
+      <sub><b>Music Home</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/demo-fast-scroll.gif" width="240" alt="Fast library scroll and cover loading" /><br />
+      <sub><b>Library Scrolling & Cover Cache</b></sub>
+    </td>
+  </tr>
+</table>
 
-All processing lives in `shelf-audiod` (DSP code in `shelf_dsp.c`) and is
-configured from Settings or the quick drawer; settings persist in `audio.cfg`
-(debounced) and are also mirrored to `/tmp/shelf-audiod.eq` (full config) and
-`/tmp/shelf-audiod.state` (summary flags for the drawer).
+---
 
-Tone engines (mutually exclusive via `tone mode graphic|peq|mseb`):
+## Multi-Boot & One-Tap Uninstall
 
-- **Graphic EQ** (`设置 → 音频 → 音效`): 10 fixed bands 31 Hz..16 kHz, -12..+12 dB,
-  eight presets (Flat/Pop/Rock/Jazz/Classical/Vocal/Bass Boost/Treble Boost),
-  automatic pre-attenuation.
-- **Parametric PEQ** (`设置 → 音频 → 参数均衡`): 10 bands with editable frequency
-  (20 Hz..20 kHz log slider), gain (-12..+12 dB), Q (0.2..6.0) and type
-  (peaking / low shelf / high shelf), plus preamp (-12..+12 dB). Band layout
-  defaults to ISO frequencies with low/high shelves at the ends; reset restores
-  those defaults.
-- **MSEB** (`设置 → 音频 → MSEB`): the stock R1-style 10-control shaper (temperature,
-  bass extension/texture, thickness, vocal position, female overtones, LF/HF
-  sibilance, impulse, air), implemented as 13 cascaded shelves/peaks with
-  weighted response-compensation headroom.
+> #### AriaOS is still evolving. You can keep AriaOS installed alongside the system you are most comfortable with and switch between them at any time.
 
-Independent enhancement stages (`设置 → 音频 → 音质增强`):
+AriaOS includes a built-in multi-boot framework that allows multiple operating systems to be installed side by side. Hold **Volume Down + Power** at startup to open the multi-boot menu and switch between installed systems.
 
-- **Crossfeed**: filtered-difference headphone blend (700 Hz one-pole low-pass,
-  strength 0..100%, interaural delay angle 0/30/45/60/90 degrees); transparent
-  for identical channels at zero delay.
-- **Stereo width**: M/S matrix from mono (0%) through original (100%) to 200%.
-- **Fade in/out**: 0..2000 ms ramp applied by `shelf-musicd` on track start,
-  pause resume, seek and track/CUE end.
-- **Haas surround**: opposite-channel delayed signal (10..18 ms) mixed by level.
-- **Perceptual bass enhancement**: extracts the low band (~160 Hz one-pole)
-  and adds harmonics (`low + local²`-style shaping) for perceived bass on small
-  drivers.
-- **Anti-fatigue**: gentle peaking cut around 3.15 kHz plus high-shelf cut at
-  8.5 kHz, scaled by level.
+- **In-OS multi-boot management** in *Settings → System & Updates* allows installing, updating, and removing other community systems directly on the device.
+- **One-tap Uninstall AriaOS** replaces AriaOS with stock HibyOS or another mainstream firmware while preserving songs, photos, and personal media stored on the TF card.
 
-A stereo-linked peak limiter (0.98 ceiling, fast attack, 0.5 ms release
-coefficient) protects the chain. The graphic EQ test, DSP effect unit check and
-`test_fx_host.sh` cover bypass/PEQ boost/MSEB/crossfeed/width/Haas/bass/
-anti-fatigue, persistence and playback with every stage enabled.
+> [!IMPORTANT]
+> The alternate systems available through the multi-boot manager have been modified to work with the multi-boot framework and may introduce unexpected issues. Please report any multi-boot-related problems in **this repository's Issues**—**do not** file multi-boot issues on the upstream projects' GitHub repositories.
 
-## Audio output
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-multiboot-menu.png" width="230" alt="Boot-time multi-boot menu" /><br />
+      <sub><b>Boot-Time Multi-Boot Menu</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-multiboot.png" width="230" alt="Multi-boot management inside AriaOS" /><br />
+      <sub><b>Multi-Boot Manager</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/media/shot-uninstall.png" width="230" alt="One-tap Uninstall AriaOS" /><br />
+      <sub><b>Uninstall AriaOS</b></sub>
+    </td>
+  </tr>
+</table>
 
-**设置 → 音频 → 音频输出** owns system volume and the output route: internal
-(headphone/line) or an external USB DAC. When a USB DAC is attached it appears
-with its ALSA card name; selecting it routes playback (and any active stream)
-to that card with software volume. The preference is saved in `output.cfg` and
-is applied whenever the DAC is attached; without it playback falls back to
-internal. The R1's USB host role and real USB DAC hotplug still need a hardware
-pass.
+---
 
-## Video
+## Built on the Shelf Architecture
 
-The current video work is a foreground-only MPEG-1 player.  The input profile
-matches the Rockbox R1 test clips: MPEG-PS, MPEG-1 video up to 800x480 at
-24 fps, and an MP3 audio track.  It is not a background player; leaving the
-video view stops playback.
+AriaOS is built on the **Shelf** architecture—a lightweight, multi-process runtime tailored to low-memory embedded audio devices:
 
-`make video-test` builds a standalone decoder probe (`build_host/video_test`
-and `build_target/video_test`) that demuxes the program stream and decodes it
-with Shelf's vendored libmpeg2.  Video output, rotation, audio and the Shelf
-UI are still being integrated.
+- **Process separation**: The UI shell (`shelf`, built on LVGL 9.5 with double-buffered `/dev/fb0`), the system audio/DSP daemon (`shelf-audiod`, managing ALSA output, USB DAC routing, volume, and effects), and the library/decoder daemon (`shelf-musicd`) run as independent processes communicating over lightweight UNIX sockets and FIFOs. UI rendering, web browsing, or foreground ELF apps do not directly contend with ALSA output.
+- **Asynchronous services**: Incremental library scanning, `.pak` cover baking, wallpaper decoding/writing, network tasks (AriaStore, OTA updates, AirPlay / DLNA), and file-backed notification delivery execute on background threads to minimize UI-thread blocking.
+- **Audio focus & priority preemption**: `shelf-audiod` maintains a single active PCM pipeline where clients declare an app identifier and priority on connect; higher-priority or same-app streams preempt the active stream without tearing down ALSA. At the system level, audio focus coordinates local music, online mini-apps, AirPlay, DLNA, Bluetooth DAC, and foreground native apps (Video, PyMO, ONS), automatically pausing or suspending the previous audio source when a new one starts.
+- **Independent architecture & kernel compatibility**: AriaOS is implemented on the independent Shelf architecture. It is compatible with both the **Compas / Sonix community kernel** (enabling 24 MiB ZRAM swap) and the **stock HiBy kernel** (which runs normally without ZRAM swap).
 
-## Dependencies
+---
 
-- LVGL v9.5.0 with the Compas framebuffer/evdev patches, placed in `lvgl/`
-  beside the Makefile (not vendored here).
-- `src/cjson` (MIT) for manifest parsing.
-- `third_party/dr_libs` (public domain/MIT), `third_party/stb_vorbis`
-  (public domain/MIT), `third_party/tinyalsa` (BSD), `third_party/faad2`
-  (GPLv2), `third_party/opus`, `third_party/libogg` and `third_party/opusfile`
-  (BSD), and `third_party/libmpeg2` (GPLv2). See the license files in each
-  directory.
-- `assets/icons-src/` holds the Material Symbols variable font and Material
-  Icons font, with their Apache-2.0 license. Material Symbols is the UI and
-  launcher icon family; action icons are rendered into `assets/icons/` by
-  `tools/make_ui_icons.py`, and launcher icons by `tools/make_demo_apps.py`.
-  Material Icons remains for the older status/demo utility scripts.
-- The UI font is a Noto Sans CJK subset on the card (`assets/fonts/ui.ttf`);
-  it is not stored in this repository. Missing glyphs fall back per character
-  through `cjk.ttf` (full simplified/Japanese CJK + kana), `korean.ttf`,
-  `thai.ttf`, `hebrew.ttf`, `arabic.ttf`, `emoji.ttf` and `latin.ttf`
-  (Latin Extended, Greek, Cyrillic). The same fallback chain is used by the
-  PyMO/ONS helpers and the video OSD. These font files live on the card, not
-  in this repository; see `assets/fonts/NOTICE-fonts.txt` for notices.
+## Installation & Updates
 
-## Build
+### First-Time Installation
 
-Inside the build container, with the LVGL tree staged at `lvgl/`:
+> Both **exFAT** and **FAT32** TF (microSD) cards are supported—reformatting is not required (exFAT is recommended for cards larger than 32 GB; NTFS is not supported).
+
+1. Download the latest release (`r1.upt` and `AriaOS.zip`) from the [Releases](https://github.com/VangerXiao/AriaOS/releases) page.
+2. Copy `r1.upt` to the **root directory** of the TF card, and extract `AriaOS.zip` into the TF card root.
+3. Power off the HiBy R1, then hold **Volume Up + Power** to enter Recovery and install `r1.upt`.
+4. After installation, the device boots into the first-time setup wizard while indexing the music library in the background.
+
+### Updates & Reset
+- **Online Update** (*Settings → System & Updates*) automatically distinguishes incremental `.sup` system packages (verified via per-file SHA-256) from major `r1.upt` firmware updates.
+- **Local Update** detects and verifies a `.sup` package or `r1.upt` placed in the TF card root.
+- **Reset AriaOS** restores default system settings and databases while preserving user media, built-in wallpapers, and built-in icon packs.
+
+---
+
+## Building from Source
+
+Cross-compilation uses the `mipsel-linux-musl` toolchain with LVGL 9.5.0 placed in `lvgl/`:
 
 ```sh
-make host          # host preview UI, null-sink shelf-audiod and shelf-musicd in build_host/
-make target        # cross-compile shelf, shelf-audiod, shelf-musicd for R1 (mipsel-linux-musl, static, no-pie)
-make test-daemon   # target audiod/musicd with the null sink, for qemu tests
-make video-test    # standalone MPEG-1 decode probe for host and target
+# Core system binaries
+make -j8 build_target/shelf build_target/shelf-audiod build_target/shelf-musicd
+
+# Optional components and native apps
+make -j8 build_target/shelf-web build_target/shelf-video build_target/shelf-netsurf build_target/shelf-pymo build_target/shelf-ons
 ```
 
-The AAC/Opus libraries are compiled from the vendored sources; they no longer
-come from another project's build tree. The host preview reads `SHELF_ROOT` and
-writes `home.raw`, `page2.raw` and `app.raw` (480x800 RGB565) for inspection
-with a small converter.
+---
 
-The target image and card installation use the project's separate build pipeline;
-binary artifacts (`build_host/`, `build_target/`) are intentionally not tracked.
+## Acknowledgements & Licenses
 
-## Status
+Thanks to the following open-source audio player projects:
 
-Working on the device: launcher and the initial WAV/FLAC/MP3 playback/Music app.
-Split into `shelf-audiod` (system audio) and `shelf-musicd` (music), with the
-10-band equalizer, volume/mute and AAC/HE-AAC/Opus/Vorbis decoding plus the
-full Music-library scanner/cache, implemented and covered by host/QEMU tests
-awaiting the next device pass. Music service Phase 2 (queue modes, seek,
-gapless, ReplayGain with persistent `music.cfg`, Music app progress/mode
-controls, Settings 音乐与界面 → 播放 page) is implemented and host/QEMU tested.
-Phase 3 external USB DAC output (device discovery, selection, hotplug fallback,
-persistent `output.cfg`, mid-stream route switch) and the Settings 音频 → 音频输出
-page are implemented and host-tested. The R1 USB path was then revisited:
-detection uses `/dev/snd` (with sysfs node repair), the TCS1421 role is kept
-at `NormalDRP`, raw tinyalsa gains period/rate fallbacks with software
-resampling and USB mixer unmute, so the remaining real-device check is the DAC
-itself. Phase 4 music UI work is partly implemented and host-tested:
-albums/artists/singers browsing tabs, Sonix-style multi-singer tokenizer with
-Settings 音乐与界面 → 歌手 page, embedded cover extraction (ID3v2/FLAC/Ogg/MP4/WAV/AIFF)
-with same-name and folder fallbacks, embedded and sidecar LRC/TXT lyrics,
-AIFF/AIFC playback, and three selectable music home UI styles (Apple Music with
-collapsing large title, QQ Music hero, classic) with the Settings 音乐与界面 → 音乐界面 page.
-ALAC-in-MP4 decoding (vendored MIT decoder), CUE-sheet virtual tracks/segment
-playback, and last-session track/position restore with resume are implemented
-and host/QEMU tested. Audio quality/effects were extended with editable 10-band
-PEQ, 10-control MSEB, crossfeed (with angle), stereo width, fade in/out, Haas
-surround, perceptual bass harmonics, acoustic anti-fatigue, Settings pages for
-all of them, and a Gaussian-blurred pull-down quick control drawer; changes are
-host-tested and staged for the next device pass. Built-in app registry,
-the calculator/notes MVP and the notification spool/centre are implemented and
-host-tested; the external process runtime is the next platform step. Still
-next: external app runtime (fork/exec, framebuffer and input hand-over), queue
-add/remove UI, persisting icon order, search, MSEB/PEQ presets and profile
-import, and verification of the full card library on the R1. Video (P0):
-MPEG-1 480p MPEG-PS demuxing and decode are validated on host and QEMU;
-framebuffer output, rotation, audio sync and the Shelf UI are next.
+- **[Compas Player](https://github.com/Starnished66/compas-player)**
+- **[SonixOS](https://github.com/Tartarus6/sonix-player)**
+- **[Rockbox](https://github.com/rockbox/rockbox)**
+
+Full license texts for all open-source components and bundled assets are also available on-device under **Settings → About → Open-Source Licenses**.
+
+| Component / Asset | License | Project / Author |
+| --- | --- | --- |
+| [LVGL](https://github.com/lvgl/lvgl) & `lv_xml` | MIT | LVGL Kft |
+| [QuickJS-NG](https://github.com/quickjs-ng/quickjs) | MIT | Fabrice Bellard & QuickJS-NG contributors |
+| [LiteHTML](https://github.com/litehtml/litehtml) & [Gumbo](https://github.com/google/gumbo-parser) | BSD-3-Clause / Apache-2.0 | Yuri Kobets / Google LLC |
+| [NetSurf](https://github.com/netsurf-browser/netsurf) | GPL-2.0 | The NetSurf Developers |
+| [CPyMO](https://github.com/Strrationalism/CPyMO) & [ONScripter](https://github.com/ogapee/onscripter) | AGPL-3.0 / GPL-2.0 | Strrationalism / Ogapee |
+| [uMTP-Responder](https://github.com/viveris/uMTP-Responder) | GPL-3.0 | Viveris Technologies |
+| [dr_libs](https://github.com/mackron/dr_libs), [stb](https://github.com/nothings/stb), ALAC, [TinyALSA](https://github.com/tinyalsa/tinyalsa) | Public Domain / MIT / BSD | David Reid, Sean Barrett, David Hammerton, AOSP |
+| [FAAD2](https://github.com/FreewareAdvancedAudio/faad2), [Opus / opusfile / libogg](https://github.com/xiph/opus), libmpeg2 | GPL-2.0 / BSD-3-Clause | FAAD2, Xiph.Org, libmpeg2 contributors |
+| [curl](https://github.com/curl/curl), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [FreeType](https://github.com/freetype/freetype), [libpng](https://github.com/pnggroup/libpng), [zlib](https://github.com/madler/zlib), [cJSON](https://github.com/DaveGamble/cJSON), Expat, IJG JPEG, D-Bus | Permissive / Dual | Respective upstream projects |
+| [Material Symbols](https://github.com/google/material-design-icons), Noto & Outfit Fonts | Apache-2.0 / OFL-1.1 | Google LLC / Outfit authors |
+| Store Icon Themes (`MacTahoe`, `McMojave Circle`, `Tela Circle`, `Delta`) | GPL-3.0 / CC BY-NC-ND 4.0 | vinceliuice / Delta-Icons |
+| Bundled Preset Wallpapers | Public Domain / CC BY-SA 3.0 | NASA / ESA / STScI / ISS Crew; Half Dome, Yosemite by David Iliff (Diliff) |
+
+### Support & Feedback
+
+If you find AriaOS useful, consider giving this repository a **Star** or sharing it with others. Bug reports and suggestions are welcome via [GitHub Issues](https://github.com/VangerXiao/AriaOS/issues) or email at `z3195253397@163.com`.

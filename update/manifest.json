@@ -2,45 +2,45 @@
   "schema": 2,
   "latest": {
     "type": "minor",
-    "version": "0.9.5",
-    "build": "20261230",
-    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/shelf-update.sup",
+    "version": "1.0.0",
+    "build": "20270103",
+    "url": "https://github.com/VangerXiao/AriaOS/releases/latest/download/shelf-update.sup",
     "sha256": "",
     "size": 0,
-    "changelog": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+    "changelog": "AriaOS 1.0.0 正式发布：全新 OOBE 2.0、增量曲库与 .pak 封面缓存、Aria Web 2.0、AriaStore 与多启动管理。",
     "changelog_i18n": {
-      "zh-CN": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
-      "zh-TW": "虛擬化全量播放佇列、多語言輸入法與擴充中文詞庫、進度跳轉最佳化、系統更新通道。",
-      "en": "Virtualized full play queue, multi-language keyboards & expanded Chinese dictionary, zero-latency seek, and System Updates.",
-      "ja": "仮想化フル再生キュー、多言語キーボードと中国語辞書拡張、即時シーク、システムアップデート。",
-      "ko": "가상화 전체 재생 대기열, 다국어 키보드 및 확장 중국어 사전, 즉시 탐색, 시스템 업데이트.",
-      "fr": "File de lecture virtualisée, claviers multilingues, recherche instantanée et mises à jour système.",
-      "de": "Virtualisierte Warteschlange, mehrsprachige Tastaturen, sofortiges Spulen und Systemupdates.",
-      "ru": "Виртуализированная очередь, многоязычные клавиатуры, мгновенная перемотка и обновления системы."
+      "zh-CN": "AriaOS 1.0.0 正式发布：全新 OOBE 2.0、增量曲库与 .pak 封面缓存、Aria Web 2.0、AriaStore 与多启动管理。",
+      "zh-TW": "AriaOS 1.0.0 正式發布：全新 OOBE 2.0、增量曲庫與 .pak 封面快取、Aria Web 2.0、AriaStore 與多啟動管理。",
+      "en": "AriaOS 1.0.0 initial release: OOBE 2.0, incremental library & .pak cover cache, Aria Web 2.0, AriaStore, and Multi-Boot management.",
+      "ja": "AriaOS 1.0.0 正式リリース：OOBE 2.0、増分ライブラリと .pak カバーキャッシュ、Aria Web 2.0、AriaStore、マルチブート管理。",
+      "ko": "AriaOS 1.0.0 정식 출시: OOBE 2.0, 증분 라이브러리 및 .pak 커버 캐시, Aria Web 2.0, AriaStore 및 멀티부트 관리.",
+      "fr": "AriaOS 1.0.0 : OOBE 2.0, bibliothèque incrémentale et cache .pak, Aria Web 2.0, AriaStore et multi-boot.",
+      "de": "AriaOS 1.0.0: OOBE 2.0, inkrementelle Bibliothek & .pak-Cover-Cache, Aria Web 2.0, AriaStore und Multi-Boot.",
+      "ru": "AriaOS 1.0.0: OOBE 2.0, инкрементальная библиотека и кэш обложек .pak, Aria Web 2.0, AriaStore и мультизагрузка."
     }
   },
   "system": {
-    "version": "0.9.5",
-    "build": "20261230",
-    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/shelf-update.sup",
+    "version": "1.0.0",
+    "build": "20270103",
+    "url": "https://github.com/VangerXiao/AriaOS/releases/latest/download/shelf-update.sup",
     "sha256": "",
     "size": 0,
-    "changelog": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
+    "changelog": "AriaOS 1.0.0 正式发布：全新 OOBE 2.0、增量曲库与 .pak 封面缓存、Aria Web 2.0、AriaStore 与多启动管理。",
     "changelog_i18n": {
-      "zh-CN": "虚拟化全量播放队列、多语言输入法与扩展中文词库、进度跳转优化、系统更新通道。",
-      "en": "Virtualized full play queue, multi-language keyboards & expanded Chinese dictionary, zero-latency seek, and System Updates."
+      "zh-CN": "AriaOS 1.0.0 正式发布：全新 OOBE 2.0、增量曲库与 .pak 封面缓存、Aria Web 2.0、AriaStore 与多启动管理。",
+      "en": "AriaOS 1.0.0 initial release: OOBE 2.0, incremental library & .pak cover cache, Aria Web 2.0, AriaStore, and Multi-Boot management."
     }
   },
   "upt": {
     "version": "2.0.0",
-    "build": "20261230",
-    "url": "https://github.com/VangerXiao/shelf/releases/latest/download/r1.upt",
-    "sha256": "",
-    "size": 0,
-    "changelog": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
+    "build": "20270103",
+    "url": "https://github.com/VangerXiao/AriaOS/releases/latest/download/r1.upt",
+    "sha256": "0a6e68838853d4066c6518672ee2b617a4f419b3af02e75e2b6e855074d609bc",
+    "size": 43823104,
+    "changelog": "AriaOS 1.0.0 底层多启动固件包（含渐变启动图与 AriaOS 多启动菜单项），下载到 TF 卡根目录后自动进入恢复模式安装。",
     "changelog_i18n": {
-      "zh-CN": "重大底层固件包（包含内核与引导环境），下载到 TF 卡根目录后自动进入海贝恢复模式安装。",
-      "en": "Major firmware image (kernel & boot environment). Downloads to TF card root and reboots into HiBy Recovery."
+      "zh-CN": "AriaOS 1.0.0 底层多启动固件包（含渐变启动图与 AriaOS 多启动菜单项），下载到 TF 卡根目录后自动进入恢复模式安装。",
+      "en": "AriaOS 1.0.0 multi-boot base firmware (gradient boot splash & AriaOS menu entry). Downloads to TF card root and reboots into Recovery."
     }
   }
 }

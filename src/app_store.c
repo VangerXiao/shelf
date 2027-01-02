@@ -56,7 +56,7 @@
 #define ST_NAT_BG()    (shelf_ui_dark_mode() ? 0x193A32 : 0xD2F4EA)
 #define ST_NAT_FG()    (shelf_ui_dark_mode() ? 0x7CE3CA : 0x0B5D4B)
 
-#define STORE_INDEX_URL      "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/index.json"
+#define STORE_INDEX_URL      "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/store/index.json"
 #define STORE_MAX_APPS       32
 #define STORE_MAX_FILES      24
 #define STORE_MAX_PACK_ICONS 4

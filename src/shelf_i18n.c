@@ -1439,6 +1439,18 @@ static const tr_row_t g_dict[] = {
     {{"退出超时，请确认电脑已弹出设备", "退出逾時，請確認電腦已退出裝置", "Exit timed out — eject safely on PC first", "終了タイムアウト：PC側で安全に取り外してください", "종료 시간 초과 — PC에서 먼저 꺼내주세요", "Délai dépassé : éjectez d'abord sur le PC", "Zeitüberschreitung: Zuerst am PC auswerfen", "Тайм-аут: безопасно извлеките на ПК"}},
     {{"夜曲", "夜曲", "Nocturne", "ノクターン", "야곡", "Nocturne", "Nocturne", "Ноктюрн"}},
     {{"周杰伦", "周杰倫", "Jay Chou", "ジェイ・チョウ", "주걸륜", "Jay Chou", "Jay Chou", "Джей Чоу"}},
+    {{"上滑解锁", "上滑解鎖", "Swipe up to unlock", "上にスワイプしてロック解除", "위로 밀어 잠금 해제", "Balayez vers le haut", "Zum Entsperren hochwischen", "Смахните вверх для разблокировки"}},
+    {{"等待系统时间", "等待系統時間", "Syncing time…", "時刻を同期中…", "시간 동기화 중…", "Synchronisation…", "Zeit wird synchronisiert…", "Синхронизация времени…"}},
+    {{"充电中", "充電中", "Charging", "充電中", "충전 중", "En charge", "Wird geladen", "Зарядка"}},
+    {{"电量", "電量", "Battery", "バッテリー", "배터리", "Batterie", "Akku", "Заряд"}},
+    {{"在线音频", "線上音訊", "Online Audio", "オンライン再生", "온라인 오디오", "Audio en ligne", "Online-Audio", "Онлайн-аудио"}},
+    {{"在线播放", "線上播放", "Streaming", "ストリーミング", "스트리밍", "Streaming", "Streaming", "Стриминг"}},
+    {{"AirPlay 音频", "AirPlay 音訊", "AirPlay Audio", "AirPlay オーディオ", "AirPlay 오디오", "Audio AirPlay", "AirPlay-Audio", "Аудио AirPlay"}},
+    {{"隔空投送", "隔空播放", "AirPlay", "AirPlay", "AirPlay", "AirPlay", "AirPlay", "AirPlay"}},
+    {{"DLNA 音频", "DLNA 音訊", "DLNA Audio", "DLNA オーディオ", "DLNA 오디오", "Audio DLNA", "DLNA-Audio", "Аудио DLNA"}},
+    {{"DLNA 投送", "DLNA 投放", "DLNA Cast", "DLNA キャスト", "DLNA 캐스트", "Diffusion DLNA", "DLNA-Cast", "DLNA"}},
+    {{"正在缓冲…", "正在緩衝…", "Buffering…", "バッファリング中…", "버퍼링 중…", "Mise en mémoire tampon…", "Wird gepuffert…", "Буферизация…"}},
+    {{"蓝牙音频", "藍牙音訊", "Bluetooth Audio", "Bluetooth オーディオ", "블루투스 오디오", "Audio Bluetooth", "Bluetooth-Audio", "Bluetooth-аудио"}},
 };
 
 #define DICT_COUNT ((int) (sizeof(g_dict) / sizeof(g_dict[0])))

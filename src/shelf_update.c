@@ -33,7 +33,7 @@
 #endif
 
 #define UPDATE_MANIFEST_URL \
-    "https://raw.githubusercontent.com/VangerXiao/shelf/master/update/manifest.json"
+    "https://raw.githubusercontent.com/VangerXiao/AriaOS/master/update/manifest.json"
 #define UPDATE_SUP_MAX_BYTES (64u * 1024u * 1024u)
 #define UPDATE_UPT_MAX_BYTES (128u * 1024u * 1024u)
 
