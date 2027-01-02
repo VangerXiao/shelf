@@ -357,40 +357,34 @@ static void populate_rows(void)
     lv_obj_clean(g_rows);
     for (int i = 0; i < g_count; i++) {
         pymo_item_t * it = &g_items[i];
-        int y = i * 78;
-        lv_obj_t * row = v_obj(g_rows, 0, y, 436, 70);
+        int y = i * 98;
+        lv_obj_t * row = v_obj(g_rows, 0, y, 436, 84);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_set_style_bg_color(row, lv_color_hex(LIGHT_SURFACE), 0);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(row, 18, 0);
+        light_surface(row, LIGHT_SURFACE, 24);
         lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_SHORT_CLICKED,
                             (void *) (intptr_t) i);
 
-        lv_obj_t * icon = v_obj(row, 12, 14, 42, 42);
+        lv_obj_t * icon = v_obj(row, 18, 18, 48, 48);
         lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_color(icon, lv_color_hex(0x7A5CFF), 0);
         lv_obj_set_style_bg_opa(icon, 235, 0);
-        lv_obj_set_style_radius(icon, 12, 0);
+        lv_obj_set_style_radius(icon, 16, 0);
         lv_obj_t * il = lv_label_create(icon);
         lv_label_set_text(il, "P");
-        set_font(il, g_font_24 ? g_font_24 : g_font_14);
+        set_font(il, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(il, lv_color_white(), 0);
         lv_obj_center(il);
 
         lv_obj_t * name = lv_label_create(row);
         lv_label_set_text(name, it->name);
-        set_font(name, g_font_18 ? g_font_18 : g_font_14);
+        set_font(name, g_font_24 ? g_font_24 : g_font_18);
         lv_obj_set_style_text_color(name, lv_color_hex(LIGHT_INK), 0);
         lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_pos(name, 68, 10);
-        lv_obj_set_size(name, 356, 24);
+        lv_obj_set_width(name, 306);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 80, 0);
 
-        lv_obj_t * sub = lv_label_create(row);
-        lv_label_set_text(sub, TR("PyMO 视觉小说 · 点击启动"));
-        set_font(sub, g_font_12);
-        lv_obj_set_style_text_color(sub, lv_color_hex(LIGHT_MUTED), 0);
-        lv_obj_set_pos(sub, 68, 38);
+        light_icon(row, "chevron_right", 396, 30, 24);
     }
     if (g_count == 0 && g_empty) {
         lv_label_set_text(g_empty, g_scanning
@@ -401,9 +395,9 @@ static void populate_rows(void)
     } else if (g_empty) {
         lv_obj_add_flag(g_empty, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_t * spacer = v_obj(g_rows, 0, g_count * 78 + 24, 1, 40);
+    lv_obj_t * spacer = v_obj(g_rows, 0, g_count * 98 + 120, 1, 48);
     lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_height(g_rows, g_count * 78 + 80);
+    lv_obj_set_height(g_rows, g_count * 98 + 180);
 }
 
 static void pymo_update_play_btn(void)
@@ -579,7 +573,7 @@ static void pymo_render(void)
         lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
         lv_obj_t * title = light_title(g_list, "PyMO", 77);
         lv_obj_set_x(title, 6);
-        g_rows = v_obj(g_list, 0, 150, 436, 1);
+        g_rows = v_obj(g_list, 0, 227, 436, 1);
         lv_obj_set_style_bg_opa(g_rows, LV_OPA_TRANSP, 0);
         lv_obj_clear_flag(g_rows, LV_OBJ_FLAG_CLICKABLE);
         g_empty = lv_label_create(g_list);

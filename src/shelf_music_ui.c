@@ -5245,11 +5245,12 @@ static int col_item_cmp(const void * a, const void * b)
 {
     const col_item_t * x = (const col_item_t *) a;
     const col_item_t * y = (const col_item_t *) b;
-    if (shelf_database_pinyin_sort()) {
-        int sx = shelf_index_slot_for_char(x->initial);
-        int sy = shelf_index_slot_for_char(y->initial);
-        if (sx != sy) return sx - sy;
-    }
+    /* Always group by A-Z (slots 0..25) followed by # (slot 26) so the
+     * alphabet index bar stays strictly monotonic whether pinyin sort is
+     * enabled (CJK mapped to A-Z) or disabled (digits/symbols/CJK all in #). */
+    int sx = shelf_index_slot_for_char(x->initial);
+    int sy = shelf_index_slot_for_char(y->initial);
+    if (sx != sy) return sx - sy;
     int c = strcasecmp(x->name, y->name);
     if (c) return c;
     c = strcmp(x->name, y->name);

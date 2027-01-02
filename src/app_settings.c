@@ -13942,7 +13942,7 @@ static void build_lock_page(void)
         }
 
         lv_obj_t * cn = lv_label_create(card);
-        lv_label_set_text(cn, c_names[i]);
+        lv_label_set_text(cn, TR(c_names[i]));
         set_font(cn, g_font_14);
         lv_obj_set_style_text_color(cn, lv_color_hex(LIGHT_INK), 0);
         lv_obj_set_style_text_align(cn, LV_TEXT_ALIGN_CENTER, 0);
@@ -14020,7 +14020,8 @@ static void build_lock_page(void)
             lv_obj_set_style_bg_opa(mc, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(mc, 12, 0);
             lv_obj_t * t = lv_label_create(mc);
-            lv_label_set_text(t, wide ? "夜曲 · 周杰伦" : "夜曲");
+            if (wide) lv_label_set_text_fmt(t, "%s  %s", TR("夜曲"), TR("周杰伦"));
+            else lv_label_set_text(t, TR("夜曲"));
             set_font(t, g_font_12);
             lv_obj_set_style_text_color(t, lv_color_white(), 0);
             lv_obj_set_pos(t, 10, 10);
@@ -14039,7 +14040,7 @@ static void build_lock_page(void)
             lv_obj_set_style_border_opa(mc, 70, 0);
             lv_obj_set_style_radius(mc, 19, 0);
             lv_obj_t * t = lv_label_create(mc);
-            lv_label_set_text(t, "夜曲   ⏮ ⏸ ⏭");
+            lv_label_set_text_fmt(t, "%s   ⏮ ⏸ ⏭", TR("夜曲"));
             set_font(t, g_font_12);
             lv_obj_set_style_text_color(t, lv_color_white(), 0);
             lv_obj_center(t);
@@ -14055,7 +14056,7 @@ static void build_lock_page(void)
             lv_obj_set_style_bg_opa(th, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(th, 8, 0);
             lv_obj_t * t = lv_label_create(mc);
-            lv_label_set_text(t, "夜曲\n⏮  ⏸  ⏭");
+            lv_label_set_text_fmt(t, "%s\n⏮  ⏸  ⏭", TR("夜曲"));
             set_font(t, g_font_12);
             lv_obj_set_style_text_color(t, lv_color_white(), 0);
             lv_obj_set_pos(t, 58, 12);
@@ -14066,7 +14067,7 @@ static void build_lock_page(void)
             lv_obj_set_style_bg_opa(mc, 215, 0);
             lv_obj_set_style_radius(mc, 14, 0);
             lv_obj_t * t = lv_label_create(mc);
-            lv_label_set_text(t, "夜曲\n⏮  ⏸  ⏭");
+            lv_label_set_text_fmt(t, "%s\n⏮  ⏸  ⏭", TR("夜曲"));
             set_font(t, g_font_12);
             lv_obj_set_style_text_color(t, lv_color_white(), 0);
             lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);

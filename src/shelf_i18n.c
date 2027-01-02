@@ -1425,6 +1425,20 @@ static const tr_row_t g_dict[] = {
     {{"选择语言", "選擇語言", "Choose Language", "言語を選択", "언어 선택", "Choisir la langue", "Sprache wählen", "Выберите язык"}},
     {{"进入 AriaOS", "進入 AriaOS", "Enter AriaOS", "AriaOS を始める", "AriaOS 시작하기", "Entrer dans AriaOS", "AriaOS starten", "Перейти в AriaOS"}},
     {{"正在应用壁纸…", "正在套用桌布…", "Applying wallpaper…", "壁紙を適用中…", "배경화면 적용 중…", "Application du fond d'écran…", "Hintergrundbild wird angewendet…", "Применение обоев…"}},
+    {{"点击在右侧新增一页", "點擊在右側新增一頁", "Tap to add page on right", "タップして右にページを追加", "탭하여 오른쪽에 페이지 추가", "Appuyez pour ajouter à droite", "Tippen, um rechts Seite hinzuzufügen", "Нажмите, чтобы добавить справа"}},
+    {{"点击在左侧新增一页", "點擊在左側新增一頁", "Tap to add page on left", "タップして左にページを追加", "탭하여 왼쪽에 페이지 추가", "Appuyez pour ajouter à gauche", "Tippen, um links Seite hinzuzufügen", "Нажмите, чтобы добавить слева"}},
+    {{"桌面页数已达上限", "桌面頁數已達上限", "Max home pages reached", "ホーム画面の最大ページ数に達しました", "최대 홈 페이지 수에 도달했습니다", "Nombre maximal de pages atteint", "Maximale Seitenzahl erreicht", "Достигнут лимит страниц"}},
+    {{"已在左侧新增桌面页", "已在左側新增桌面頁", "Page added on the left", "左にページを追加しました", "왼쪽에 페이지를 추가했습니다", "Page ajoutée à gauche", "Seite links hinzugefügt", "Страница добавлена слева"}},
+    {{"已在右侧新增桌面页", "已在右側新增桌面頁", "Page added on the right", "右にページを追加しました", "오른쪽에 페이지를 추가했습니다", "Page ajoutée à droite", "Seite rechts hinzugefügt", "Страница добавлена справа"}},
+    {{"请先清空当前页内容", "請先清空目前頁面內容", "Clear this page first", "先にこのページを空にしてください", "먼저 이 페이지를 비워주세요", "Videz d'abord cette page", "Leeren Sie zuerst diese Seite", "Сначала очистите страницу"}},
+    {{"截图失败", "截圖失敗", "Screenshot failed", "スクリーンショットに失敗しました", "스크린샷 실패", "Échec de la capture", "Screenshot fehlgeschlagen", "Ошибка скриншота"}},
+    {{"截图已保存", "截圖已儲存", "Screenshot saved", "スクリーンショットを保存しました", "스크린샷이 저장되었습니다", "Capture enregistrée", "Screenshot gespeichert", "Скриншот сохранён"}},
+    {{"该位置已被小组件占用", "該位置已被小工具佔用", "Slot occupied by widget", "この場所はウィジェットが使用中です", "위젯이 차지한 위치입니다", "Emplacement occupé par un widget", "Platz durch Widget belegt", "Место занято виджетом"}},
+    {{"蓝牙音频已断开，切回内置音频", "藍牙音訊已中斷，切回內建音訊", "Bluetooth disconnected, using internal audio", "Bluetooth切断、内蔵オーディオに切替", "블루투스 연결 해제됨, 내장 오디오로 전환", "Bluetooth déconnecté, audio interne actif", "Bluetooth getrennt, internes Audio aktiv", "Bluetooth отключён, встроенный звук"}},
+    {{"桌面空间已满", "桌面空間已滿", "Home screen is full", "ホーム画面がいっぱいです", "홈 화면 공간이 가득 찼습니다", "Écran d'accueil plein", "Startbildschirm ist voll", "На рабочем столе нет места"}},
+    {{"退出超时，请确认电脑已弹出设备", "退出逾時，請確認電腦已退出裝置", "Exit timed out — eject safely on PC first", "終了タイムアウト：PC側で安全に取り外してください", "종료 시간 초과 — PC에서 먼저 꺼내주세요", "Délai dépassé : éjectez d'abord sur le PC", "Zeitüberschreitung: Zuerst am PC auswerfen", "Тайм-аут: безопасно извлеките на ПК"}},
+    {{"夜曲", "夜曲", "Nocturne", "ノクターン", "야곡", "Nocturne", "Nocturne", "Ноктюрн"}},
+    {{"周杰伦", "周杰倫", "Jay Chou", "ジェイ・チョウ", "주걸륜", "Jay Chou", "Jay Chou", "Джей Чоу"}},
 };
 
 #define DICT_COUNT ((int) (sizeof(g_dict) / sizeof(g_dict[0])))

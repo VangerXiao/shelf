@@ -134,9 +134,9 @@
     {
       "id": "pymo",
       "name": "PyMO",
-      "version": "1.1",
+      "version": "1.2",
       "type": "external",
-      "author": "PyMO / Shelf Port",
+      "author": "PyMO / AriaOS Port",
       "category": "视觉小说引擎",
       "category_i18n": {
         "zh-CN": "视觉小说引擎",
@@ -166,7 +166,7 @@
         {
           "path": "app.json",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/app.json",
-          "size": 160
+          "size": 169
         },
         {
           "path": "icon.png",
@@ -176,7 +176,7 @@
         {
           "path": "shelf-pymo",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/pymo/shelf-pymo",
-          "size": 610072,
+          "size": 610648,
           "exec": true
         }
       ],
@@ -194,9 +194,9 @@
     {
       "id": "ons",
       "name": "ONS",
-      "version": "1.1",
+      "version": "1.2",
       "type": "external",
-      "author": "ONScripter / Shelf Port",
+      "author": "ONScripter / AriaOS Port",
       "category": "视觉小说引擎",
       "category_i18n": {
         "zh-CN": "视觉小说引擎",
@@ -226,7 +226,7 @@
         {
           "path": "app.json",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/app.json",
-          "size": 158
+          "size": 167
         },
         {
           "path": "icon.png",
@@ -236,7 +236,7 @@
         {
           "path": "shelf-ons",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/pkgs/ons/shelf-ons",
-          "size": 997052,
+          "size": 997596,
           "exec": true
         }
       ],
@@ -274,7 +274,7 @@
         {
           "path": "shelf-web",
           "url": "https://raw.githubusercontent.com/VangerXiao/shelf/master/store/components/web/shelf-web",
-          "size": 10413336,
+          "size": 10419896,
           "exec": true
         }
       ]

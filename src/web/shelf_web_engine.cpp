@@ -1822,14 +1822,30 @@ public:
                 std::snprintf(rem_css, sizeof(rem_css), "html{font-size:%dpx;}", root_px);
                 ucss_str = std::string(rem_css) + ucss_str;
             }
-            /* Fit Bing SSR search pages cleanly into 480px mobile viewport without right clipping */
+            /* Fit Bing SSR search pages cleanly into 480px mobile viewport without desktop sprite clutter */
             if (cur_url.find("bing.com/search") != std::string::npos) {
                 ucss_str +=
                     "html,body{max-width:480px!important;overflow-x:hidden!important;margin:0!important;}"
-                    "#b_header{max-width:480px!important;padding:6px 8px!important;}"
-                    "#b_header .b_searchboxForm{max-width:448px!important;width:auto!important;margin-left:0!important;}"
-                    "#b_header .b_searchbox{width:330px!important;max-width:330px!important;}"
-                    "#b_content{width:480px!important;max-width:480px!important;min-width:0!important;padding:8px 12px!important;margin:0!important;}"
+                    "#b_skip_to_content,#b_a11y_feedback,#id_h,#vkeyIcon,#sb_clt,#sb_search,"
+                    "#est_switch,#est_switch_keepH,.b_logoArea,.sb_icon,.sw_close,"
+                    ".b_searchboxSubmit,#sb_mic,#sb_cam,.mic_cont,.cam_cont,.b_scopebar_icon,"
+                    "#b_header img,#b_header svg,#b_header [class*='icon'],#b_header [id*='rh_']{display:none!important;}"
+                    "#b_header{max-width:480px!important;width:480px!important;height:auto!important;min-height:0!important;"
+                    "padding:10px 12px 4px 12px!important;margin:0!important;box-sizing:border-box!important;"
+                    "border-bottom:1px solid #e6e8ec!important;background:#ffffff!important;position:static!important;}"
+                    "#sb_form{margin:0!important;padding:0!important;width:100%!important;position:static!important;}"
+                    "#b_header .b_searchboxForm{display:block!important;width:456px!important;max-width:456px!important;"
+                    "height:auto!important;margin:0 0 8px 0!important;padding:0!important;border:none!important;"
+                    "box-shadow:none!important;background:transparent!important;position:static!important;}"
+                    "#b_header .b_searchbox{display:block!important;width:456px!important;max-width:456px!important;"
+                    "height:40px!important;padding:6px 14px!important;margin:0!important;font-size:16px!important;"
+                    "border:1px solid #d0d5dd!important;border-radius:20px!important;box-sizing:border-box!important;"
+                    "background:#f5f6f8!important;color:#111111!important;position:static!important;}"
+                    "#b_header .b_scopebar{margin:4px 0 0 0!important;padding:0!important;position:static!important;}"
+                    "#b_header .b_scopebar ul{display:flex!important;flex-wrap:nowrap!important;margin:0!important;padding:0!important;list-style:none!important;}"
+                    "#b_header .b_scopebar li{margin:0 16px 0 0!important;padding:0!important;}"
+                    "#b_header .b_scopebar a{font-size:14px!important;padding:6px 0!important;}"
+                    "#b_content{width:480px!important;max-width:480px!important;min-width:0!important;padding:8px 12px!important;margin:0!important;box-sizing:border-box!important;}"
                     "#b_results{width:456px!important;max-width:456px!important;margin:0!important;padding:0!important;}"
                     "#b_results>li,#b_results .b_algo,#b_results .b_ans,#b_results .b_rs{width:456px!important;max-width:456px!important;box-sizing:border-box!important;}"
                     "#b_context,.b_ad,.sb_feedback,.b_scopebar li:nth-child(n+6){display:none!important;}"
@@ -3163,12 +3179,21 @@ public:
         if (!img) return;
         int pushed = 0;
         rast.apply_lh_clip(clip, pushed);
-        rast.push_clip((int) layer.clip_box.x, (int) layer.clip_box.y,
-                       (int) layer.clip_box.width, (int) layer.clip_box.height);
+        int extra_clips = 0;
+        if ((int) layer.border_box.width > 0 && (int) layer.border_box.height > 0) {
+            rast.push_clip((int) layer.border_box.x, (int) layer.border_box.y,
+                           (int) layer.border_box.width, (int) layer.border_box.height);
+            extra_clips++;
+        }
+        if ((int) layer.clip_box.width > 0 && (int) layer.clip_box.height > 0) {
+            rast.push_clip((int) layer.clip_box.x, (int) layer.clip_box.y,
+                           (int) layer.clip_box.width, (int) layer.clip_box.height);
+            extra_clips++;
+        }
         int dw = (int) layer.origin_box.width > 0 ? (int) layer.origin_box.width : img->width;
         int dh = (int) layer.origin_box.height > 0 ? (int) layer.origin_box.height : img->height;
         rast.blit_image(*img, (int) layer.origin_box.x, (int) layer.origin_box.y, dw, dh);
-        rast.pop_clip();
+        rast.pop_clips(extra_clips);
         rast.pop_clips(pushed);
     }
 

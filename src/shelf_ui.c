@@ -1909,7 +1909,7 @@ static bool ui_take_screenshot(void)
     if (!g_scr) return false;
     lv_draw_buf_t * snap = lv_snapshot_take(g_scr, LV_COLOR_FORMAT_RGB565);
     if (!snap || !snap->data) {
-        show_toast("截图失败", 1500);
+        show_toast(TR("截图失败"), 1500);
         return false;
     }
     int w = (int) snap->header.w;
@@ -1919,7 +1919,7 @@ static bool ui_take_screenshot(void)
     if (!rgb || w <= 0 || h <= 0 || stride < (uint32_t) w * 2u) {
         free(rgb);
         lv_draw_buf_destroy(snap);
-        show_toast("截图失败", 1500);
+        show_toast(TR("截图失败"), 1500);
         return false;
     }
     for (int y = 0; y < h; y++) {
@@ -1953,7 +1953,7 @@ static bool ui_take_screenshot(void)
     if (err || !png) {
         free(png);
         shelf_log("screenshot: encode failed %u %s", err, lodepng_error_text(err));
-        show_toast("截图失败", 1500);
+        show_toast(TR("截图失败"), 1500);
         return false;
     }
     FILE * f = fopen(path, "wb");
@@ -1963,11 +1963,11 @@ static bool ui_take_screenshot(void)
     if (!ok) {
         unlink(path);
         shelf_log("screenshot: write failed %s", path);
-        show_toast("截图失败", 1500);
+        show_toast(TR("截图失败"), 1500);
         return false;
     }
     shelf_log("screenshot: saved %s (%u bytes)", path, (unsigned) png_size);
-    show_toast("截图已保存", 1600);
+    show_toast(TR("截图已保存"), 1600);
     return true;
 }
 
@@ -2384,7 +2384,7 @@ static void home_layout_save(void)
 static void home_insert_page_left(void)
 {
     if (g_page_count >= SHELF_MAX_PAGES) {
-        show_toast("桌面页数已达上限", 1400);
+        show_toast(TR("桌面页数已达上限"), 1400);
         return;
     }
     for (int i = 0; i < g_app_count; i++) {
@@ -2395,27 +2395,27 @@ static void home_insert_page_left(void)
     g_saved_page_count = g_page_count + 1;
     home_layout_save();
     rebuild_home_pages(0);
-    show_toast("已在左侧新增桌面页", 1200);
+    show_toast(TR("已在左侧新增桌面页"), 1200);
 }
 
 static void home_append_page_right(void)
 {
     if (g_page_count >= SHELF_MAX_PAGES) {
-        show_toast("桌面页数已达上限", 1400);
+        show_toast(TR("桌面页数已达上限"), 1400);
         return;
     }
     int new_page = g_page_count;
     g_saved_page_count = g_page_count + 1;
     home_layout_save();
     rebuild_home_pages(new_page);
-    show_toast("已在右侧新增桌面页", 1200);
+    show_toast(TR("已在右侧新增桌面页"), 1200);
 }
 
 static void home_delete_empty_page(int page)
 {
     if (g_page_count <= 1 || page < 0 || page >= g_page_count) return;
     if (!home_page_is_empty(page)) {
-        show_toast("请先清空当前页内容", 1400);
+        show_toast(TR("请先清空当前页内容"), 1400);
         return;
     }
     for (int i = 0; i < g_app_count; i++) {
@@ -2735,7 +2735,7 @@ static void drag_end(shelf_cell_t * cell, bool dropped)
         }
     } else {
         if (target_page != old_page) home_goto_page_cb(old_page, true);
-        if (dropped) show_toast("该位置已被小组件占用", 1100);
+        if (dropped) show_toast(TR("该位置已被小组件占用"), 1100);
     }
 
     shelf_log("drag end %s: p%d s%d -> p%d s%d (%s)", g_apps[app_idx].id,
@@ -2969,7 +2969,7 @@ static void ui_timer_cb(lv_timer_t * t)
     if (g_last_otg_count < 0) g_last_otg_count = ost.count;
     else if (ost.count != g_last_otg_count) {
         g_last_otg_count = ost.count;
-        show_toast(ost.count > 0 ? "USB 存储已挂载" : "USB 存储已移除", 2200);
+        show_toast(TR(ost.count > 0 ? "USB 存储已挂载" : "USB 存储已移除"), 2200);
     }
     shelf_battery_state_t bst;
     shelf_battery_event_t bev;
@@ -3154,7 +3154,7 @@ static void ui_timer_cb(lv_timer_t * t)
         if (shelf_audioc_read_state(&ast) && strcmp(ast.output, "bluetooth") == 0 &&
             !bst_bt.audio_connected && !bst_bt.dac_mode) {
             shelf_audioc_command("set_output internal");
-            show_toast("蓝牙音频已断开，切回内置音频", 2000);
+            show_toast(TR("蓝牙音频已断开，切回内置音频"), 2000);
         }
     }
 }
@@ -3349,7 +3349,7 @@ static void on_widget_delete(int idx)
 {
     shelf_widgets_remove(idx);
     rebuild_home_pages(g_active_page);
-    show_toast("已移除小组件", 1200);
+    show_toast(TR("已移除小组件"), 1200);
 }
 
 static void on_widget_open_app(const char * app_id, lv_obj_t * source_obj)
@@ -3498,7 +3498,7 @@ static void picker_item_cb(lv_event_t * e)
     int idx = shelf_widgets_add(type, start_page);
     if (idx < 0 && start_page > 0) idx = shelf_widgets_add(type, 0);
     if (idx < 0) {
-        show_toast("桌面空间已满", 1600);
+        show_toast(TR("桌面空间已满"), 1600);
         return;
     }
     const shelf_widget_entry_t * we = shelf_widgets_get(idx);
@@ -3518,7 +3518,7 @@ static void picker_ext_item_cb(lv_event_t * e)
     int idx = shelf_widgets_add_ext(ew->key, start_page);
     if (idx < 0 && start_page > 0) idx = shelf_widgets_add_ext(ew->key, 0);
     if (idx < 0) {
-        show_toast("桌面空间已满", 1600);
+        show_toast(TR("桌面空间已满"), 1600);
         return;
     }
     const shelf_widget_entry_t * we = shelf_widgets_get(idx);
@@ -3908,7 +3908,7 @@ static lv_obj_t * build_ghost_add_tile(lv_obj_t * tv, int tile_col, bool is_righ
     lv_obj_center(plus);
 
     lv_obj_t * hint = lv_label_create(frame);
-    lv_label_set_text(hint, is_right ? "点击在右侧新增一页" : "点击在左侧新增一页");
+    lv_label_set_text(hint, TR(is_right ? "点击在右侧新增一页" : "点击在左侧新增一页"));
     if (g_font_18) lv_obj_set_style_text_font(hint, g_font_18, 0);
     lv_obj_set_style_text_color(hint, lv_color_hex(0xF2EEF9), 0);
     lv_obj_set_style_text_opa(hint, 220, 0);
@@ -4473,7 +4473,7 @@ static void mass_storage_overlay_poll(void)
                 shelf_audio_command("rescan");
                 show_toast(TR("已退出大容量存储模式"), 2000);
             } else {
-                show_toast("退出超时，请确认电脑已弹出设备", 2600);
+                show_toast(TR("退出超时，请确认电脑已弹出设备"), 2600);
             }
         }
         return;
@@ -4778,10 +4778,12 @@ void shelf_ui_reload_apps(void)
     shelf_ui_evict_bg_apps(0);
     lv_image_cache_drop(NULL);
     shelf_i18n_init();
+    if (g_layout_loaded) home_layout_save();
     shelf_apps_scan();
     shelf_services_prune_uninstalled();
     shelf_persist_prune_uninstalled();
     shelf_persist_load_saved();
+    g_layout_loaded = false;
     home_layout_load();
     rebuild_home_pages(g_active_page < g_page_count ? g_active_page : 0);
     rebuild_dock();

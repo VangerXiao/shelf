@@ -2107,7 +2107,7 @@ void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
                                 (void *) (intptr_t) i);
 
             lv_obj_t * hdr = lv_label_create(root);
-            lv_label_set_text(hdr, "最近爱听的艺人");
+            lv_label_set_text(hdr, TR("最近爱听的艺人"));
             if (g_font_12) lv_obj_set_style_text_font(hdr, g_font_12, 0);
             lv_obj_set_style_text_color(hdr, lv_color_white(), 0);
             lv_obj_set_style_text_opa(hdr, 185, 0);
@@ -2445,13 +2445,14 @@ void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
             lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(root, w_open_music_wps_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-            lv_obj_t * tag = w_obj(root, 20, 18, 56, 24);
+            lv_obj_t * tag = w_obj(root, 20, 18, LV_SIZE_CONTENT, 24);
+            lv_obj_set_style_pad_hor(tag, 12, 0);
             lv_obj_clear_flag(tag, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_bg_color(tag, lv_color_white(), 0);
             lv_obj_set_style_bg_opa(tag, 46, 0);
             lv_obj_set_style_radius(tag, 12, 0);
             lv_obj_t * tagl = lv_label_create(tag);
-            lv_label_set_text(tagl, "歌词");
+            lv_label_set_text(tagl, TR("歌词"));
             if (g_font_12) lv_obj_set_style_text_font(tagl, g_font_12, 0);
             lv_obj_set_style_text_color(tagl, lv_color_white(), 0);
             lv_obj_center(tagl);
@@ -2657,7 +2658,7 @@ void shelf_widgets_build(lv_obj_t ** tile_pages, int page_count,
                 lv_obj_set_style_image_recolor(ic, lv_color_hex(0x9E96B0), 0);
                 lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, 0);
                 lv_obj_t * pl = lv_label_create(root);
-                lv_label_set_text(pl, "图库");
+                lv_label_set_text(pl, TR("图库"));
                 if (g_font_14) lv_obj_set_style_text_font(pl, g_font_14, 0);
                 lv_obj_set_style_text_color(pl, lv_color_hex(0xBDB6CA), 0);
                 lv_obj_set_style_text_align(pl, LV_TEXT_ALIGN_CENTER, 0);

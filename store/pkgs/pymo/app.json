@@ -1,7 +1,7 @@
 {
   "id": "pymo",
   "name": "PyMO",
-  "version": "1.1",
+  "version": "1.2",
   "type": "external",
   "exec": "shelf-pymo",
   "icon": "icon.png",
